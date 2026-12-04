@@ -16,20 +16,16 @@ jobs:
   baml:
     name: BAML Check & Test
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Cache BAML toolchain
-        uses: actions/cache@v4
+      - name: Setup BAML toolchain
+        uses: ./.github/actions/setup-workspace
         with:
-          path: ~/.baml
-          key: baml-0.26.0-${{ runner.os }}-${{ runner.arch }}
-
-      - name: Setup BAML CLI
-        uses: BoundaryML/setup-baml@v1
-        with:
-          toolchain: "0.26.0"
+          with-node: "false"
+          baml-gen: "false"
 
       - name: Check & test BAML contracts
         run: |
@@ -39,37 +35,13 @@ jobs:
   quality:
     name: Lint & Typecheck
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Setup pnpm
-        uses: pnpm/action-setup@v4
-        with:
-          version: "11"
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: "24"
-          cache: pnpm
-
-      - name: Cache BAML toolchain
-        uses: actions/cache@v4
-        with:
-          path: ~/.baml
-          key: baml-0.26.0-${{ runner.os }}-${{ runner.arch }}
-
-      - name: Setup BAML CLI
-        uses: BoundaryML/setup-baml@v1
-        with:
-          toolchain: "0.26.0"
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
-
-      - name: Generate BAML SDKs
-        run: pnpm baml:gen
+      - name: Setup workspace
+        uses: ./.github/actions/setup-workspace
 
       - name: Run Biome & TypeScript checks
         run: |
@@ -79,130 +51,70 @@ jobs:
   test:
     name: Unit & Worker Tests
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Setup pnpm
-        uses: pnpm/action-setup@v4
-        with:
-          version: "11"
+      - name: Setup workspace
+        uses: ./.github/actions/setup-workspace
 
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: "24"
-          cache: pnpm
-
-      - name: Cache BAML toolchain
-        uses: actions/cache@v4
-        with:
-          path: ~/.baml
-          key: baml-0.26.0-${{ runner.os }}-${{ runner.arch }}
-
-      - name: Setup BAML CLI
-        uses: BoundaryML/setup-baml@v1
-        with:
-          toolchain: "0.26.0"
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
-
-      - name: Generate BAML SDKs & run Vitest
-        run: |
-          pnpm baml:gen
-          pnpm test
+      - name: Run Vitest suite
+        run: pnpm test
 
   build-and-budget:
     name: Build & Bundle Budget
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Setup pnpm
-        uses: pnpm/action-setup@v4
-        with:
-          version: "11"
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: "24"
-          cache: pnpm
-
-      - name: Cache BAML toolchain
-        uses: actions/cache@v4
-        with:
-          path: ~/.baml
-          key: baml-0.26.0-${{ runner.os }}-${{ runner.arch }}
-
-      - name: Setup BAML CLI
-        uses: BoundaryML/setup-baml@v1
-        with:
-          toolchain: "0.26.0"
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
+      - name: Setup workspace
+        uses: ./.github/actions/setup-workspace
 
       - name: Build client & Worker dry-run
         run: |
-          pnpm baml:gen
           pnpm build
-          npx wrangler deploy --dry-run --outdir .wrangler/dry-run
+          pnpm exec wrangler deploy --dry-run --outdir .wrangler/dry-run
 
       - name: Enforce bundle size budgets
-        run: npx tsx scripts/check-bundle-size.ts --require-worker
+        run: pnpm check:budget -- --require-worker
 
   e2e:
     name: Playwright E2E Smoke
+    needs: [baml, quality, build-and-budget]
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Setup pnpm
-        uses: pnpm/action-setup@v4
-        with:
-          version: "11"
+      - name: Setup workspace
+        uses: ./.github/actions/setup-workspace
 
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: "24"
-          cache: pnpm
-
-      - name: Cache BAML toolchain
-        uses: actions/cache@v4
-        with:
-          path: ~/.baml
-          key: baml-0.26.0-${{ runner.os }}-${{ runner.arch }}
-
-      - name: Setup BAML CLI
-        uses: BoundaryML/setup-baml@v1
-        with:
-          toolchain: "0.26.0"
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
-
-      - name: Generate BAML SDKs & build app
-        run: |
-          pnpm baml:gen
-          pnpm build
+      - name: Build client assets
+        run: pnpm build
 
       - name: Cache Playwright browsers
+        id: pw-cache
         uses: actions/cache@v4
         with:
           path: ~/.cache/ms-playwright
           key: playwright-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
 
-      - name: Install Playwright Chromium
+      - name: Install Playwright Chromium browser
+        if: steps.pw-cache.outputs.cache-hit != 'true'
         run: pnpm exec playwright install --with-deps chromium
+
+      - name: Install Playwright OS dependencies
+        if: steps.pw-cache.outputs.cache-hit == 'true'
+        run: pnpm exec playwright install-deps chromium
 
       - name: Apply local D1 migrations & seed fixtures
         run: |
-          npx wrangler d1 migrations apply DB --local --force
+          pnpm exec wrangler d1 migrations apply DB --local --force
+          pnpm ingest verify fixtures
           pnpm ingest publish fixtures --service "Advent 2" --date 2026-12-06 --current --local
 
       - name: Run Playwright smoke tests

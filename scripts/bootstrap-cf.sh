@@ -33,11 +33,11 @@ EOF
 done
 
 echo "==> Checking Cloudflare Wrangler authentication..."
-npx wrangler whoami
+pnpm exec wrangler whoami
 
 echo ""
 echo "==> Ensuring D1 database '${DB_NAME}' exists..."
-D1_LIST_JSON="$(npx wrangler d1 list --json)"
+D1_LIST_JSON="$(pnpm exec wrangler d1 list --json)"
 DB_UUID="$(
   node -e '
     const list = JSON.parse(process.argv[1]);
@@ -48,8 +48,8 @@ DB_UUID="$(
 
 if [[ -z "${DB_UUID}" ]]; then
   echo "Creating D1 database '${DB_NAME}'..."
-  npx wrangler d1 create "${DB_NAME}"
-  D1_LIST_JSON="$(npx wrangler d1 list --json)"
+  pnpm exec wrangler d1 create "${DB_NAME}"
+  D1_LIST_JSON="$(pnpm exec wrangler d1 list --json)"
   DB_UUID="$(
     node -e '
       const list = JSON.parse(process.argv[1]);
@@ -69,17 +69,17 @@ fi
 
 echo ""
 echo "==> Ensuring R2 bucket '${BUCKET_NAME}' exists..."
-if npx wrangler r2 bucket info "${BUCKET_NAME}" >/dev/null 2>&1; then
+if pnpm exec wrangler r2 bucket info "${BUCKET_NAME}" >/dev/null 2>&1; then
   echo "R2 bucket '${BUCKET_NAME}' already exists."
 else
   echo "Creating R2 bucket '${BUCKET_NAME}'..."
-  npx wrangler r2 bucket create "${BUCKET_NAME}"
+  pnpm exec wrangler r2 bucket create "${BUCKET_NAME}"
 fi
 
 if [[ "${APPLY_REMOTE_MIGRATIONS}" == "true" ]]; then
   echo ""
   echo "==> Applying remote D1 migrations..."
-  npx wrangler d1 migrations apply DB --remote
+  pnpm exec wrangler d1 migrations apply DB --remote
 fi
 
 cat <<EOF
@@ -88,22 +88,22 @@ cat <<EOF
 
 1. Apply D1 schema migrations:
    # Remote (production):
-   npx wrangler d1 migrations apply DB --remote
+   pnpm exec wrangler d1 migrations apply DB --remote
    # Local dev / E2E:
-   npx wrangler d1 migrations apply DB --local --force
+   pnpm exec wrangler d1 migrations apply DB --local --force
 
 2. Configure Worker secrets:
    # Required for choir-ingest remote publishing:
-   npx wrangler secret put ADMIN_PUBLISH_TOKEN
+   pnpm exec wrangler secret put ADMIN_PUBLISH_TOKEN
 
    # Optional — Email 6-digit OTP delivery via Resend:
-   npx wrangler secret put RESEND_API_KEY
-   npx wrangler secret put EMAIL_FROM
+   pnpm exec wrangler secret put RESEND_API_KEY
+   pnpm exec wrangler secret put EMAIL_FROM
 
    # Optional — Google OAuth 2.0 PKCE sign-in:
-   npx wrangler secret put GOOGLE_CLIENT_ID
-   npx wrangler secret put GOOGLE_CLIENT_SECRET
-   npx wrangler secret put GOOGLE_REDIRECT_URI
+   pnpm exec wrangler secret put GOOGLE_CLIENT_ID
+   pnpm exec wrangler secret put GOOGLE_CLIENT_SECRET
+   pnpm exec wrangler secret put GOOGLE_REDIRECT_URI
 
 3. Sync pre-generated audio samples (public/samples/*) to R2:
    for file in \$(find public/samples -type f | sort); do
@@ -113,7 +113,7 @@ cat <<EOF
        *.m4a) ct="audio/mp4" ;;
        *.json) ct="application/json" ;;
      esac
-     npx wrangler r2 object put "${BUCKET_NAME}/samples/\${rel}" \\
+     pnpm exec wrangler r2 object put "${BUCKET_NAME}/samples/\${rel}" \\
        --file "\${file}" \\
        --content-type "\${ct}" \\
        --cache-control "public, max-age=31536000, immutable" \\
