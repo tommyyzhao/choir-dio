@@ -31,7 +31,7 @@ export default defineConfig({
     ? undefined
     : {
         command:
-          "pnpm exec wrangler dev --local --port 8787 --ip 127.0.0.1 --show-interactive-dev-session false",
+          "pnpm exec wrangler dev --local --port 8787 --ip 127.0.0.1 --local-upstream 127.0.0.1:8787 --show-interactive-dev-session false",
         url: "http://127.0.0.1:8787/api/health",
         reuseExistingServer: !process.env.CI,
         timeout: 120_000,
