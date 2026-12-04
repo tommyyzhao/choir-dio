@@ -1,0 +1,141 @@
+import { useCallback, useEffect, useMemo, useState } from "preact/hooks";
+import type { HomePulse, PartName, ServiceSet, SongSummary } from "../../shared/baml.js";
+import { buildEmptyPulse, ClientSession, type ClientSessionSnapshot } from "../state/session.js";
+import { AuthModal } from "./AuthModal.js";
+import { HomeView } from "./HomeView.js";
+import { StageView } from "./StageView.js";
+
+type AppRoute = { kind: "home" } | { kind: "stage"; slug: string };
+
+function parseLocationRoute(pathname: string): AppRoute {
+  const match = /^\/song\/([^/]+)\/?$/.exec(pathname);
+  if (match?.[1]) {
+    try {
+      return { kind: "stage", slug: decodeURIComponent(match[1]) };
+    } catch {
+      return { kind: "stage", slug: match[1] };
+    }
+  }
+  return { kind: "home" };
+}
+
+export function App() {
+  const session = useMemo(() => new ClientSession(), []);
+  const [snapshot, setSnapshot] = useState<ClientSessionSnapshot>(() => session.getSnapshot());
+  const [route, setRoute] = useState<AppRoute>(() => parseLocationRoute(window.location.pathname));
+  const [serviceSet, setServiceSet] = useState<ServiceSet | null>(null);
+  const [pulse, setPulse] = useState<HomePulse>(() => buildEmptyPulse());
+  const [archiveSongs, setArchiveSongs] = useState<SongSummary[]>([]);
+  const [homeLoading, setHomeLoading] = useState(true);
+  const [homeError, setHomeError] = useState<string | null>(null);
+  const [authOpen, setAuthOpen] = useState(false);
+
+  useEffect(() => {
+    return session.subscribe(() => {
+      setSnapshot(session.getSnapshot());
+    });
+  }, [session]);
+
+  const refreshHomeData = useCallback(async () => {
+    setHomeLoading(true);
+    setHomeError(null);
+    try {
+      const [homeRes, songsRes] = await Promise.all([
+        session.loadHome(),
+        session.searchArchive("").catch(() => ({ songs: [] as SongSummary[], query: "" })),
+      ]);
+      setServiceSet(homeRes.service_set);
+      setPulse(homeRes.pulse);
+      if (songsRes.songs.length > 0) {
+        setArchiveSongs(songsRes.songs);
+      } else if (homeRes.service_set) {
+        const fromSet = homeRes.service_set.songs
+          .map((s) => s.song)
+          .filter((s): s is SongSummary => Boolean(s));
+        setArchiveSongs(fromSet);
+      }
+    } catch (err) {
+      setHomeError(err instanceof Error ? err.message : "Could not load Sunday service data.");
+    } finally {
+      setHomeLoading(false);
+    }
+  }, [session]);
+
+  useEffect(() => {
+    void refreshHomeData();
+    void session.loadMe().catch(() => undefined);
+  }, [refreshHomeData, session]);
+
+  useEffect(() => {
+    const onPopState = () => {
+      setRoute(parseLocationRoute(window.location.pathname));
+    };
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
+  }, []);
+
+  const navigateHome = useCallback(() => {
+    if (window.location.pathname !== "/") {
+      window.history.pushState(null, "", "/");
+    }
+    setRoute({ kind: "home" });
+    void refreshHomeData();
+  }, [refreshHomeData]);
+
+  const navigateSong = useCallback(
+    (slug: string, part?: PartName) => {
+      if (part) {
+        void session.setPreferredPart(part);
+      }
+      const nextUrl = `/song/${encodeURIComponent(slug)}`;
+      if (window.location.pathname !== nextUrl) {
+        window.history.pushState(null, "", nextUrl);
+      }
+      setRoute({ kind: "stage", slug });
+    },
+    [session],
+  );
+
+  if (route.kind === "stage") {
+    return (
+      <>
+        <StageView
+          slug={route.slug}
+          session={session}
+          snapshot={snapshot}
+          serviceSet={serviceSet}
+          onBack={navigateHome}
+          onSwitchSong={(nextSlug) => navigateSong(nextSlug)}
+        />
+        <AuthModal
+          open={authOpen}
+          session={session}
+          snapshot={snapshot}
+          onClose={() => setAuthOpen(false)}
+        />
+      </>
+    );
+  }
+
+  return (
+    <>
+      <HomeView
+        session={session}
+        snapshot={snapshot}
+        serviceSet={serviceSet}
+        pulse={pulse}
+        initialArchiveSongs={archiveSongs}
+        loading={homeLoading}
+        error={homeError}
+        onSelectSong={navigateSong}
+        onOpenAuth={() => setAuthOpen(true)}
+      />
+      <AuthModal
+        open={authOpen}
+        session={session}
+        snapshot={snapshot}
+        onClose={() => setAuthOpen(false)}
+      />
+    </>
+  );
+}

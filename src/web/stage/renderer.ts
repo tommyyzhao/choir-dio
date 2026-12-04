@@ -1,0 +1,1446 @@
+import {
+  getPartNotes,
+  type NoteEvent,
+  PART_NAMES,
+  type PartName,
+  type ScaleMode,
+  type SongScore,
+  type VerseLyrics,
+} from "../../shared/baml.js";
+import {
+  CHORAL_POCKET_CENTS,
+  DRIFT_CENTS,
+  getDiatonicPitchClasses,
+  type LoopRange,
+  midiToNoteName,
+  type PitchFrame,
+  type PitchZoomMode,
+  type VoiceToggleMap,
+} from "../../shared/player-contracts.js";
+
+export const NOW_LINE_RATIO = 0.28;
+const LYRIC_RAIL_HEIGHT = 44;
+const TOP_MARKER_BAND = 24;
+const TRACE_CAPACITY = 2048;
+const MAX_TRACE_GAP_BEATS = 0.35;
+const TRACE_BREAK_ZONE = 3;
+const MIN_MY_PART_SPAN_SEMITONES = 12;
+const MIN_FULL_SATB_SPAN_SEMITONES = 16;
+const DEFAULT_SNAP_THRESHOLD_BEATS = 0.45;
+const DRAG_ACTIVATION_PX = 4;
+
+// Calm Rehearsal Room palette (DESIGN.md)
+export const PALETTE = {
+  parchment: "#F9F7F2",
+  linen: "#F1EDE4",
+  linenBorder: "#DED7C8",
+  ink: "#1D2228",
+  inkMuted: "#555B63",
+  brass: "#6D5A3E",
+  slate: "#3B5B78",
+  sage: "#2F7D57",
+  amber: "#C68B2C",
+  terracotta: "#C05D4D",
+  neutralDot: "#8A8D93",
+  gridScale: "rgba(29, 34, 40, 0.08)",
+  gridFifth: "rgba(109, 90, 62, 0.22)",
+  gridTonic: "rgba(59, 91, 120, 0.32)",
+  measureLine: "rgba(29, 34, 40, 0.14)",
+  beatTick: "rgba(29, 34, 40, 0.055)",
+  loopWash: "rgba(109, 90, 62, 0.10)",
+  loopBorder: "rgba(109, 90, 62, 0.45)",
+  nowLine: "rgba(29, 34, 40, 0.68)",
+  myPartFill: "rgba(59, 91, 120, 0.22)",
+  myPartActiveFill: "rgba(59, 91, 120, 0.34)",
+  myPartStroke: "rgba(59, 91, 120, 0.78)",
+  myPartCenter: "rgba(59, 91, 120, 0.92)",
+  otherVoiceColor: "#3B5B78",
+  lyricHighlightBg: "rgba(109, 90, 62, 0.14)",
+} as const;
+
+export interface VerticalRange {
+  minMidi: number;
+  maxMidi: number;
+}
+
+export interface DiatonicGridLine {
+  midi: number;
+  pitchClass: number;
+  role: "do" | "sol" | "scale";
+  label: string;
+}
+
+export interface MeasureBarline {
+  beat: number;
+  measureNumber: number;
+  isPickupStart: boolean;
+}
+
+export interface PitchRollRenderState {
+  currentBeat: number;
+  myPart: PartName;
+  zoomMode: PitchZoomMode;
+  audibleParts: VoiceToggleMap;
+  activeVerseNumber: number;
+  activePhraseIndex: number;
+  loop: LoopRange | null;
+  countInBeatsRemaining: number;
+  isPlaying: boolean;
+  isScrubbing?: boolean;
+}
+
+export interface PitchRollMetrics {
+  width: number;
+  height: number;
+  nowX: number;
+  pixelsPerBeat: number;
+  stageTop: number;
+  stageBottom: number;
+  hasLyricRail: boolean;
+  minMidi: number;
+  maxMidi: number;
+}
+
+export interface PitchRollRendererOptions {
+  onSeek?: (beat: number) => void;
+  onScrubStateChange?: (isScrubbing: boolean, previewBeat: number | null) => void;
+}
+
+export interface Canvas2DContextLike {
+  save(): void;
+  restore(): void;
+  setTransform(a: number, b: number, c: number, d: number, e: number, f: number): void;
+  clearRect(x: number, y: number, w: number, h: number): void;
+  fillRect(x: number, y: number, w: number, h: number): void;
+  strokeRect(x: number, y: number, w: number, h: number): void;
+  beginPath(): void;
+  closePath(): void;
+  moveTo(x: number, y: number): void;
+  lineTo(x: number, y: number): void;
+  quadraticCurveTo(cpx: number, cpy: number, x: number, y: number): void;
+  arc(x: number, y: number, radius: number, startAngle: number, endAngle: number): void;
+  roundRect?(x: number, y: number, w: number, h: number, radii: number): void;
+  fill(): void;
+  stroke(): void;
+  clip(): void;
+  rect(x: number, y: number, w: number, h: number): void;
+  fillText(text: string, x: number, y: number, maxWidth?: number): void;
+  measureText(text: string): { width: number };
+  setLineDash(segments: number[]): void;
+  fillStyle: string | CanvasGradient | CanvasPattern;
+  strokeStyle: string | CanvasGradient | CanvasPattern;
+  lineWidth: number;
+  lineCap: CanvasLineCap;
+  lineJoin: CanvasLineJoin;
+  globalAlpha: number;
+  font: string;
+  textAlign: CanvasTextAlign;
+  textBaseline: CanvasTextBaseline;
+}
+
+export interface CanvasElementLike {
+  width: number;
+  height: number;
+  getContext(contextId: "2d"): Canvas2DContextLike | null;
+}
+
+interface PreparedVerse {
+  verseNumber: number;
+  startBeats: Float64Array;
+  endBeats: Float64Array;
+  texts: string[];
+  hyphenNext: Uint8Array;
+}
+
+interface PreparedScore {
+  score: SongScore;
+  partMinMidi: Record<PartName, number>;
+  partMaxMidi: Record<PartName, number>;
+  satbMinMidi: number;
+  satbMaxMidi: number;
+  phraseStarts: Float64Array;
+  phraseLabels: string[];
+  phraseCaptions: (string | null)[];
+  verses: Map<number, PreparedVerse>;
+  firstVerse: PreparedVerse | null;
+}
+
+const MIDI_LABELS: readonly string[] = Array.from({ length: 128 }, (_, midi) =>
+  midiToNoteName(midi),
+);
+const MEASURE_LABELS: readonly string[] = Array.from({ length: 512 }, (_, idx) =>
+  idx === 0 ? "" : String(idx),
+);
+const PHRASE_FALLBACK_LABELS: readonly string[] = Array.from(
+  { length: 128 },
+  (_, idx) => `P${idx + 1}`,
+);
+
+function hexToRgb(hex: string): [number, number, number] {
+  const clean = hex.startsWith("#") ? hex.slice(1) : hex;
+  const num = Number.parseInt(clean, 16);
+  return [(num >> 16) & 255, (num >> 8) & 255, num & 255];
+}
+
+function lerpChannel(a: number, b: number, t: number): number {
+  return Math.round(a + (b - a) * t);
+}
+
+function interpolateHex(hexA: string, hexB: string, t: number): string {
+  const clamped = Math.max(0, Math.min(1, t));
+  const [ar, ag, ab] = hexToRgb(hexA);
+  const [br, bg, bb] = hexToRgb(hexB);
+  const r = lerpChannel(ar, br, clamped).toString(16).padStart(2, "0");
+  const g = lerpChannel(ag, bg, clamped).toString(16).padStart(2, "0");
+  const b = lerpChannel(ab, bb, clamped).toString(16).padStart(2, "0");
+  return `#${r}${g}${b}`.toUpperCase();
+}
+
+// Pre-computed LUT across 0..120 cents so render() performs zero string allocations.
+const CENTS_COLOR_LUT: readonly string[] = Array.from({ length: 121 }, (_, absCents) => {
+  if (absCents <= 22) return PALETTE.sage;
+  if (absCents <= CHORAL_POCKET_CENTS) {
+    return interpolateHex(PALETTE.sage, "#52834B", (absCents - 22) / (CHORAL_POCKET_CENTS - 22));
+  }
+  if (absCents <= DRIFT_CENTS) {
+    return interpolateHex(
+      "#52834B",
+      PALETTE.amber,
+      (absCents - CHORAL_POCKET_CENTS) / (DRIFT_CENTS - CHORAL_POCKET_CENTS),
+    );
+  }
+  return interpolateHex(PALETTE.amber, PALETTE.terracotta, (absCents - DRIFT_CENTS) / 45);
+});
+
+export function centsToGradientColor(centsDelta: number | null, isUncertain: boolean): string {
+  if (isUncertain || centsDelta === null || !Number.isFinite(centsDelta)) {
+    return PALETTE.neutralDot;
+  }
+  const idx = Math.min(120, Math.max(0, Math.round(Math.abs(centsDelta))));
+  return CENTS_COLOR_LUT[idx] ?? PALETTE.terracotta;
+}
+
+export function computePixelsPerBeat(width: number): number {
+  const safeWidth = Math.max(240, width);
+  return Math.max(48, Math.min(76, 54 + (safeWidth - 360) * 0.018));
+}
+
+function scanPartRange(notes: readonly NoteEvent[]): [number, number] | null {
+  if (notes.length === 0) return null;
+  let min = 127;
+  let max = 0;
+  for (let i = 0; i < notes.length; i++) {
+    const note = notes[i];
+    if (!note) continue;
+    if (note.midi < min) min = note.midi;
+    if (note.midi > max) max = note.midi;
+  }
+  return min <= max ? [min, max] : null;
+}
+
+export function computeVerticalRange(
+  score: SongScore,
+  myPart: PartName,
+  zoomMode: PitchZoomMode,
+): VerticalRange {
+  let minMidi = 127;
+  let maxMidi = 0;
+
+  if (zoomMode === "my-part") {
+    const partNotes = getPartNotes(score, myPart);
+    const bounds = scanPartRange(partNotes);
+    if (bounds) {
+      minMidi = bounds[0];
+      maxMidi = bounds[1];
+    }
+  }
+
+  if (minMidi > maxMidi) {
+    for (let p = 0; p < PART_NAMES.length; p++) {
+      const part = PART_NAMES[p];
+      if (!part) continue;
+      const bounds = scanPartRange(getPartNotes(score, part));
+      if (!bounds) continue;
+      if (bounds[0] < minMidi) minMidi = bounds[0];
+      if (bounds[1] > maxMidi) maxMidi = bounds[1];
+    }
+  }
+
+  if (minMidi > maxMidi) {
+    minMidi = 56;
+    maxMidi = 72;
+  }
+
+  let paddedMin = minMidi - 2;
+  let paddedMax = maxMidi + 2;
+  const minSpan =
+    zoomMode === "full-satb" ? MIN_FULL_SATB_SPAN_SEMITONES : MIN_MY_PART_SPAN_SEMITONES;
+  const span = paddedMax - paddedMin;
+  if (span < minSpan) {
+    const extra = (minSpan - span) / 2;
+    paddedMin -= extra;
+    paddedMax += extra;
+  }
+  return { minMidi: paddedMin, maxMidi: paddedMax };
+}
+
+export function computeDiatonicGrid(
+  minMidi: number,
+  maxMidi: number,
+  keyTonicPc: number,
+  mode: ScaleMode,
+): DiatonicGridLine[] {
+  const pcs = getDiatonicPitchClasses(keyTonicPc, mode);
+  const tonicPc = ((keyTonicPc % 12) + 12) % 12;
+  const fifthPc = (tonicPc + 7) % 12;
+  const lines: DiatonicGridLine[] = [];
+  const low = Math.ceil(minMidi);
+  const high = Math.floor(maxMidi);
+
+  for (let midi = low; midi <= high; midi++) {
+    const pc = ((midi % 12) + 12) % 12;
+    if (!pcs.includes(pc)) continue;
+    const role: DiatonicGridLine["role"] = pc === tonicPc ? "do" : pc === fifthPc ? "sol" : "scale";
+    const noteName = MIDI_LABELS[midi] ?? midiToNoteName(midi);
+    const label =
+      role === "do" ? `Do · ${noteName}` : role === "sol" ? `Sol · ${noteName}` : noteName;
+    lines.push({ midi, pitchClass: pc, role, label });
+  }
+  return lines;
+}
+
+export function computeMeasureBarlines(
+  score: SongScore,
+  startBeat: number,
+  endBeat: number,
+): MeasureBarline[] {
+  const bpm = Math.max(1, score.beats_per_measure);
+  const pickup = Math.max(0, score.pickup_beats);
+  const clampedStart = Math.max(0, startBeat);
+  const clampedEnd = Math.min(score.total_beats, endBeat);
+  const result: MeasureBarline[] = [];
+
+  if (pickup > 0 && clampedStart <= 0 && clampedEnd >= 0) {
+    result.push({ beat: 0, measureNumber: 0, isPickupStart: true });
+  }
+
+  const firstMeasureIndex = clampedStart <= pickup ? 0 : Math.ceil((clampedStart - pickup) / bpm);
+  for (let idx = firstMeasureIndex; ; idx++) {
+    const beat = pickup + idx * bpm;
+    if (beat > clampedEnd + 1e-6) break;
+    if (beat >= clampedStart - 1e-6) {
+      result.push({
+        beat,
+        measureNumber: idx + 1,
+        isPickupStart: false,
+      });
+    }
+  }
+  return result;
+}
+
+export function findMagneticSnapBeat(
+  rawBeat: number,
+  score: SongScore,
+  thresholdBeats = DEFAULT_SNAP_THRESHOLD_BEATS,
+): number {
+  const clamped = Math.max(0, Math.min(score.total_beats, rawBeat));
+  let bestPhraseBeat = Number.NaN;
+  let bestPhraseDist = Number.POSITIVE_INFINITY;
+
+  for (let i = 0; i < score.phrases.length; i++) {
+    const phrase = score.phrases[i];
+    if (!phrase) continue;
+    const dist = Math.abs(clamped - phrase.start_beat);
+    if (dist <= thresholdBeats && dist < bestPhraseDist) {
+      bestPhraseDist = dist;
+      bestPhraseBeat = phrase.start_beat;
+    }
+  }
+
+  let bestBarBeat = Number.NaN;
+  let bestBarDist = Number.POSITIVE_INFINITY;
+  const barlines = computeMeasureBarlines(score, 0, score.total_beats);
+  for (let i = 0; i < barlines.length; i++) {
+    const bar = barlines[i];
+    if (!bar) continue;
+    const dist = Math.abs(clamped - bar.beat);
+    if (dist <= thresholdBeats && dist < bestBarDist) {
+      bestBarDist = dist;
+      bestBarBeat = bar.beat;
+    }
+  }
+
+  const endDist = Math.abs(clamped - score.total_beats);
+  if (endDist <= thresholdBeats && endDist < bestBarDist) {
+    bestBarDist = endDist;
+    bestBarBeat = score.total_beats;
+  }
+
+  if (
+    Number.isFinite(bestPhraseBeat) &&
+    (!Number.isFinite(bestBarBeat) || bestPhraseDist <= bestBarDist + 0.12)
+  ) {
+    return bestPhraseBeat;
+  }
+  if (Number.isFinite(bestBarBeat)) {
+    return bestBarBeat;
+  }
+  return clamped;
+}
+
+function prepareVerse(verse: VerseLyrics, totalBeats: number): PreparedVerse {
+  const sorted = [...verse.syllables].sort((a, b) => a.start_beat - b.start_beat);
+  const len = sorted.length;
+  const startBeats = new Float64Array(len);
+  const endBeats = new Float64Array(len);
+  const texts = new Array<string>(len);
+  const hyphenNext = new Uint8Array(len);
+
+  for (let i = 0; i < len; i++) {
+    const syl = sorted[i];
+    if (!syl) continue;
+    startBeats[i] = syl.start_beat;
+    const nextSyl = sorted[i + 1];
+    endBeats[i] = nextSyl
+      ? Math.min(syl.start_beat + 4, nextSyl.start_beat)
+      : Math.min(totalBeats, syl.start_beat + 2);
+    texts[i] = syl.hyphen_next ? `${syl.text}-` : syl.text;
+    hyphenNext[i] = syl.hyphen_next ? 1 : 0;
+  }
+
+  return {
+    verseNumber: verse.verse_number,
+    startBeats,
+    endBeats,
+    texts,
+    hyphenNext,
+  };
+}
+
+function prepareScore(score: SongScore): PreparedScore {
+  const partMinMidi: Record<PartName, number> = { Soprano: 56, Alto: 53, Tenor: 48, Bass: 41 };
+  const partMaxMidi: Record<PartName, number> = { Soprano: 74, Alto: 69, Tenor: 65, Bass: 60 };
+  let satbMin = 127;
+  let satbMax = 0;
+
+  for (let i = 0; i < PART_NAMES.length; i++) {
+    const part = PART_NAMES[i];
+    if (!part) continue;
+    const bounds = scanPartRange(getPartNotes(score, part));
+    if (!bounds) continue;
+    partMinMidi[part] = bounds[0];
+    partMaxMidi[part] = bounds[1];
+    if (bounds[0] < satbMin) satbMin = bounds[0];
+    if (bounds[1] > satbMax) satbMax = bounds[1];
+  }
+  if (satbMin > satbMax) {
+    satbMin = 48;
+    satbMax = 72;
+  }
+
+  const phraseStarts = new Float64Array(score.phrases.length);
+  const phraseLabels = new Array<string>(score.phrases.length);
+  const phraseCaptions = new Array<string | null>(score.phrases.length);
+  for (let i = 0; i < score.phrases.length; i++) {
+    const phrase = score.phrases[i];
+    if (!phrase) continue;
+    phraseStarts[i] = phrase.start_beat;
+    phraseLabels[i] = phrase.section_name?.trim() || (PHRASE_FALLBACK_LABELS[i] ?? `P${i + 1}`);
+    const cap = phrase.caption?.trim();
+    phraseCaptions[i] = cap && cap.length > 0 ? cap : null;
+  }
+
+  const verses = new Map<number, PreparedVerse>();
+  let firstVerse: PreparedVerse | null = null;
+  for (let i = 0; i < score.verses.length; i++) {
+    const v = score.verses[i];
+    if (!v) continue;
+    const preparedVerse = prepareVerse(v, score.total_beats);
+    verses.set(v.verse_number, preparedVerse);
+    if (!firstVerse) firstVerse = preparedVerse;
+  }
+
+  return {
+    score,
+    partMinMidi,
+    partMaxMidi,
+    satbMinMidi: satbMin,
+    satbMaxMidi: satbMax,
+    phraseStarts,
+    phraseLabels,
+    phraseCaptions,
+    verses,
+    firstVerse,
+  };
+}
+
+function drawRoundedBar(
+  ctx: Canvas2DContextLike,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  radius: number,
+): void {
+  const r = Math.min(radius, w * 0.5, h * 0.5);
+  if (typeof ctx.roundRect === "function") {
+    ctx.beginPath();
+    ctx.roundRect(x, y, w, h, r);
+    return;
+  }
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.lineTo(x + w - r, y);
+  ctx.quadraticCurveTo(x + w, y, x + w, y + r);
+  ctx.lineTo(x + w, y + h - r);
+  ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+  ctx.lineTo(x + r, y + h);
+  ctx.quadraticCurveTo(x, y + h, x, y + h - r);
+  ctx.lineTo(x, y + r);
+  ctx.quadraticCurveTo(x, y, x + r, y);
+  ctx.closePath();
+}
+
+/**
+ * Deep Canvas 2D renderer for the horizontal scrolling pitch-roll stage.
+ * Uses pre-allocated typed arrays and LUTs so `render()` produces zero heap allocations.
+ */
+export class PitchRollRenderer {
+  private readonly canvas: CanvasElementLike;
+  private readonly ctx: Canvas2DContextLike;
+  private readonly onSeek?: (beat: number) => void;
+  private readonly onScrubStateChange?: (isScrubbing: boolean, previewBeat: number | null) => void;
+
+  private width = 390;
+  private height = 460;
+  private dpr = 1;
+  private prepared: PreparedScore | null = null;
+
+  // Smooth zoom bounds (no allocations during lerp)
+  private currentMinMidi = 54;
+  private currentMaxMidi = 74;
+  private targetMinMidi = 54;
+  private targetMaxMidi = 74;
+  private hasZoomTarget = false;
+
+  // Pre-allocated vocal trace ring buffer
+  private readonly traceBeat = new Float64Array(TRACE_CAPACITY);
+  private readonly traceMidi = new Float32Array(TRACE_CAPACITY);
+  private readonly traceCents = new Float32Array(TRACE_CAPACITY);
+  private readonly traceZone = new Uint8Array(TRACE_CAPACITY);
+  private traceHead = 0;
+  private traceCount = 0;
+  private lastPushedBeat = Number.NEGATIVE_INFINITY;
+
+  // Pre-allocated grid scratch buffers
+  private readonly diatonicPcMask = new Uint8Array(12);
+  private readonly gridMidis = new Int16Array(128);
+  private readonly gridRoles = new Uint8Array(128); // 0=scale, 1=do, 2=sol
+  private gridCount = 0;
+
+  // Pointer drag-scrub state
+  private pointerId: number | null = null;
+  private dragStartX = 0;
+  private dragStartBeat = 0;
+  private isDragging = false;
+  private scrubPreviewBeat = 0;
+  private lastRenderedBeat = 0;
+
+  // Pre-allocated text cache for diatonic anchor labels
+  private tonicDoLabels: string[] = Array.from(
+    { length: 128 },
+    (_, m) => `Do · ${MIDI_LABELS[m] ?? ""}`,
+  );
+  private fifthSolLabels: string[] = Array.from(
+    { length: 128 },
+    (_, m) => `Sol · ${MIDI_LABELS[m] ?? ""}`,
+  );
+  private lastTonicPc = -1;
+
+  constructor(canvas: CanvasElementLike, options: PitchRollRendererOptions = {}) {
+    const ctx = canvas.getContext("2d");
+    if (!ctx) {
+      throw new Error("PitchRollRenderer requires a 2D canvas context.");
+    }
+    this.canvas = canvas;
+    this.ctx = ctx;
+    this.onSeek = options.onSeek;
+    this.onScrubStateChange = options.onScrubStateChange;
+  }
+
+  setScore(score: SongScore | null): void {
+    this.prepared = score ? prepareScore(score) : null;
+    this.hasZoomTarget = false;
+    this.clearTrace();
+    for (let p = 0; p < 12; p++) {
+      this.diatonicPcMask[p] = 0;
+    }
+    if (score) {
+      const pcs = getDiatonicPitchClasses(score.key_tonic_pc, score.mode);
+      for (let i = 0; i < pcs.length; i++) {
+        const pc = pcs[i];
+        if (pc !== undefined && pc >= 0 && pc < 12) {
+          this.diatonicPcMask[pc] = 1;
+        }
+      }
+      if (score.key_tonic_pc !== this.lastTonicPc) {
+        this.lastTonicPc = score.key_tonic_pc;
+        for (let m = 0; m < 128; m++) {
+          this.tonicDoLabels[m] = `Do · ${MIDI_LABELS[m] ?? ""}`;
+          this.fifthSolLabels[m] = `Sol · ${MIDI_LABELS[m] ?? ""}`;
+        }
+      }
+    }
+  }
+
+  resize(cssWidth: number, cssHeight: number, devicePixelRatio = 1): void {
+    const nextW = Math.max(1, Math.round(cssWidth));
+    const nextH = Math.max(1, Math.round(cssHeight));
+    const nextDpr = Math.max(1, Math.min(3, devicePixelRatio || 1));
+    if (nextW === this.width && nextH === this.height && nextDpr === this.dpr) {
+      return;
+    }
+    this.width = nextW;
+    this.height = nextH;
+    this.dpr = nextDpr;
+    this.canvas.width = Math.round(nextW * nextDpr);
+    this.canvas.height = Math.round(nextH * nextDpr);
+  }
+
+  clearTrace(): void {
+    this.traceHead = 0;
+    this.traceCount = 0;
+    this.lastPushedBeat = Number.NEGATIVE_INFINITY;
+  }
+
+  pushPitchFrame(frame: PitchFrame): void {
+    if (frame.beat < this.lastPushedBeat - 0.5) {
+      // Loop wrap or backward scrub: start a fresh trace wake.
+      this.clearTrace();
+    }
+    const idx = this.traceHead;
+    this.traceBeat[idx] = frame.beat;
+    this.traceMidi[idx] = frame.midiFloat ?? Number.NaN;
+    this.traceCents[idx] = frame.centsDelta ?? Number.NaN;
+    this.traceZone[idx] =
+      frame.zone === "in-pocket"
+        ? 0
+        : frame.zone === "drift"
+          ? 1
+          : frame.zone === "off-pitch"
+            ? 2
+            : TRACE_BREAK_ZONE;
+
+    this.traceHead = (idx + 1) % TRACE_CAPACITY;
+    if (this.traceCount < TRACE_CAPACITY) {
+      this.traceCount += 1;
+    }
+    this.lastPushedBeat = frame.beat;
+  }
+
+  getTraceCount(): number {
+    return this.traceCount;
+  }
+
+  handlePointerDown(clientX: number, pointerId: number, currentBeat: number): void {
+    if (!this.prepared) return;
+    this.pointerId = pointerId;
+    this.dragStartX = clientX;
+    this.dragStartBeat = currentBeat;
+    this.isDragging = false;
+    this.scrubPreviewBeat = currentBeat;
+  }
+
+  handlePointerMove(clientX: number, pointerId: number): number | null {
+    if (this.pointerId !== pointerId || !this.prepared) return null;
+    const dx = clientX - this.dragStartX;
+    if (!this.isDragging && Math.abs(dx) >= DRAG_ACTIVATION_PX) {
+      this.isDragging = true;
+    }
+    if (!this.isDragging) return null;
+
+    const pxPerBeat = computePixelsPerBeat(this.width);
+    const rawBeat = this.dragStartBeat - dx / pxPerBeat;
+    const clamped = Math.max(0, Math.min(this.prepared.score.total_beats, rawBeat));
+    this.scrubPreviewBeat = clamped;
+    this.onScrubStateChange?.(true, clamped);
+    return clamped;
+  }
+
+  handlePointerUp(clientX: number, pointerId: number): number | null {
+    if (this.pointerId !== pointerId || !this.prepared) return null;
+    const dx = clientX - this.dragStartX;
+    const wasDragging = this.isDragging || Math.abs(dx) >= DRAG_ACTIVATION_PX;
+    this.pointerId = null;
+    this.isDragging = false;
+
+    if (!wasDragging) {
+      this.onScrubStateChange?.(false, null);
+      return null;
+    }
+
+    const pxPerBeat = computePixelsPerBeat(this.width);
+    const rawBeat = this.dragStartBeat - dx / pxPerBeat;
+    const snapped = findMagneticSnapBeat(rawBeat, this.prepared.score);
+    this.clearTrace();
+    this.onScrubStateChange?.(false, null);
+    this.onSeek?.(snapped);
+    return snapped;
+  }
+
+  handlePointerCancel(pointerId: number): void {
+    if (this.pointerId !== pointerId) return;
+    this.pointerId = null;
+    this.isDragging = false;
+    this.onScrubStateChange?.(false, null);
+  }
+
+  getMetrics(
+    myPart: PartName,
+    zoomMode: PitchZoomMode,
+    activeVerseNumber: number,
+  ): PitchRollMetrics {
+    const score = this.prepared?.score ?? null;
+    const range = score
+      ? this.resolveTargetRange(score, myPart, zoomMode)
+      : { minMidi: this.currentMinMidi, maxMidi: this.currentMaxMidi };
+    const hasLyricRail = score ? this.hasVisibleLyricRail(score, activeVerseNumber) : false;
+    const stageTop = TOP_MARKER_BAND;
+    const stageBottom = hasLyricRail ? this.height - LYRIC_RAIL_HEIGHT : this.height - 10;
+    return {
+      width: this.width,
+      height: this.height,
+      nowX: this.width * NOW_LINE_RATIO,
+      pixelsPerBeat: computePixelsPerBeat(this.width),
+      stageTop,
+      stageBottom,
+      hasLyricRail,
+      minMidi: range.minMidi,
+      maxMidi: range.maxMidi,
+    };
+  }
+
+  beatToScreenX(beat: number, currentBeat: number): number {
+    const nowX = this.width * NOW_LINE_RATIO;
+    const pxPerBeat = computePixelsPerBeat(this.width);
+    return nowX + (beat - currentBeat) * pxPerBeat;
+  }
+
+  screenXToBeat(screenX: number, currentBeat: number): number {
+    const nowX = this.width * NOW_LINE_RATIO;
+    const pxPerBeat = computePixelsPerBeat(this.width);
+    return currentBeat + (screenX - nowX) / pxPerBeat;
+  }
+
+  midiToScreenY(
+    midi: number,
+    stageTop: number,
+    stageBottom: number,
+    minMidi: number,
+    maxMidi: number,
+  ): number {
+    const span = Math.max(1, maxMidi - minMidi);
+    const norm = (midi - minMidi) / span;
+    return stageBottom - norm * (stageBottom - stageTop);
+  }
+
+  render(state: PitchRollRenderState): void {
+    const ctx = this.ctx;
+    const width = this.width;
+    const height = this.height;
+    const dpr = this.dpr;
+
+    ctx.save();
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+    // Background parchment fill
+    ctx.fillStyle = PALETTE.parchment;
+    ctx.fillRect(0, 0, width, height);
+
+    const prepared = this.prepared;
+    if (!prepared) {
+      ctx.restore();
+      return;
+    }
+
+    const score = prepared.score;
+    const beat = this.isDragging ? this.scrubPreviewBeat : state.currentBeat;
+    this.lastRenderedBeat = beat;
+
+    // Update smooth vertical range
+    this.updateVerticalZoom(prepared, state.myPart, state.zoomMode, state.isPlaying);
+    const minMidi = this.currentMinMidi;
+    const maxMidi = this.currentMaxMidi;
+
+    const hasLyricRail = this.hasVisibleLyricRail(score, state.activeVerseNumber);
+    const stageTop = TOP_MARKER_BAND;
+    const stageBottom = hasLyricRail ? height - LYRIC_RAIL_HEIGHT : height - 10;
+    const stageHeight = Math.max(40, stageBottom - stageTop);
+    const pxPerSemitone = stageHeight / Math.max(1, maxMidi - minMidi);
+    const nowX = width * NOW_LINE_RATIO;
+    const pxPerBeat = computePixelsPerBeat(width);
+    const leftBeat = beat - nowX / pxPerBeat;
+    const rightBeat = beat + (width - nowX) / pxPerBeat;
+
+    // 1. Active A-B / Phrase loop warm wash
+    if (state.loop) {
+      const lx0 = Math.max(0, nowX + (state.loop.startBeat - beat) * pxPerBeat);
+      const lx1 = Math.min(width, nowX + (state.loop.endBeat - beat) * pxPerBeat);
+      if (lx1 > lx0) {
+        ctx.fillStyle = PALETTE.loopWash;
+        ctx.fillRect(lx0, stageTop, lx1 - lx0, stageHeight);
+        ctx.strokeStyle = PALETTE.loopBorder;
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(lx0, stageTop);
+        ctx.lineTo(lx0, stageBottom);
+        ctx.moveTo(lx1, stageTop);
+        ctx.lineTo(lx1, stageBottom);
+        ctx.stroke();
+      }
+    }
+
+    // 2. Diatonic scale grid (Do & Sol firmer anchors)
+    this.renderDiatonicGrid(ctx, score, width, stageTop, stageBottom, minMidi, maxMidi);
+
+    // 3. Pickup-aware measure barlines & beat ticks
+    this.renderMeasureGrid(
+      ctx,
+      score,
+      beat,
+      nowX,
+      pxPerBeat,
+      leftBeat,
+      rightBeat,
+      stageTop,
+      stageBottom,
+    );
+
+    // 4. Phrase markers along top band
+    this.renderPhraseMarkers(
+      ctx,
+      prepared,
+      beat,
+      nowX,
+      pxPerBeat,
+      leftBeat,
+      rightBeat,
+      state.activePhraseIndex,
+    );
+
+    // Clip pitch area for notes & trace
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(0, stageTop, width, stageHeight);
+    ctx.clip();
+
+    // 5. Other SATB voices softly faded (~18% opacity, edge-fade when outside zoom)
+    this.renderOtherVoices(
+      ctx,
+      score,
+      state.myPart,
+      state.audibleParts,
+      beat,
+      nowX,
+      pxPerBeat,
+      leftBeat,
+      rightBeat,
+      stageTop,
+      stageBottom,
+      minMidi,
+      maxMidi,
+      pxPerSemitone,
+    );
+
+    // 6. My Part prominent ±40¢ rounded note ribbons + onset ticks
+    this.renderMyPart(
+      ctx,
+      getPartNotes(score, state.myPart),
+      beat,
+      nowX,
+      pxPerBeat,
+      leftBeat,
+      rightBeat,
+      stageTop,
+      stageBottom,
+      minMidi,
+      maxMidi,
+      pxPerSemitone,
+    );
+
+    // 7. Trailing vocal ink ribbon behind Now line
+    this.renderVocalTrace(
+      ctx,
+      beat,
+      nowX,
+      pxPerBeat,
+      leftBeat,
+      stageTop,
+      stageBottom,
+      minMidi,
+      maxMidi,
+    );
+
+    ctx.restore();
+
+    // 8. Fixed asymmetric Now Line
+    ctx.strokeStyle = PALETTE.nowLine;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(nowX, stageTop);
+    ctx.lineTo(nowX, stageBottom);
+    ctx.stroke();
+
+    // Count-in indicator badge near Now line
+    if (state.countInBeatsRemaining > 0) {
+      ctx.fillStyle = PALETTE.brass;
+      ctx.font = "600 13px -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      const countLabel = state.countInBeatsRemaining > 1.0 ? "Breathe · 2" : "Breathe · 1";
+      ctx.fillText(countLabel, nowX, stageTop + 14);
+    }
+
+    // 9. Syllable-synced lyrics rail (or caption fallback)
+    if (hasLyricRail) {
+      this.renderLyricRail(
+        ctx,
+        prepared,
+        state.activeVerseNumber,
+        state.activePhraseIndex,
+        beat,
+        nowX,
+        pxPerBeat,
+        leftBeat,
+        rightBeat,
+        width,
+        stageBottom,
+      );
+    }
+
+    ctx.restore();
+  }
+
+  private computeTargetZoomBounds(
+    prepared: PreparedScore,
+    myPart: PartName,
+    zoomMode: PitchZoomMode,
+  ): void {
+    const min = zoomMode === "full-satb" ? prepared.satbMinMidi : prepared.partMinMidi[myPart];
+    const max = zoomMode === "full-satb" ? prepared.satbMaxMidi : prepared.partMaxMidi[myPart];
+    let paddedMin = min - 2;
+    let paddedMax = max + 2;
+    const minSpan =
+      zoomMode === "full-satb" ? MIN_FULL_SATB_SPAN_SEMITONES : MIN_MY_PART_SPAN_SEMITONES;
+    const span = paddedMax - paddedMin;
+    if (span < minSpan) {
+      const extra = (minSpan - span) / 2;
+      paddedMin -= extra;
+      paddedMax += extra;
+    }
+    this.targetMinMidi = paddedMin;
+    this.targetMaxMidi = paddedMax;
+  }
+
+  private resolveTargetRange(
+    score: SongScore,
+    myPart: PartName,
+    zoomMode: PitchZoomMode,
+  ): VerticalRange {
+    if (!this.prepared) return computeVerticalRange(score, myPart, zoomMode);
+    this.computeTargetZoomBounds(this.prepared, myPart, zoomMode);
+    return { minMidi: this.targetMinMidi, maxMidi: this.targetMaxMidi };
+  }
+
+  private updateVerticalZoom(
+    prepared: PreparedScore,
+    myPart: PartName,
+    zoomMode: PitchZoomMode,
+    isPlaying: boolean,
+  ): void {
+    this.computeTargetZoomBounds(prepared, myPart, zoomMode);
+
+    if (!this.hasZoomTarget || !isPlaying) {
+      this.currentMinMidi = this.targetMinMidi;
+      this.currentMaxMidi = this.targetMaxMidi;
+      this.hasZoomTarget = true;
+      return;
+    }
+
+    const alpha = 0.18;
+    this.currentMinMidi += (this.targetMinMidi - this.currentMinMidi) * alpha;
+    this.currentMaxMidi += (this.targetMaxMidi - this.currentMaxMidi) * alpha;
+    if (Math.abs(this.targetMinMidi - this.currentMinMidi) < 0.02) {
+      this.currentMinMidi = this.targetMinMidi;
+    }
+    if (Math.abs(this.targetMaxMidi - this.currentMaxMidi) < 0.02) {
+      this.currentMaxMidi = this.targetMaxMidi;
+    }
+  }
+
+  private renderDiatonicGrid(
+    ctx: Canvas2DContextLike,
+    score: SongScore,
+    width: number,
+    stageTop: number,
+    stageBottom: number,
+    minMidi: number,
+    maxMidi: number,
+  ): void {
+    const tonicPc = ((score.key_tonic_pc % 12) + 12) % 12;
+    const fifthPc = (tonicPc + 7) % 12;
+    const low = Math.max(0, Math.ceil(minMidi));
+    const high = Math.min(127, Math.floor(maxMidi));
+    let count = 0;
+
+    for (let midi = low; midi <= high; midi++) {
+      const pc = ((midi % 12) + 12) % 12;
+      if (this.diatonicPcMask[pc] !== 1) continue;
+      this.gridMidis[count] = midi;
+      this.gridRoles[count] = pc === tonicPc ? 1 : pc === fifthPc ? 2 : 0;
+      count += 1;
+    }
+    this.gridCount = count;
+
+    ctx.font = "500 10px -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif";
+    ctx.textAlign = "left";
+    ctx.textBaseline = "middle";
+
+    for (let i = 0; i < this.gridCount; i++) {
+      const midi = this.gridMidis[i] ?? 60;
+      const role = this.gridRoles[i] ?? 0;
+      const y = this.midiToScreenY(midi, stageTop, stageBottom, minMidi, maxMidi);
+
+      if (role === 1) {
+        ctx.strokeStyle = PALETTE.gridTonic;
+        ctx.lineWidth = 1.3;
+      } else if (role === 2) {
+        ctx.strokeStyle = PALETTE.gridFifth;
+        ctx.lineWidth = 1.1;
+      } else {
+        ctx.strokeStyle = PALETTE.gridScale;
+        ctx.lineWidth = 1;
+      }
+
+      ctx.beginPath();
+      ctx.moveTo(0, y);
+      ctx.lineTo(width, y);
+      ctx.stroke();
+
+      if (role === 1) {
+        ctx.fillStyle = PALETTE.slate;
+        ctx.fillText(this.tonicDoLabels[midi] ?? "", 6, y - 7);
+      } else if (role === 2) {
+        ctx.fillStyle = PALETTE.brass;
+        ctx.fillText(this.fifthSolLabels[midi] ?? "", 6, y - 7);
+      }
+    }
+  }
+
+  private renderMeasureGrid(
+    ctx: Canvas2DContextLike,
+    score: SongScore,
+    beat: number,
+    nowX: number,
+    pxPerBeat: number,
+    leftBeat: number,
+    rightBeat: number,
+    stageTop: number,
+    stageBottom: number,
+  ): void {
+    const bpm = Math.max(1, score.beats_per_measure);
+    const pickup = Math.max(0, score.pickup_beats);
+    const minBeat = Math.max(0, leftBeat);
+    const maxBeat = Math.min(score.total_beats, rightBeat);
+
+    // Subtle beat ticks
+    ctx.strokeStyle = PALETTE.beatTick;
+    ctx.lineWidth = 1;
+    const firstTick = Math.ceil(minBeat);
+    for (let tb = firstTick; tb <= maxBeat; tb += 1) {
+      const x = nowX + (tb - beat) * pxPerBeat;
+      ctx.beginPath();
+      ctx.moveTo(x, stageTop);
+      ctx.lineTo(x, stageBottom);
+      ctx.stroke();
+    }
+
+    // Pickup-offset measure barlines
+    ctx.strokeStyle = PALETTE.measureLine;
+    ctx.lineWidth = 1.25;
+    ctx.fillStyle = PALETTE.inkMuted;
+    ctx.font = "500 10px -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif";
+    ctx.textAlign = "left";
+    ctx.textBaseline = "top";
+
+    if (pickup > 0 && minBeat <= 0 && maxBeat >= 0) {
+      const x0 = nowX + (0 - beat) * pxPerBeat;
+      ctx.beginPath();
+      ctx.moveTo(x0, stageTop);
+      ctx.lineTo(x0, stageBottom);
+      ctx.stroke();
+    }
+
+    const firstIdx = minBeat <= pickup ? 0 : Math.ceil((minBeat - pickup) / bpm);
+    for (let idx = firstIdx; ; idx++) {
+      const mb = pickup + idx * bpm;
+      if (mb > maxBeat + 1e-6) break;
+      const x = nowX + (mb - beat) * pxPerBeat;
+      ctx.beginPath();
+      ctx.moveTo(x, stageTop);
+      ctx.lineTo(x, stageBottom);
+      ctx.stroke();
+
+      const measureNumber = idx + 1;
+      if (measureNumber < MEASURE_LABELS.length) {
+        const label = MEASURE_LABELS[measureNumber] ?? "";
+        if (label) {
+          ctx.fillText(label, x + 4, stageTop + 2);
+        }
+      }
+    }
+  }
+
+  private renderPhraseMarkers(
+    ctx: Canvas2DContextLike,
+    prepared: PreparedScore,
+    beat: number,
+    nowX: number,
+    pxPerBeat: number,
+    leftBeat: number,
+    rightBeat: number,
+    activePhraseIndex: number,
+  ): void {
+    const starts = prepared.phraseStarts;
+    const labels = prepared.phraseLabels;
+    ctx.font = "600 11px -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif";
+    ctx.textAlign = "left";
+    ctx.textBaseline = "middle";
+
+    for (let i = 0; i < starts.length; i++) {
+      const startBeat = starts[i] ?? 0;
+      if (startBeat < leftBeat - 4 || startBeat > rightBeat) continue;
+      const x = nowX + (startBeat - beat) * pxPerBeat;
+      const isActive = i === activePhraseIndex;
+
+      ctx.strokeStyle = isActive ? PALETTE.brass : PALETTE.linenBorder;
+      ctx.lineWidth = isActive ? 1.5 : 1;
+      ctx.beginPath();
+      ctx.moveTo(x, 2);
+      ctx.lineTo(x, TOP_MARKER_BAND - 2);
+      ctx.stroke();
+
+      ctx.fillStyle = isActive ? PALETTE.brass : PALETTE.inkMuted;
+      ctx.fillText(labels[i] ?? "", x + 5, TOP_MARKER_BAND * 0.5);
+    }
+  }
+
+  private renderOtherVoices(
+    ctx: Canvas2DContextLike,
+    score: SongScore,
+    myPart: PartName,
+    audibleParts: VoiceToggleMap,
+    beat: number,
+    nowX: number,
+    pxPerBeat: number,
+    leftBeat: number,
+    rightBeat: number,
+    stageTop: number,
+    stageBottom: number,
+    minMidi: number,
+    maxMidi: number,
+    pxPerSemitone: number,
+  ): void {
+    const ribbonHeight = Math.max(5, Math.min(12, pxPerSemitone * 0.48));
+    const halfH = ribbonHeight * 0.5;
+
+    for (let p = 0; p < PART_NAMES.length; p++) {
+      const part = PART_NAMES[p];
+      if (!part || part === myPart) continue;
+      const notes = getPartNotes(score, part);
+      const isAudible = audibleParts[part];
+      const baseAlpha = isAudible ? 0.18 : 0.1;
+
+      for (let i = 0; i < notes.length; i++) {
+        const note = notes[i];
+        if (!note) continue;
+        const noteEnd = note.start_beat + note.duration_beat;
+        if (noteEnd < leftBeat || note.start_beat > rightBeat) continue;
+
+        const x = nowX + (note.start_beat - beat) * pxPerBeat;
+        const w = Math.max(4, note.duration_beat * pxPerBeat - 1.5);
+        const outHigh = note.midi > maxMidi - 0.3;
+        const outLow = note.midi < minMidi + 0.3;
+
+        if (outHigh || outLow) {
+          // Soft edge-fade when outside current zoom window
+          const edgeY = outHigh ? stageTop + 3 : stageBottom - 6;
+          ctx.globalAlpha = baseAlpha * 0.5;
+          ctx.fillStyle = PALETTE.otherVoiceColor;
+          ctx.fillRect(x, edgeY, w, 3);
+        } else {
+          const cy = this.midiToScreenY(note.midi, stageTop, stageBottom, minMidi, maxMidi);
+          ctx.globalAlpha = baseAlpha;
+          ctx.fillStyle = PALETTE.otherVoiceColor;
+          drawRoundedBar(ctx, x, cy - halfH, w, ribbonHeight, halfH);
+          ctx.fill();
+        }
+      }
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  private renderMyPart(
+    ctx: Canvas2DContextLike,
+    notes: readonly NoteEvent[],
+    beat: number,
+    nowX: number,
+    pxPerBeat: number,
+    leftBeat: number,
+    rightBeat: number,
+    stageTop: number,
+    stageBottom: number,
+    minMidi: number,
+    maxMidi: number,
+    pxPerSemitone: number,
+  ): void {
+    // Vertical height physically represents the ±40¢ (0.8 semitone) in-tune pocket
+    const pocketHeight = Math.max(12, pxPerSemitone * ((CHORAL_POCKET_CENTS * 2) / 100));
+    const halfPocket = pocketHeight * 0.5;
+    const radius = Math.min(8, halfPocket * 0.7);
+
+    for (let i = 0; i < notes.length; i++) {
+      const note = notes[i];
+      if (!note) continue;
+      const noteEnd = note.start_beat + note.duration_beat;
+      if (noteEnd < leftBeat || note.start_beat > rightBeat) continue;
+
+      const x = nowX + (note.start_beat - beat) * pxPerBeat;
+      const gap = note.articulated ? 1.5 : 0;
+      const w = Math.max(4, note.duration_beat * pxPerBeat - gap);
+      const cy = this.midiToScreenY(note.midi, stageTop, stageBottom, minMidi, maxMidi);
+      const isCurrent = beat >= note.start_beat && beat <= noteEnd;
+
+      drawRoundedBar(ctx, x, cy - halfPocket, w, pocketHeight, radius);
+      ctx.fillStyle = isCurrent ? PALETTE.myPartActiveFill : PALETTE.myPartFill;
+      ctx.fill();
+      ctx.strokeStyle = isCurrent ? PALETTE.brass : PALETTE.myPartStroke;
+      ctx.lineWidth = isCurrent ? 1.75 : 1.25;
+      ctx.stroke();
+
+      // Exact target pitch center line inside the ±40¢ pocket
+      ctx.strokeStyle = isCurrent ? PALETTE.brass : PALETTE.myPartCenter;
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(x + 2, cy);
+      ctx.lineTo(x + w - 2, cy);
+      ctx.stroke();
+
+      // Crisp onset tick for articulated fresh attacks (distinguishes repeated same-pitch notes)
+      if (note.articulated) {
+        ctx.strokeStyle = PALETTE.ink;
+        ctx.lineWidth = 2.2;
+        ctx.beginPath();
+        ctx.moveTo(x + 1, cy - halfPocket + 2);
+        ctx.lineTo(x + 1, cy + halfPocket - 2);
+        ctx.stroke();
+      }
+    }
+  }
+
+  private renderVocalTrace(
+    ctx: Canvas2DContextLike,
+    beat: number,
+    nowX: number,
+    pxPerBeat: number,
+    leftBeat: number,
+    stageTop: number,
+    stageBottom: number,
+    minMidi: number,
+    maxMidi: number,
+  ): void {
+    const count = this.traceCount;
+    if (count === 0) return;
+
+    const startIdx = (this.traceHead - count + TRACE_CAPACITY) % TRACE_CAPACITY;
+    let prevX = 0;
+    let prevY = 0;
+    let prevBeat = Number.NEGATIVE_INFINITY;
+    let prevVoiced = false;
+    let lastLiveX = 0;
+    let lastLiveY = 0;
+    let lastLiveColor: string = PALETTE.sage;
+    let hasLastLive = false;
+
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+
+    for (let k = 0; k < count; k++) {
+      const idx = (startIdx + k) % TRACE_CAPACITY;
+      const tb = this.traceBeat[idx] ?? 0;
+      if (tb < leftBeat - 0.5 || tb > beat + 0.08) {
+        prevVoiced = false;
+        continue;
+      }
+
+      const zone = this.traceZone[idx] ?? TRACE_BREAK_ZONE;
+      const midi = this.traceMidi[idx] ?? Number.NaN;
+      const cents = this.traceCents[idx] ?? Number.NaN;
+      const x = nowX + (tb - beat) * pxPerBeat;
+
+      // Wake fades softly toward the left edge
+      const wakeRatio = nowX > 1 ? Math.max(0.15, Math.min(1, x / nowX)) : 1;
+
+      if (zone === TRACE_BREAK_ZONE || !Number.isFinite(midi)) {
+        // Faint neutral dots on breath / unvoiced / uncertain bleed frames
+        if (prevVoiced) {
+          ctx.globalAlpha = 0.5 * wakeRatio;
+          ctx.fillStyle = PALETTE.neutralDot;
+          ctx.beginPath();
+          ctx.arc(x, prevY, 2.1, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        prevVoiced = false;
+        prevBeat = tb;
+        continue;
+      }
+
+      const y = this.midiToScreenY(midi, stageTop, stageBottom, minMidi, maxMidi);
+      const color = centsToGradientColor(cents, false);
+
+      if (prevVoiced && tb > prevBeat && tb - prevBeat <= MAX_TRACE_GAP_BEATS) {
+        ctx.globalAlpha = 0.88 * wakeRatio;
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 4.2;
+        ctx.beginPath();
+        ctx.moveTo(prevX, prevY);
+        ctx.lineTo(x, y);
+        ctx.stroke();
+      } else {
+        ctx.globalAlpha = 0.85 * wakeRatio;
+        ctx.fillStyle = color;
+        ctx.beginPath();
+        ctx.arc(x, y, 2.4, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      prevX = x;
+      prevY = y;
+      prevBeat = tb;
+      prevVoiced = true;
+
+      if (Math.abs(tb - beat) <= 0.22) {
+        lastLiveX = x;
+        lastLiveY = y;
+        lastLiveColor = color;
+        hasLastLive = true;
+      }
+    }
+
+    if (hasLastLive) {
+      ctx.globalAlpha = 1;
+      ctx.fillStyle = lastLiveColor;
+      ctx.beginPath();
+      ctx.arc(lastLiveX, lastLiveY, 5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = PALETTE.parchment;
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  private hasVisibleLyricRail(score: SongScore, activeVerseNumber: number): boolean {
+    if (!score.lyrics_enabled) return false;
+    const prepared = this.prepared;
+    if (prepared?.verses.get(activeVerseNumber)?.texts.length) {
+      return true;
+    }
+    for (let i = 0; i < score.phrases.length; i++) {
+      if (score.phrases[i]?.caption) return true;
+    }
+    return false;
+  }
+
+  private renderLyricRail(
+    ctx: Canvas2DContextLike,
+    prepared: PreparedScore,
+    activeVerseNumber: number,
+    activePhraseIndex: number,
+    beat: number,
+    nowX: number,
+    pxPerBeat: number,
+    leftBeat: number,
+    rightBeat: number,
+    width: number,
+    stageBottom: number,
+  ): void {
+    const railY = stageBottom;
+    ctx.fillStyle = PALETTE.linen;
+    ctx.fillRect(0, railY, width, LYRIC_RAIL_HEIGHT);
+    ctx.strokeStyle = PALETTE.linenBorder;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(0, railY);
+    ctx.lineTo(width, railY);
+    ctx.stroke();
+
+    const verse = prepared.verses.get(activeVerseNumber) ?? prepared.firstVerse;
+    if (verse && verse.texts.length > 0) {
+      ctx.textAlign = "left";
+      ctx.textBaseline = "middle";
+      const cy = railY + LYRIC_RAIL_HEIGHT * 0.5;
+      let prevRightEdge = -100;
+
+      for (let i = 0; i < verse.texts.length; i++) {
+        const sb = verse.startBeats[i] ?? 0;
+        const eb = verse.endBeats[i] ?? sb + 1;
+        if (sb < leftBeat - 2 || sb > rightBeat + 1) continue;
+
+        const text = verse.texts[i] ?? "";
+        const isActive = beat >= sb && beat < eb;
+        ctx.font = isActive
+          ? "700 15px -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif"
+          : "500 14px -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif";
+
+        const rawX = nowX + (sb - beat) * pxPerBeat;
+        const textWidth = ctx.measureText(text).width;
+        const drawX = Math.max(rawX, prevRightEdge + (verse.hyphenNext[i - 1] === 1 ? 2 : 7));
+
+        if (drawX > width + 24) continue;
+        if (drawX + textWidth < -12) {
+          prevRightEdge = drawX + textWidth;
+          continue;
+        }
+
+        if (isActive) {
+          drawRoundedBar(ctx, drawX - 5, cy - 13, textWidth + 10, 26, 6);
+          ctx.fillStyle = PALETTE.lyricHighlightBg;
+          ctx.fill();
+          ctx.fillStyle = PALETTE.ink;
+        } else {
+          ctx.fillStyle = sb < beat ? PALETTE.inkMuted : PALETTE.ink;
+        }
+
+        ctx.fillText(text, drawX, cy);
+        prevRightEdge = drawX + textWidth;
+      }
+      return;
+    }
+
+    // Fallback to phrase-level caption subtitle when syllable anchors are absent
+    const caption = prepared.phraseCaptions[activePhraseIndex];
+    if (caption) {
+      ctx.fillStyle = PALETTE.ink;
+      ctx.font = "500 14px -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(caption, width * 0.5, railY + LYRIC_RAIL_HEIGHT * 0.5, width - 24);
+    }
+  }
+
+  getLastRenderedBeat(): number {
+    return this.lastRenderedBeat;
+  }
+}
