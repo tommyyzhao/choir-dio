@@ -15,7 +15,7 @@
     {
       "binding": "DB",
       "database_name": "choir-dio-db",
-      "database_id": "00000000-0000-0000-0000-000000000000",
+      "database_id": "cbfdfa06-5149-4e4d-bbf3-59cdfdc2d978",
       "migrations_dir": "migrations"
     }
   ],
