@@ -110,7 +110,7 @@ export function RecapSheet(props: RecapSheetProps) {
                 onClick={() => props.onPracticeWeakestPhrase(weakestTarget)}
               >
                 Practice Weakest Phrase
-                {recap.weakest_phrase_label ? ` (${recap.weakest_phrase_label})` : ""}
+                {recap.weakest_phrase_label ? ` · ${recap.weakest_phrase_label}` : ""}
               </button>
               <div class="recap-secondary-row">
                 <button type="button" class="btn" onClick={props.onRunAgain}>

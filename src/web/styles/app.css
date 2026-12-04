@@ -204,7 +204,7 @@ a:focus-visible {
 }
 
 .pulse-text {
-  font-size: 14px;
+  font-size: clamp(12.5px, 3.3vw, 14px);
   font-weight: 500;
   color: var(--ink);
 }
@@ -435,6 +435,7 @@ a:focus-visible {
 }
 
 .section-pill {
+  min-width: 44px;
   min-height: 44px;
   padding: 0 12px;
   border-radius: 999px;
@@ -442,6 +443,7 @@ a:focus-visible {
   background: var(--bg-card);
   font-size: 13px;
   font-weight: 600;
+  text-align: center;
   white-space: nowrap;
   cursor: pointer;
   flex-shrink: 0;
@@ -604,7 +606,8 @@ a:focus-visible {
 
   .stage-dock {
     padding: 4px 10px;
-    gap: 4px;
+    row-gap: 4px;
+    column-gap: 14px;
     display: grid;
     grid-template-columns: 1fr 1fr;
     align-items: center;
@@ -767,7 +770,9 @@ a:focus-visible {
 }
 
 .heatmap-cell-neutral {
-  background: var(--neutral);
+  background: var(--bg-linen);
+  color: var(--ink);
+  border-color: var(--border-strong);
 }
 
 .heatmap-cell-weakest {
