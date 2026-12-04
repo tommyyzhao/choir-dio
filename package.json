@@ -1,0 +1,38 @@
+{
+  "name": "choir-dio",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "baml:check": "baml check",
+    "baml:test": "baml test",
+    "baml:gen": "baml generate",
+    "typecheck": "tsc --noEmit",
+    "lint": "biome check .",
+    "test": "vitest run",
+    "build": "vite build",
+    "dev": "vite",
+    "ingest": "tsx src/cli/ingest.ts",
+    "samples:gen": "tsx scripts/generate-samples.ts",
+    "e2e": "playwright test"
+  },
+  "dependencies": {
+    "@boundaryml/baml-bridge": "0.26.0",
+    "@boundaryml/baml-bridge-web": "0.26.0",
+    "hono": "^4.13.23",
+    "preact": "^11.2.0"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^2.6.10",
+    "@cloudflare/vitest-pool-workers": "^0.23.0",
+    "@cloudflare/workers-types": "^5.20261202.1",
+    "@playwright/test": "^1.65.2",
+    "@preact/preset-vite": "^2.10.6",
+    "@types/node": "^24.0.0",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.1",
+    "vitest": "^4.1.12",
+    "wrangler": "^4.171.0"
+  }
+}
