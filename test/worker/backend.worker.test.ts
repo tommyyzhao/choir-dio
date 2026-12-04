@@ -1,0 +1,933 @@
+/// <reference types="@cloudflare/vitest-pool-workers/types" />
+import { createExecutionContext, env, reset, SELF, waitOnExecutionContext } from "cloudflare:test";
+import { beforeEach, describe, expect, it } from "vitest";
+import ifYeLoveMeJson from "../../fixtures/if-ye-love-me.json";
+import oComeJson from "../../fixtures/o-come-o-come-emmanuel.json";
+import oldHundredthJson from "../../fixtures/old-hundredth.json";
+import migration0001 from "../../migrations/0001_init.sql?raw";
+import migration0002 from "../../migrations/0002_auth_and_indexes.sql?raw";
+import { PartName, type PublishPayload, type SongScore } from "../../src/shared/baml.js";
+import { createApp, type WorkerAppDeps } from "../../src/worker/app.js";
+import { MemoryConsoleEmailSender, ResendEmailSender } from "../../src/worker/auth.js";
+import type {
+  ClaimRunsResponse,
+  HomeResponse,
+  MeResponse,
+  PublishResponse,
+  RecordRunResponse,
+  SongDetailResponse,
+  SongSearchResponse,
+  WorkerEnv,
+} from "../../src/worker/contracts.js";
+
+const oComeScore = oComeJson as SongScore;
+const oldHundredthScore = oldHundredthJson as SongScore;
+const ifYeLoveMeScore = ifYeLoveMeJson as SongScore;
+
+const ADMIN_TOKEN = "test-admin-publish-secret";
+const baseBindings = env as unknown as WorkerEnv;
+
+function splitSqlStatements(sql: string): string[] {
+  const withoutComments = sql
+    .split("\n")
+    .filter((line) => !line.trimStart().startsWith("--"))
+    .join("\n");
+
+  return withoutComments
+    .split(";")
+    .map((stmt) => stmt.trim())
+    .filter((stmt) => stmt.length > 0 && !stmt.toUpperCase().startsWith("PRAGMA "));
+}
+
+async function applyAllMigrations(db: D1Database): Promise<void> {
+  for (const rawSql of [migration0001, migration0002]) {
+    const statements = splitSqlStatements(rawSql);
+    await db.batch(statements.map((stmt) => db.prepare(stmt)));
+  }
+}
+
+function makeTestEnv(overrides: Partial<WorkerEnv> = {}): WorkerEnv {
+  return {
+    ...baseBindings,
+    ADMIN_PUBLISH_TOKEN: ADMIN_TOKEN,
+    GOOGLE_CLIENT_ID: "google-client-id-123",
+    GOOGLE_CLIENT_SECRET: "google-client-secret-456",
+    ...overrides,
+  };
+}
+
+function extractCookies(headers: Headers): string {
+  const rawList =
+    typeof (headers as { getSetCookie?: () => string[] }).getSetCookie === "function"
+      ? (headers as { getSetCookie: () => string[] }).getSetCookie()
+      : [headers.get("Set-Cookie") ?? ""].filter(Boolean);
+
+  return rawList
+    .map((entry) => entry.split(";")[0]?.trim() ?? "")
+    .filter(Boolean)
+    .join("; ");
+}
+
+async function dispatch(
+  app: ReturnType<typeof createApp>,
+  request: Request,
+  workerEnv: WorkerEnv = makeTestEnv(),
+): Promise<Response> {
+  const ctx = createExecutionContext();
+  const res = await app.fetch(request, workerEnv, ctx);
+  await waitOnExecutionContext(ctx);
+  return res;
+}
+
+function makeSamplePublishPayload(makeCurrent = true): PublishPayload {
+  return {
+    service_slug: "advent-2",
+    service_label: "Advent 2",
+    service_date: "2026-12-06",
+    make_current: makeCurrent,
+    songs: [oComeScore, oldHundredthScore, ifYeLoveMeScore],
+    entries: [
+      { song_slug: oComeScore.slug, sort_order: 1, liturgical_role: "Procession" },
+      { song_slug: oldHundredthScore.slug, sort_order: 2, liturgical_role: "Gradual" },
+      { song_slug: ifYeLoveMeScore.slug, sort_order: 3, liturgical_role: "Offertory Anthem" },
+    ],
+  };
+}
+
+async function publishGoldenFixtureSet(
+  app: ReturnType<typeof createApp>,
+  workerEnv: WorkerEnv = makeTestEnv(),
+): Promise<PublishResponse> {
+  const res = await dispatch(
+    app,
+    new Request("https://choir-dio.test/api/admin/publish", {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${ADMIN_TOKEN}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(makeSamplePublishPayload()),
+    }),
+    workerEnv,
+  );
+  expect(res.status).toBe(200);
+  return (await res.json()) as PublishResponse;
+}
+
+describe("Choir-Dio Worker Backend (D1 + R2 + Cache API + BAML WASM)", () => {
+  beforeEach(async () => {
+    await reset();
+    await applyAllMigrations(baseBindings.DB);
+  });
+
+  it("handles SELF /api/health, empty /api/home, and JSON /api/* 404 cleanly", async () => {
+    const healthRes = await SELF.fetch("https://choir-dio.test/api/health");
+    expect(healthRes.status).toBe(200);
+    const health = (await healthRes.json()) as {
+      ok: boolean;
+      baml_workerd: boolean;
+      db_ok: boolean;
+      r2_ok: boolean;
+      pulse_text: string;
+    };
+    expect(health.ok).toBe(true);
+    expect(health.baml_workerd).toBe(true);
+    expect(health.db_ok).toBe(true);
+    expect(health.r2_ok).toBe(true);
+    expect(health.pulse_text).toBe("4 parts rehearsed for Health Check · S 1 · A 1 · T 1 · B 1");
+
+    const homeRes = await SELF.fetch("https://choir-dio.test/api/home");
+    expect(homeRes.status).toBe(200);
+    const home = (await homeRes.json()) as HomeResponse;
+    expect(home.service_set).toBeNull();
+    expect(home.pulse.total_parts_rehearsed).toBe(0);
+    expect(home.pulse.display_text).toBe(
+      "0 parts rehearsed for This Sunday · S 0 · A 0 · T 0 · B 0",
+    );
+
+    const notFoundRes = await SELF.fetch("https://choir-dio.test/api/does-not-exist");
+    expect(notFoundRes.status).toBe(404);
+    expect(notFoundRes.headers.get("Content-Type")).toContain("application/json");
+  });
+
+  it("enforces bearer auth and BAML 422 validation on POST /api/admin/publish before atomic D1+R2 write", async () => {
+    const app = createApp();
+
+    const unauthRes = await dispatch(
+      app,
+      new Request("https://choir-dio.test/api/admin/publish", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(makeSamplePublishPayload()),
+      }),
+    );
+    expect(unauthRes.status).toBe(401);
+
+    const badTokenRes = await dispatch(
+      app,
+      new Request("https://choir-dio.test/api/admin/publish", {
+        method: "POST",
+        headers: {
+          Authorization: "Bearer wrong-token",
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(makeSamplePublishPayload()),
+      }),
+    );
+    expect(badTokenRes.status).toBe(401);
+
+    // Corrupt a measure duration in Old Hundredth so BAML validation fails
+    const invalidSong: SongScore = structuredClone(oldHundredthScore);
+    const firstSopranoNote = invalidSong.parts.Soprano[0];
+    expect(firstSopranoNote).toBeDefined();
+    if (firstSopranoNote) {
+      firstSopranoNote.duration_beat = 0.25;
+    }
+
+    const invalidPayload: PublishPayload = {
+      ...makeSamplePublishPayload(),
+      songs: [oComeScore, invalidSong, ifYeLoveMeScore],
+    };
+
+    const invalidRes = await dispatch(
+      app,
+      new Request("https://choir-dio.test/api/admin/publish", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${ADMIN_TOKEN}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(invalidPayload),
+      }),
+    );
+    expect(invalidRes.status).toBe(422);
+    const reportBody = (await invalidRes.json()) as {
+      is_valid: boolean;
+      error_count: number;
+      issues: Array<{ code: string }>;
+      failed_songs: Array<{ slug: string }>;
+    };
+    expect(reportBody.is_valid).toBe(false);
+    expect(reportBody.error_count).toBeGreaterThan(0);
+    expect(reportBody.failed_songs[0]?.slug).toBe(oldHundredthScore.slug);
+
+    // Confirm nothing leaked to D1 or R2 when validation failed
+    const songsAfterFail = await dispatch(app, new Request("https://choir-dio.test/api/songs"));
+    const emptySearch = (await songsAfterFail.json()) as SongSearchResponse;
+    expect(emptySearch.songs).toHaveLength(0);
+    expect(await baseBindings.BUCKET.head(`songs/${oComeScore.slug}/v1.json`)).toBeNull();
+
+    // Valid publish succeeds atomically
+    const published = await publishGoldenFixtureSet(app);
+    expect(published.ok).toBe(true);
+    expect(published.songs_published).toHaveLength(3);
+    expect(published.songs_published[0]?.r2_key).toBe(`songs/${oComeScore.slug}/v1.json`);
+    expect(published.songs_published[0]?.version).toBe(1);
+
+    const r2Obj = await baseBindings.BUCKET.head(`songs/${oComeScore.slug}/v1.json`);
+    expect(r2Obj).not.toBeNull();
+    expect(r2Obj?.httpMetadata?.cacheControl).toBe("public, max-age=31536000, immutable");
+
+    // Republish increments version cleanly to v2
+    const republished = await publishGoldenFixtureSet(app);
+    expect(republished.songs_published[0]?.version).toBe(2);
+    expect(republished.songs_published[0]?.r2_key).toBe(`songs/${oComeScore.slug}/v2.json`);
+  });
+
+  it("serves Home in liturgical order, BAML archive search, edge-cached SongDetail, and /samples/* R2 fallback", async () => {
+    const app = createApp();
+    await publishGoldenFixtureSet(app);
+
+    const homeRes = await dispatch(app, new Request("https://choir-dio.test/api/home"));
+    expect(homeRes.status).toBe(200);
+    const home = (await homeRes.json()) as HomeResponse;
+    expect(home.service_set?.slug).toBe("advent-2");
+    expect(
+      home.service_set?.songs.map((s) => `${s.sort_order}:${s.liturgical_role}:${s.song_slug}`),
+    ).toEqual([
+      `1:Procession:${oComeScore.slug}`,
+      `2:Gradual:${oldHundredthScore.slug}`,
+      `3:Offertory Anthem:${ifYeLoveMeScore.slug}`,
+    ]);
+
+    const searchTallisRes = await dispatch(
+      app,
+      new Request("https://choir-dio.test/api/songs?q=tallis"),
+    );
+    const searchTallis = (await searchTallisRes.json()) as SongSearchResponse;
+    expect(searchTallis.songs.map((s) => s.slug)).toEqual([ifYeLoveMeScore.slug]);
+
+    const searchAllRes = await dispatch(app, new Request("https://choir-dio.test/api/songs"));
+    const searchAll = (await searchAllRes.json()) as SongSearchResponse;
+    expect(searchAll.songs).toHaveLength(3);
+
+    // First GET /api/songs/:slug populates edge Cache API with immutable R2 key
+    const detailRes1 = await dispatch(
+      app,
+      new Request(`https://choir-dio.test/api/songs/${oComeScore.slug}`),
+    );
+    expect(detailRes1.status).toBe(200);
+    expect(detailRes1.headers.get("Cache-Control")).toBe(
+      "public, max-age=300, stale-while-revalidate=3600",
+    );
+    const etag = detailRes1.headers.get("ETag");
+    expect(etag).toBe(`"${oComeScore.slug}-v1-l1"`);
+    const detailBody = (await detailRes1.json()) as SongDetailResponse;
+    expect(detailBody.song.slug).toBe(oComeScore.slug);
+    expect(detailBody.score.verses).toHaveLength(3);
+
+    // Confirm immutable Cache API entry exists
+    const cacheStorage = (globalThis as { caches?: { default?: Cache } }).caches;
+    const cachedR2 = await cacheStorage?.default?.match(
+      new Request(`https://cache.choir-dio.internal/songs/${oComeScore.slug}/v1.json`),
+    );
+    expect(cachedR2).toBeDefined();
+    expect(cachedR2?.headers.get("Cache-Control")).toBe("public, max-age=31536000, immutable");
+
+    // Conditional 304 Not Modified via ETag
+    const notModRes = await dispatch(
+      app,
+      new Request(`https://choir-dio.test/api/songs/${oComeScore.slug}`, {
+        headers: { "If-None-Match": etag ?? "" },
+      }),
+    );
+    expect(notModRes.status).toBe(304);
+
+    // Even if R2 object is removed, warm immutable Cache API serves the versioned payload
+    await baseBindings.BUCKET.delete(`songs/${oComeScore.slug}/v1.json`);
+    const detailResCached = await dispatch(
+      app,
+      new Request(`https://choir-dio.test/api/songs/${oComeScore.slug}`),
+    );
+    expect(detailResCached.status).toBe(200);
+    const cachedDetailBody = (await detailResCached.json()) as SongDetailResponse;
+    expect(cachedDetailBody.score.title).toBe(oComeScore.title);
+
+    // Confirm lyrics_enabled = 0 suppresses verses & phrase captions on GET /api/songs/:slug
+    await baseBindings.DB.prepare("UPDATE songs SET lyrics_enabled = 0 WHERE slug = ?1")
+      .bind(ifYeLoveMeScore.slug)
+      .run();
+    const suppressedRes = await dispatch(
+      app,
+      new Request(`https://choir-dio.test/api/songs/${ifYeLoveMeScore.slug}`),
+    );
+    expect(suppressedRes.status).toBe(200);
+    expect(suppressedRes.headers.get("ETag")).toBe(`"${ifYeLoveMeScore.slug}-v1-l0"`);
+    const suppressedBody = (await suppressedRes.json()) as SongDetailResponse;
+    expect(suppressedBody.song.has_lyrics).toBe(false);
+    expect(suppressedBody.score.lyrics_enabled).toBe(false);
+    expect(suppressedBody.score.verses).toEqual([]);
+    expect(suppressedBody.score.phrases.every((p) => p.caption === null)).toBe(true);
+
+    // /samples/* served from R2 with ETag/Cache-Control and falls back to ASSETS if absent from R2
+    await baseBindings.BUCKET.put(
+      "samples/piano/manifest.json",
+      JSON.stringify({ timbre: "piano", format: "audio/mp4", samples: [] }),
+      {
+        httpMetadata: {
+          contentType: "application/json; charset=utf-8",
+        },
+      },
+    );
+    const sampleRes = await dispatch(
+      app,
+      new Request("https://choir-dio.test/samples/piano/manifest.json"),
+    );
+    expect(sampleRes.status).toBe(200);
+    expect(sampleRes.headers.get("Content-Type")).toContain("application/json");
+    const sampleEtag = sampleRes.headers.get("ETag");
+    expect(sampleEtag).toBeTruthy();
+
+    const sample304 = await dispatch(
+      app,
+      new Request("https://choir-dio.test/samples/piano/manifest.json", {
+        headers: { "If-None-Match": sampleEtag ?? "" },
+      }),
+    );
+    expect(sample304.status).toBe(304);
+
+    const fallbackEnv = makeTestEnv({
+      ASSETS: {
+        fetch: async () => new Response("asset-fallback-bytes", { status: 200 }),
+      } as unknown as Fetcher,
+    });
+    const fallbackSampleRes = await dispatch(
+      app,
+      new Request("https://choir-dio.test/samples/pad/C4.m4a"),
+      fallbackEnv,
+    );
+    expect(fallbackSampleRes.status).toBe(200);
+    expect(await fallbackSampleRes.text()).toBe("asset-fallback-bytes");
+  });
+
+  it("computes BAML recap, tracks personal-best deltas, and atomically increments pulse via waitUntil", async () => {
+    const app = createApp();
+    await publishGoldenFixtureSet(app);
+
+    const run1Res = await dispatch(
+      app,
+      new Request("https://choir-dio.test/api/runs", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          anon_client_id: "anon-tenor-1",
+          song_slug: oComeScore.slug,
+          part: PartName.Tenor,
+          mic_enabled: true,
+          tempo_scale: 1,
+          phrase_scores: [
+            {
+              phrase_index: 0,
+              section_name: "Verse",
+              accuracy_pct: 90,
+              voiced_frames: 20,
+              in_pocket_frames: 18,
+              mean_abs_cents: 12,
+            },
+            {
+              phrase_index: 4,
+              section_name: "Refrain",
+              accuracy_pct: 60,
+              voiced_frames: 20,
+              in_pocket_frames: 12,
+              mean_abs_cents: 35,
+            },
+          ],
+        }),
+      }),
+    );
+    expect(run1Res.status).toBe(201);
+    const run1 = (await run1Res.json()) as RecordRunResponse;
+    expect(run1.recap.accuracy_pct).toBe(75);
+    expect(run1.recap.is_new_personal_best).toBe(true);
+    expect(run1.recap.weakest_phrase_idx).toBe(4);
+    expect(run1.recap.weakest_phrase_label).toBe("Refrain (Phrase 5)");
+    expect(run1.recap.summary_line).toBe("75% (First recorded run)");
+
+    // Second run with higher accuracy computes personal best delta
+    const run2Res = await dispatch(
+      app,
+      new Request("https://choir-dio.test/api/runs", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          anon_client_id: "anon-tenor-1",
+          song_slug: oComeScore.slug,
+          part: PartName.Tenor,
+          mic_enabled: true,
+          tempo_scale: 1,
+          phrase_scores: [
+            {
+              phrase_index: 0,
+              section_name: "Verse",
+              accuracy_pct: 90,
+              voiced_frames: 20,
+              in_pocket_frames: 18,
+              mean_abs_cents: 10,
+            },
+            {
+              phrase_index: 4,
+              section_name: "Refrain",
+              accuracy_pct: 80,
+              voiced_frames: 20,
+              in_pocket_frames: 16,
+              mean_abs_cents: 22,
+            },
+          ],
+        }),
+      }),
+    );
+    expect(run2Res.status).toBe(201);
+    const run2 = (await run2Res.json()) as RecordRunResponse;
+    expect(run2.recap.accuracy_pct).toBe(85);
+    expect(run2.recap.previous_best_pct).toBe(75);
+    expect(run2.recap.personal_best_delta).toBe(10);
+    expect(run2.recap.is_new_personal_best).toBe(true);
+    expect(run2.recap.summary_line).toBe("85% (+10% personal best)");
+
+    // Mic-off run logs without overwriting accuracy PB
+    const micOffRes = await dispatch(
+      app,
+      new Request("https://choir-dio.test/api/runs", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          anon_client_id: "anon-tenor-1",
+          song_slug: oComeScore.slug,
+          part: PartName.Soprano,
+          mic_enabled: false,
+          tempo_scale: 0.85,
+          phrase_scores: [],
+        }),
+      }),
+    );
+    expect(micOffRes.status).toBe(201);
+    const micOff = (await micOffRes.json()) as RecordRunResponse;
+    expect(micOff.recap.summary_line).toBe("Practice Logged");
+
+    // Verify background waitUntil pulse updates landed cleanly on Home
+    const homeRes = await dispatch(app, new Request("https://choir-dio.test/api/home"));
+    const home = (await homeRes.json()) as HomeResponse;
+    expect(home.pulse.display_text).toBe("3 parts rehearsed for Advent 2 · S 1 · A 0 · T 2 · B 0");
+  });
+
+  it("handles Email OTP salted SHA-256 auth, attempt cap, rate limits, /api/me, and idempotent claim merge", async () => {
+    const emailSender = new MemoryConsoleEmailSender();
+    const deps: WorkerAppDeps = { emailSender };
+    const app = createApp(deps);
+    await publishGoldenFixtureSet(app);
+
+    // Anonymous /api/me returns 200 unauthenticated; mutations return 401
+    const anonMeRes = await dispatch(app, new Request("https://choir-dio.test/api/me"));
+    expect(anonMeRes.status).toBe(200);
+    const anonMe = (await anonMeRes.json()) as MeResponse;
+    expect(anonMe.authenticated).toBe(false);
+    expect(anonMe.user).toBeNull();
+
+    const unauthPatch = await dispatch(
+      app,
+      new Request("https://choir-dio.test/api/me", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ preferred_part: PartName.Alto }),
+      }),
+    );
+    expect(unauthPatch.status).toBe(401);
+
+    // Record an anonymous run on the server first
+    const anonClientId = "anon-claim-user-99";
+    await dispatch(
+      app,
+      new Request("https://choir-dio.test/api/runs", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          anon_client_id: anonClientId,
+          song_slug: oComeScore.slug,
+          part: PartName.Alto,
+          mic_enabled: true,
+          tempo_scale: 1,
+          phrase_scores: [
+            {
+              phrase_index: 0,
+              section_name: "Verse",
+              accuracy_pct: 80,
+              voiced_frames: 10,
+              in_pocket_frames: 8,
+              mean_abs_cents: 18,
+            },
+          ],
+        }),
+      }),
+    );
+
+    // Start Email OTP & verify dev_code is omitted on public prod host / when RESEND_API_KEY set
+    const prodStartRes = await dispatch(
+      app,
+      new Request("https://choir-dio.app/api/auth/email/start", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email: "singer@example.org" }),
+      }),
+    );
+    expect(prodStartRes.status).toBe(200);
+    const prodStart = (await prodStartRes.json()) as { ok: boolean; dev_code?: string };
+    expect(prodStart.ok).toBe(true);
+    expect(prodStart.dev_code).toBeUndefined();
+    expect(emailSender.sent).toHaveLength(1);
+
+    // Localhost start includes dev_code & verify attempt cap (5 wrong -> 429)
+    const localStartRes = await dispatch(
+      app,
+      new Request("http://127.0.0.1:8787/api/auth/email/start", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email: "singer@example.org" }),
+      }),
+    );
+    expect(localStartRes.status).toBe(200);
+    const localStart = (await localStartRes.json()) as { ok: boolean; dev_code?: string };
+    expect(localStart.dev_code).toMatch(/^\d{6}$/);
+
+    // 5 failed attempts -> 401, 6th -> 429
+    for (let i = 0; i < 5; i++) {
+      const badVerify = await dispatch(
+        app,
+        new Request("https://choir-dio.test/api/auth/email/verify", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ email: "singer@example.org", code: "000000" }),
+        }),
+      );
+      expect(badVerify.status).toBe(401);
+    }
+    const lockedVerify = await dispatch(
+      app,
+      new Request("https://choir-dio.test/api/auth/email/verify", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email: "singer@example.org", code: localStart.dev_code }),
+      }),
+    );
+    expect(lockedVerify.status).toBe(429);
+
+    // 3rd OTP request succeeds; 4th within 10 minutes hits rate limit (429)
+    const thirdStartRes = await dispatch(
+      app,
+      new Request("https://choir-dio.test/api/auth/email/start", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email: "singer@example.org" }),
+      }),
+    );
+    expect(thirdStartRes.status).toBe(200);
+    const thirdStart = (await thirdStartRes.json()) as { dev_code?: string };
+    expect(thirdStart.dev_code).toMatch(/^\d{6}$/);
+
+    const rateLimitedRes = await dispatch(
+      app,
+      new Request("https://choir-dio.test/api/auth/email/start", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email: "singer@example.org" }),
+      }),
+    );
+    expect(rateLimitedRes.status).toBe(429);
+    expect(rateLimitedRes.headers.get("Retry-After")).toBe("60");
+
+    // Verify valid 3rd code -> HttpOnly; Secure; SameSite=Lax cookie
+    const verifyRes = await dispatch(
+      app,
+      new Request("https://choir-dio.test/api/auth/email/verify", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          email: "singer@example.org",
+          code: thirdStart.dev_code,
+        }),
+      }),
+    );
+    expect(verifyRes.status).toBe(200);
+    const setCookieHeader = verifyRes.headers.get("Set-Cookie") ?? "";
+    expect(setCookieHeader).toContain("choir_session=");
+    expect(setCookieHeader).toContain("HttpOnly");
+    expect(setCookieHeader).toContain("Secure");
+    expect(setCookieHeader).toContain("SameSite=Lax");
+    const sessionCookie = extractCookies(verifyRes.headers);
+
+    // OTP replay fails
+    const replayRes = await dispatch(
+      app,
+      new Request("https://choir-dio.test/api/auth/email/verify", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          email: "singer@example.org",
+          code: thirdStart.dev_code,
+        }),
+      }),
+    );
+    expect(replayRes.status).toBe(401);
+
+    // PATCH /api/me updates preferred_part and display_name
+    const patchRes = await dispatch(
+      app,
+      new Request("https://choir-dio.test/api/me", {
+        method: "PATCH",
+        headers: {
+          Cookie: sessionCookie,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          preferred_part: PartName.Alto,
+          display_name: "Ada Choir",
+        }),
+      }),
+    );
+    expect(patchRes.status).toBe(200);
+
+    // Idempotent POST /api/me/claim merges server anon runs + localStorage offline runs once
+    const claimPayload = {
+      anon_client_id: anonClientId,
+      runs: [
+        {
+          song_slug: oldHundredthScore.slug,
+          part: PartName.Alto,
+          mic_enabled: true,
+          accuracy_pct: 92,
+          tempo_scale: 1,
+          completed_at: "2026-12-04T10:00:00.000Z",
+          phrase_scores: [
+            {
+              phrase_index: 0,
+              section_name: "Verse",
+              accuracy_pct: 92,
+              voiced_frames: 25,
+              in_pocket_frames: 23,
+              mean_abs_cents: 11,
+            },
+          ],
+        },
+      ],
+    };
+
+    const claim1Res = await dispatch(
+      app,
+      new Request("https://choir-dio.test/api/me/claim", {
+        method: "POST",
+        headers: {
+          Cookie: sessionCookie,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(claimPayload),
+      }),
+    );
+    expect(claim1Res.status).toBe(200);
+    const claim1 = (await claim1Res.json()) as ClaimRunsResponse;
+    expect(claim1.claimed_count).toBe(1);
+    expect(claim1.imported_count).toBe(1);
+
+    // Second identical claim is completely idempotent
+    const claim2Res = await dispatch(
+      app,
+      new Request("https://choir-dio.test/api/me/claim", {
+        method: "POST",
+        headers: {
+          Cookie: sessionCookie,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(claimPayload),
+      }),
+    );
+    expect(claim2Res.status).toBe(200);
+    const claim2 = (await claim2Res.json()) as ClaimRunsResponse;
+    expect(claim2.claimed_count).toBe(0);
+    expect(claim2.imported_count).toBe(0);
+
+    // GET /api/me returns profile, runs, and personal bests
+    const meRes = await dispatch(
+      app,
+      new Request("https://choir-dio.test/api/me", {
+        headers: { Cookie: sessionCookie },
+      }),
+    );
+    expect(meRes.status).toBe(200);
+    const me = (await meRes.json()) as MeResponse;
+    expect(me.authenticated).toBe(true);
+    expect(me.user?.display_name).toBe("Ada Choir");
+    expect(me.user?.preferred_part).toBe(PartName.Alto);
+    expect(me.runs).toHaveLength(2);
+    expect(me.personal_bests).toHaveLength(2);
+
+    // Logout clears session cookie & invalidates token in D1
+    const logoutRes = await dispatch(
+      app,
+      new Request("https://choir-dio.test/api/auth/logout", {
+        method: "POST",
+        headers: { Cookie: sessionCookie },
+      }),
+    );
+    expect(logoutRes.status).toBe(200);
+    expect(logoutRes.headers.get("Set-Cookie")).toContain("Max-Age=0");
+
+    const postLogoutMeRes = await dispatch(
+      app,
+      new Request("https://choir-dio.test/api/me", {
+        headers: { Cookie: sessionCookie },
+      }),
+    );
+    const postLogoutMe = (await postLogoutMeRes.json()) as MeResponse;
+    expect(postLogoutMe.authenticated).toBe(false);
+  });
+
+  it("supports Resend REST EmailSender adapter cleanly when RESEND_API_KEY is configured", async () => {
+    const calls: Array<{ url: string; auth: string | null; body: unknown }> = [];
+    const resend = new ResendEmailSender({
+      apiKey: "re_test_key",
+      from: "Choir <choir@example.org>",
+      fetchImpl: async (input, init) => {
+        const headers = new Headers(init?.headers);
+        calls.push({
+          url: String(input),
+          auth: headers.get("Authorization"),
+          body: JSON.parse(String(init?.body ?? "{}")),
+        });
+        return new Response(JSON.stringify({ id: "email_123" }), { status: 200 });
+      },
+    });
+
+    await resend.send({
+      to: "tenor@example.org",
+      subject: "Code",
+      text: "123456",
+    });
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.url).toBe("https://api.resend.com/emails");
+    expect(calls[0]?.auth).toBe("Bearer re_test_key");
+  });
+
+  it("executes native Google OAuth 2.0 PKCE flow with D1 oauth_states and CSRF cookie binding", async () => {
+    let seenCodeVerifier = "";
+    const app = createApp({
+      oauthFetch: async (input, init) => {
+        const url = String(input);
+        if (url === "https://oauth2.googleapis.com/token") {
+          const params = new URLSearchParams(String(init?.body ?? ""));
+          seenCodeVerifier = params.get("code_verifier") ?? "";
+          return new Response(JSON.stringify({ access_token: "goog-access-token" }), {
+            status: 200,
+          });
+        }
+        if (url === "https://openidconnect.googleapis.com/v1/userinfo") {
+          return new Response(
+            JSON.stringify({
+              sub: "google-sub-777",
+              email: "soprano@example.org",
+              email_verified: true,
+              name: "Clara Soprano",
+            }),
+            { status: 200 },
+          );
+        }
+        return new Response("unexpected", { status: 500 });
+      },
+    });
+
+    const startRes = await dispatch(
+      app,
+      new Request("https://choir-dio.test/api/auth/google?redirect_to=/song/old-hundredth"),
+    );
+    expect(startRes.status).toBe(302);
+    const location = startRes.headers.get("Location");
+    expect(location).toBeTruthy();
+    const googleUrl = new URL(location ?? "https://invalid");
+    expect(googleUrl.origin).toBe("https://accounts.google.com");
+    expect(googleUrl.searchParams.get("code_challenge_method")).toBe("S256");
+    const state = googleUrl.searchParams.get("state") ?? "";
+    const codeChallenge = googleUrl.searchParams.get("code_challenge") ?? "";
+    expect(state.length).toBeGreaterThan(10);
+    expect(codeChallenge.length).toBeGreaterThan(20);
+    const stateCookie = extractCookies(startRes.headers);
+    expect(stateCookie).toContain("choir_oauth_state=");
+
+    // Missing cookie rejects callback (CSRF guard)
+    const missingCookieRes = await dispatch(
+      app,
+      new Request(
+        `https://choir-dio.test/api/auth/google/callback?code=auth-code-1&state=${encodeURIComponent(state)}`,
+      ),
+    );
+    expect(missingCookieRes.status).toBe(400);
+
+    // Valid callback exchanges PKCE verifier, creates session, and redirects cleanly
+    const cbRes = await dispatch(
+      app,
+      new Request(
+        `https://choir-dio.test/api/auth/google/callback?code=auth-code-1&state=${encodeURIComponent(state)}`,
+        { headers: { Cookie: stateCookie } },
+      ),
+    );
+    expect(cbRes.status).toBe(302);
+    expect(cbRes.headers.get("Location")).toBe("/song/old-hundredth");
+    expect(seenCodeVerifier.length).toBeGreaterThanOrEqual(43);
+
+    const sessionCookie = extractCookies(cbRes.headers);
+    expect(sessionCookie).toContain("choir_session=");
+
+    // Replaying consumed state fails
+    const replayCbRes = await dispatch(
+      app,
+      new Request(
+        `https://choir-dio.test/api/auth/google/callback?code=auth-code-1&state=${encodeURIComponent(state)}`,
+        { headers: { Cookie: stateCookie } },
+      ),
+    );
+    expect(replayCbRes.status).toBe(400);
+
+    const meRes = await dispatch(
+      app,
+      new Request("https://choir-dio.test/api/me", {
+        headers: { Cookie: sessionCookie },
+      }),
+    );
+    const me = (await meRes.json()) as MeResponse;
+    expect(me.authenticated).toBe(true);
+    expect(me.user?.email).toBe("soprano@example.org");
+    expect(me.user?.display_name).toBe("Clara Soprano");
+  });
+
+  it("verifies hot SQLite queries use indexes via EXPLAIN QUERY PLAN", async () => {
+    const planChecks: Array<{ name: string; sql: string; binds: unknown[] }> = [
+      {
+        name: "home service_set",
+        sql: `
+          EXPLAIN QUERY PLAN
+          SELECT ss.id, sss.sort_order, s.slug
+          FROM service_sets ss
+          LEFT JOIN service_set_songs sss ON sss.service_set_id = ss.id
+          LEFT JOIN songs s ON s.id = sss.song_id
+          WHERE ss.id = (SELECT id FROM service_sets WHERE is_current = 1 ORDER BY service_date DESC, id DESC LIMIT 1)
+          ORDER BY sss.sort_order ASC
+        `,
+        binds: [],
+      },
+      {
+        name: "song detail by slug",
+        sql: "EXPLAIN QUERY PLAN SELECT slug, title FROM songs WHERE slug = ?1 LIMIT 1",
+        binds: ["o-come-o-come-emmanuel"],
+      },
+      {
+        name: "songs title order",
+        sql: "EXPLAIN QUERY PLAN SELECT slug, title FROM songs ORDER BY title ASC LIMIT 500",
+        binds: [],
+      },
+      {
+        name: "personal best anon lookup",
+        sql: `
+          EXPLAIN QUERY PLAN
+          SELECT MAX(pr.accuracy_pct)
+          FROM practice_runs pr
+          WHERE pr.anon_client_id = ?1 AND pr.song_id = ?2 AND pr.part = ?3 AND pr.mic_enabled = 1 AND pr.accuracy_pct IS NOT NULL
+        `,
+        binds: ["anon-1", 1, "Tenor"],
+      },
+      {
+        name: "me user runs history",
+        sql: `
+          EXPLAIN QUERY PLAN
+          SELECT pr.id, s.slug
+          FROM practice_runs pr
+          JOIN songs s ON s.id = pr.song_id
+          WHERE pr.user_id = ?1
+          ORDER BY pr.completed_at DESC, pr.id DESC
+          LIMIT 200
+        `,
+        binds: [1],
+      },
+      {
+        name: "active email otp lookup",
+        sql: `
+          EXPLAIN QUERY PLAN
+          SELECT id, code_hash, consumed_at
+          FROM email_otps
+          WHERE email = ?1
+          ORDER BY created_at DESC, id DESC
+          LIMIT 1
+        `,
+        binds: ["singer@example.org"],
+      },
+    ];
+
+    for (const check of planChecks) {
+      const { results } = await baseBindings.DB.prepare(check.sql)
+        .bind(...check.binds)
+        .all<{ detail: string }>();
+      const planText = results.map((r) => r.detail).join(" | ");
+      expect(planText, `${check.name}: ${planText}`).toContain("USING");
+      expect(planText, `${check.name}: ${planText}`).not.toContain("USE TEMP B-TREE FOR ORDER BY");
+      expect(planText, `${check.name}: ${planText}`).not.toContain("SCAN practice_runs");
+      expect(planText, `${check.name}: ${planText}`).not.toContain("SCAN email_otps");
+      expect(planText, `${check.name}: ${planText}`).not.toContain("SCAN service_sets");
+    }
+  });
+});
