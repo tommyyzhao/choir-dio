@@ -210,6 +210,96 @@ export interface PublishPayload {
   entries: PublishServiceEntry[];
 }
 
+export interface UserProfile {
+  id: number;
+  email: string | null;
+  display_name: string | null;
+  preferred_part: PartName | null;
+}
+
+export interface PracticeRunRecord {
+  id: number;
+  song_slug: string;
+  song_title?: string | null;
+  part: PartName;
+  mic_enabled: boolean;
+  accuracy_pct: number | null;
+  weakest_phrase_idx: number | null;
+  tempo_scale: number;
+  completed_at: string;
+}
+
+export interface PersonalBestRecord {
+  song_slug: string;
+  part: PartName;
+  best_accuracy_pct: number;
+  run_count: number;
+  last_completed_at: string;
+}
+
+export interface HomeResponse {
+  service_set: ServiceSet | null;
+  pulse: HomePulse;
+}
+
+export interface SongSearchResponse {
+  songs: SongSummary[];
+  query: string;
+}
+
+export interface SongDetailResponse {
+  song: SongSummary;
+  score: SongScore;
+}
+
+export interface MeResponse {
+  authenticated: boolean;
+  user: UserProfile | null;
+  runs: PracticeRunRecord[];
+  personal_bests: PersonalBestRecord[];
+}
+
+export interface RunSubmissionBody extends PracticeRunInput {
+  anon_client_id?: string | null;
+  service_slug?: string | null;
+  client_run_id?: string | null;
+}
+
+export interface RecordRunResponse {
+  run_id: number;
+  completed_at: string;
+  recap: RecapSummary;
+}
+
+export interface ClaimableRun extends PracticeRunInput {
+  client_run_id?: string | null;
+}
+
+export interface ClaimRunsBody {
+  anon_client_id: string;
+  runs?: ClaimableRun[];
+  preferred_part?: PartName | null;
+}
+
+export interface ClaimRunsResponse {
+  ok: true;
+  claimed_count: number;
+  imported_count: number;
+  user: UserProfile;
+}
+
+export interface EmailOtpStartResponse {
+  ok: true;
+  expires_in_sec: number;
+  dev_code?: string;
+}
+
+export interface EmailOtpVerifyResponse {
+  ok: true;
+  user: UserProfile;
+  claimed_count: number;
+}
+
 /**
  * Clean deep seam exposing BAML deterministic validation, scoring, recap, and search
  * uniformly across Cloudflare Worker (WASM) and Node CLI (native N-API).
@@ -388,10 +478,6 @@ export function createBamlRuntime(sdk: BamlGeneratedSdkShape): BamlRuntime {
 
 export function isPartName(value: string): value is PartName {
   return value === "Soprano" || value === "Alto" || value === "Tenor" || value === "Bass";
-}
-
-export function partLabel(part: PartName): string {
-  return part;
 }
 
 export function partShortLabel(part: PartName): "S" | "A" | "T" | "B" {

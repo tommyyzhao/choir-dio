@@ -1,3 +1,5 @@
+import { resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { type PrepDeps, prepPdf } from "./prep.js";
 import { type PreviewServerHandle, startPreviewServer } from "./preview.js";
@@ -212,5 +214,16 @@ export async function runCli(argv: string[], options?: CliOptions): Promise<numb
     const message = err instanceof Error ? err.message : String(err);
     io.stderr(message);
     return 1;
+  }
+}
+
+const isDirectEntry =
+  typeof process.argv[1] === "string" &&
+  resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+
+if (isDirectEntry) {
+  const exitCode = await runCli(process.argv.slice(2));
+  if (exitCode !== 0) {
+    process.exitCode = exitCode;
   }
 }

@@ -1,12 +1,13 @@
-import { type Context, Hono } from "hono";
-import type { BamlRuntime, PublishPayload } from "../shared/baml.js";
+import type { Context } from "hono";
+import { Hono } from "hono/tiny";
+import type {
+  BamlRuntime,
+  ClaimRunsBody,
+  PublishPayload,
+  RunSubmissionBody,
+} from "../shared/baml.js";
 import { ChoirAuth, type EmailSender } from "./auth.js";
-import {
-  type ClaimRunsBody,
-  HttpError,
-  type RunSubmissionBody,
-  type WorkerEnv,
-} from "./contracts.js";
+import { HttpError, type WorkerEnv } from "./contracts.js";
 import { ChoirRepository } from "./storage.js";
 
 export interface WorkerAppDeps {
@@ -87,9 +88,13 @@ export function createApp(deps: WorkerAppDeps = {}): Hono<{ Bindings: WorkerEnv 
   });
 
   app.get("/api/home", async (c) => {
-    const home = await repoFor(c.env).getHome();
-    return c.json(home, 200, {
-      "Cache-Control": "no-store",
+    const rawJson = await repoFor(c.env).getHome(getWaitUntil(c));
+    return new Response(rawJson, {
+      status: 200,
+      headers: {
+        "Content-Type": "application/json; charset=utf-8",
+        "Cache-Control": "no-store",
+      },
     });
   });
 
@@ -104,7 +109,7 @@ export function createApp(deps: WorkerAppDeps = {}): Hono<{ Bindings: WorkerEnv 
   app.get("/api/songs/:slug", async (c) => {
     const slug = c.req.param("slug");
     const ifNoneMatch = c.req.header("If-None-Match");
-    const result = await repoFor(c.env).getSongDetail(slug, ifNoneMatch);
+    const result = await repoFor(c.env).getSongDetail(slug, ifNoneMatch, getWaitUntil(c));
     if (!result) {
       return c.json({ error: `Song not found: ${slug}` }, 404);
     }
@@ -114,11 +119,17 @@ export function createApp(deps: WorkerAppDeps = {}): Hono<{ Bindings: WorkerEnv 
       ETag: result.etag,
     };
 
-    if (result.notModified || !result.detail) {
+    if (result.notModified || !result.rawJson) {
       return new Response(null, { status: 304, headers });
     }
 
-    return c.json(result.detail, 200, headers);
+    return new Response(result.rawJson, {
+      status: 200,
+      headers: {
+        ...headers,
+        "Content-Type": "application/json; charset=utf-8",
+      },
+    });
   });
 
   app.post("/api/runs", async (c) => {
@@ -131,9 +142,7 @@ export function createApp(deps: WorkerAppDeps = {}): Hono<{ Bindings: WorkerEnv 
   });
 
   app.get("/api/me", async (c) => {
-    const auth = authFor(c.env);
-    const user = await auth.resolveSessionUser(c.req.raw);
-    const me = await auth.getMe(user);
+    const me = await authFor(c.env).getMeForRequest(c.req.raw);
     return c.json(me, 200, {
       "Cache-Control": "no-store",
     });
@@ -229,28 +238,9 @@ export function createApp(deps: WorkerAppDeps = {}): Hono<{ Bindings: WorkerEnv 
   app.all("/api/*", (c) => c.json({ error: "API route not found" }, 404));
 
   app.get("/samples/*", async (c) => {
-    const url = new URL(c.req.url);
-    const asset = await repoFor(c.env).getSampleObject(url.pathname, c.req.header("If-None-Match"));
-    if (asset) {
-      const headers = new Headers({
-        "Content-Type": asset.contentType,
-        "Cache-Control": asset.cacheControl,
-      });
-      if (asset.etag) {
-        headers.set("ETag", asset.etag);
-      }
-      if (asset.notModified) {
-        return new Response(null, { status: 304, headers });
-      }
-      return new Response(asset.body ?? null, { status: 200, headers });
-    }
-
-    if (c.env.ASSETS) {
-      const assetRes = await c.env.ASSETS.fetch(c.req.raw);
-      const contentType = assetRes.headers.get("Content-Type") ?? "";
-      if (assetRes.ok && !contentType.includes("text/html")) {
-        return assetRes;
-      }
+    const response = await repoFor(c.env).serveSample(c.req.raw, c.env.ASSETS, getWaitUntil(c));
+    if (response) {
+      return response;
     }
     return c.json({ error: "Sample asset not found" }, 404);
   });

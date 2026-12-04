@@ -6,19 +6,21 @@ import oComeJson from "../../fixtures/o-come-o-come-emmanuel.json";
 import oldHundredthJson from "../../fixtures/old-hundredth.json";
 import migration0001 from "../../migrations/0001_init.sql?raw";
 import migration0002 from "../../migrations/0002_auth_and_indexes.sql?raw";
-import { PartName, type PublishPayload, type SongScore } from "../../src/shared/baml.js";
+import migration0003 from "../../migrations/0003_optimize_indexes.sql?raw";
+import {
+  type ClaimRunsResponse,
+  type HomeResponse,
+  type MeResponse,
+  PartName,
+  type PublishPayload,
+  type RecordRunResponse,
+  type SongDetailResponse,
+  type SongScore,
+  type SongSearchResponse,
+} from "../../src/shared/baml.js";
 import { createApp, type WorkerAppDeps } from "../../src/worker/app.js";
 import { MemoryConsoleEmailSender, ResendEmailSender } from "../../src/worker/auth.js";
-import type {
-  ClaimRunsResponse,
-  HomeResponse,
-  MeResponse,
-  PublishResponse,
-  RecordRunResponse,
-  SongDetailResponse,
-  SongSearchResponse,
-  WorkerEnv,
-} from "../../src/worker/contracts.js";
+import type { PublishResponse, WorkerEnv } from "../../src/worker/contracts.js";
 
 const oComeScore = oComeJson as SongScore;
 const oldHundredthScore = oldHundredthJson as SongScore;
@@ -33,14 +35,39 @@ function splitSqlStatements(sql: string): string[] {
     .filter((line) => !line.trimStart().startsWith("--"))
     .join("\n");
 
-  return withoutComments
-    .split(";")
-    .map((stmt) => stmt.trim())
-    .filter((stmt) => stmt.length > 0 && !stmt.toUpperCase().startsWith("PRAGMA "));
+  const statements: string[] = [];
+  let current = "";
+  let inTriggerBlock = false;
+  for (const rawLine of withoutComments.split("\n")) {
+    const line = rawLine.trim();
+    if (!line) continue;
+    current = current ? `${current}\n${rawLine}` : rawLine;
+    if (/\bCREATE\s+TRIGGER\b/i.test(current)) {
+      inTriggerBlock = true;
+    }
+    if (inTriggerBlock) {
+      if (/\bEND\s*;$/i.test(line)) {
+        statements.push(current.trim().replace(/;$/, ""));
+        current = "";
+        inTriggerBlock = false;
+      }
+    } else if (line.endsWith(";")) {
+      const stmt = current.trim().replace(/;$/, "").trim();
+      if (stmt && !stmt.toUpperCase().startsWith("PRAGMA ")) {
+        statements.push(stmt);
+      }
+      current = "";
+    }
+  }
+  const trailing = current.trim().replace(/;$/, "").trim();
+  if (trailing && !trailing.toUpperCase().startsWith("PRAGMA ")) {
+    statements.push(trailing);
+  }
+  return statements;
 }
 
 async function applyAllMigrations(db: D1Database): Promise<void> {
-  for (const rawSql of [migration0001, migration0002]) {
+  for (const rawSql of [migration0001, migration0002, migration0003]) {
     const statements = splitSqlStatements(rawSql);
     await db.batch(statements.map((stmt) => db.prepare(stmt)));
   }
@@ -257,9 +284,37 @@ describe("Choir-Dio Worker Backend (D1 + R2 + Cache API + BAML WASM)", () => {
     const searchTallis = (await searchTallisRes.json()) as SongSearchResponse;
     expect(searchTallis.songs.map((s) => s.slug)).toEqual([ifYeLoveMeScore.slug]);
 
+    const searchMultiTokenRes = await dispatch(
+      app,
+      new Request("https://choir-dio.test/api/songs?q=tallis%20love"),
+    );
+    const searchMultiToken = (await searchMultiTokenRes.json()) as SongSearchResponse;
+    expect(searchMultiToken.songs.map((s) => s.slug)).toEqual([ifYeLoveMeScore.slug]);
+
+    const searchSubstrRes = await dispatch(
+      app,
+      new Request("https://choir-dio.test/api/songs?q=mmanuel"),
+    );
+    const searchSubstr = (await searchSubstrRes.json()) as SongSearchResponse;
+    expect(searchSubstr.songs.map((s) => s.slug)).toEqual([oComeScore.slug]);
+
+    const searchShortRes = await dispatch(
+      app,
+      new Request("https://choir-dio.test/api/songs?q=ye"),
+    );
+    const searchShort = (await searchShortRes.json()) as SongSearchResponse;
+    expect(searchShort.songs.map((s) => s.slug)).toEqual([ifYeLoveMeScore.slug]);
+
     const searchAllRes = await dispatch(app, new Request("https://choir-dio.test/api/songs"));
     const searchAll = (await searchAllRes.json()) as SongSearchResponse;
     expect(searchAll.songs).toHaveLength(3);
+
+    // Confirm /api/home populated edge Cache API shortcut
+    const cacheStorage = (globalThis as { caches?: { default?: Cache } }).caches;
+    const cachedHome = await cacheStorage?.default?.match(
+      new Request("https://cache.choir-dio.internal/api/home/v1"),
+    );
+    expect(cachedHome).toBeDefined();
 
     // First GET /api/songs/:slug populates edge Cache API with immutable R2 key
     const detailRes1 = await dispatch(
@@ -277,7 +332,6 @@ describe("Choir-Dio Worker Backend (D1 + R2 + Cache API + BAML WASM)", () => {
     expect(detailBody.score.verses).toHaveLength(3);
 
     // Confirm immutable Cache API entry exists
-    const cacheStorage = (globalThis as { caches?: { default?: Cache } }).caches;
     const cachedR2 = await cacheStorage?.default?.match(
       new Request(`https://cache.choir-dio.internal/songs/${oComeScore.slug}/v1.json`),
     );
@@ -319,7 +373,7 @@ describe("Choir-Dio Worker Backend (D1 + R2 + Cache API + BAML WASM)", () => {
     expect(suppressedBody.score.verses).toEqual([]);
     expect(suppressedBody.score.phrases.every((p) => p.caption === null)).toBe(true);
 
-    // /samples/* served from R2 with ETag/Cache-Control and falls back to ASSETS if absent from R2
+    // /samples/* served from R2 with ETag/Cache-Control, edge-cached, and falls back to ASSETS if absent from R2
     await baseBindings.BUCKET.put(
       "samples/piano/manifest.json",
       JSON.stringify({ timbre: "piano", format: "audio/mp4", samples: [] }),
@@ -335,8 +389,20 @@ describe("Choir-Dio Worker Backend (D1 + R2 + Cache API + BAML WASM)", () => {
     );
     expect(sampleRes.status).toBe(200);
     expect(sampleRes.headers.get("Content-Type")).toContain("application/json");
+    expect(sampleRes.headers.get("Cache-Control")).toBe("public, max-age=31536000, immutable");
     const sampleEtag = sampleRes.headers.get("ETag");
     expect(sampleEtag).toBeTruthy();
+
+    // Deleting from R2 proves edge caches.default shortcut serves subsequent /samples/* reads
+    await baseBindings.BUCKET.delete("samples/piano/manifest.json");
+    const sampleCachedRes = await dispatch(
+      app,
+      new Request("https://choir-dio.test/samples/piano/manifest.json"),
+    );
+    expect(sampleCachedRes.status).toBe(200);
+    expect(sampleCachedRes.headers.get("Cache-Control")).toBe(
+      "public, max-age=31536000, immutable",
+    );
 
     const sample304 = await dispatch(
       app,
@@ -357,6 +423,10 @@ describe("Choir-Dio Worker Backend (D1 + R2 + Cache API + BAML WASM)", () => {
       fallbackEnv,
     );
     expect(fallbackSampleRes.status).toBe(200);
+    expect(fallbackSampleRes.headers.get("Content-Type")).toBe("audio/mp4");
+    expect(fallbackSampleRes.headers.get("Cache-Control")).toBe(
+      "public, max-age=31536000, immutable",
+    );
     expect(await fallbackSampleRes.text()).toBe("asset-fallback-bytes");
   });
 
@@ -862,7 +932,7 @@ describe("Choir-Dio Worker Backend (D1 + R2 + Cache API + BAML WASM)", () => {
         name: "home service_set",
         sql: `
           EXPLAIN QUERY PLAN
-          SELECT ss.id, sss.sort_order, s.slug
+          SELECT ss.id, sss.sort_order, sss.liturgical_role, s.slug
           FROM service_sets ss
           LEFT JOIN service_set_songs sss ON sss.service_set_id = ss.id
           LEFT JOIN songs s ON s.id = sss.song_id
@@ -872,14 +942,46 @@ describe("Choir-Dio Worker Backend (D1 + R2 + Cache API + BAML WASM)", () => {
         binds: [],
       },
       {
+        name: "home pulse",
+        sql: `
+          EXPLAIN QUERY PLAN
+          SELECT spc.part, spc.practice_count
+          FROM service_pulse_cache spc
+          WHERE spc.service_set_id = (SELECT id FROM service_sets WHERE is_current = 1 ORDER BY service_date DESC, id DESC LIMIT 1)
+        `,
+        binds: [],
+      },
+      {
         name: "song detail by slug",
         sql: "EXPLAIN QUERY PLAN SELECT slug, title FROM songs WHERE slug = ?1 LIMIT 1",
         binds: ["o-come-o-come-emmanuel"],
       },
       {
+        name: "songs FTS trigram search",
+        sql: `
+          EXPLAIN QUERY PLAN
+          SELECT s.slug, s.title
+          FROM songs_fts f
+          JOIN songs s ON s.id = f.rowid
+          WHERE songs_fts MATCH ?1
+          LIMIT 200
+        `,
+        binds: ['"tallis"'],
+      },
+      {
         name: "songs title order",
         sql: "EXPLAIN QUERY PLAN SELECT slug, title FROM songs ORDER BY title ASC LIMIT 500",
         binds: [],
+      },
+      {
+        name: "personal best user lookup",
+        sql: `
+          EXPLAIN QUERY PLAN
+          SELECT MAX(pr.accuracy_pct)
+          FROM practice_runs pr
+          WHERE pr.user_id = ?1 AND pr.song_id = ?2 AND pr.part = ?3 AND pr.mic_enabled = 1 AND pr.accuracy_pct IS NOT NULL
+        `,
+        binds: [1, 1, "Tenor"],
       },
       {
         name: "personal best anon lookup",
@@ -895,7 +997,7 @@ describe("Choir-Dio Worker Backend (D1 + R2 + Cache API + BAML WASM)", () => {
         name: "me user runs history",
         sql: `
           EXPLAIN QUERY PLAN
-          SELECT pr.id, s.slug
+          SELECT pr.id, s.slug, s.title, pr.part, pr.mic_enabled, pr.accuracy_pct, pr.weakest_phrase_idx, pr.tempo_scale, pr.completed_at
           FROM practice_runs pr
           JOIN songs s ON s.id = pr.song_id
           WHERE pr.user_id = ?1
@@ -903,6 +1005,18 @@ describe("Choir-Dio Worker Backend (D1 + R2 + Cache API + BAML WASM)", () => {
           LIMIT 200
         `,
         binds: [1],
+      },
+      {
+        name: "session user join",
+        sql: `
+          EXPLAIN QUERY PLAN
+          SELECT u.id, u.email
+          FROM sessions s
+          JOIN users u ON u.id = s.user_id
+          WHERE s.token_hash = ?1 AND s.expires_at > ?2
+          LIMIT 1
+        `,
+        binds: ["hash", "2026-01-01T00:00:00Z"],
       },
       {
         name: "active email otp lookup",
@@ -916,6 +1030,16 @@ describe("Choir-Dio Worker Backend (D1 + R2 + Cache API + BAML WASM)", () => {
         `,
         binds: ["singer@example.org"],
       },
+      {
+        name: "google user lookup by sub",
+        sql: "EXPLAIN QUERY PLAN SELECT id, email FROM users WHERE google_sub = ?1 LIMIT 1",
+        binds: ["sub-1"],
+      },
+      {
+        name: "google user lookup by email",
+        sql: "EXPLAIN QUERY PLAN SELECT id, email FROM users WHERE email = ?1 LIMIT 1",
+        binds: ["singer@example.org"],
+      },
     ];
 
     for (const check of planChecks) {
@@ -923,11 +1047,12 @@ describe("Choir-Dio Worker Backend (D1 + R2 + Cache API + BAML WASM)", () => {
         .bind(...check.binds)
         .all<{ detail: string }>();
       const planText = results.map((r) => r.detail).join(" | ");
-      expect(planText, `${check.name}: ${planText}`).toContain("USING");
+      expect(planText, `${check.name}: ${planText}`).toMatch(/USING|VIRTUAL TABLE/);
       expect(planText, `${check.name}: ${planText}`).not.toContain("USE TEMP B-TREE FOR ORDER BY");
       expect(planText, `${check.name}: ${planText}`).not.toContain("SCAN practice_runs");
       expect(planText, `${check.name}: ${planText}`).not.toContain("SCAN email_otps");
       expect(planText, `${check.name}: ${planText}`).not.toContain("SCAN service_sets");
+      expect(planText, `${check.name}: ${planText}`).not.toContain("SCAN users");
     }
   });
 });

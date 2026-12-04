@@ -1,15 +1,18 @@
-import { isPartName, type PartName, type PhraseScore } from "../shared/baml.js";
 import {
   type ClaimableRun,
   type ClaimRunsBody,
   type ClaimRunsResponse,
-  HttpError,
+  type EmailOtpStartResponse,
+  type EmailOtpVerifyResponse,
+  isPartName,
   type MeResponse,
+  type PartName,
   type PersonalBestRecord,
+  type PhraseScore,
   type PracticeRunRecord,
   type UserProfile,
-  type WorkerEnv,
-} from "./contracts.js";
+} from "../shared/baml.js";
+import { HttpError, type WorkerEnv } from "./contracts.js";
 
 const SESSION_COOKIE_NAME = "choir_session";
 const OAUTH_STATE_COOKIE_NAME = "choir_oauth_state";
@@ -104,18 +107,8 @@ export interface ChoirAuthDeps {
   oauthFetch?: typeof fetch;
 }
 
-export interface EmailOtpStartResult {
-  ok: true;
-  expires_in_sec: number;
-  dev_code?: string;
-}
-
 export interface EmailOtpVerifyResult {
-  body: {
-    ok: true;
-    user: UserProfile;
-    claimed_count: number;
-  };
+  body: EmailOtpVerifyResponse;
   sessionCookie: string;
 }
 
@@ -346,37 +339,7 @@ export class ChoirAuth {
     return row ? mapUserRow(row) : null;
   }
 
-  async getMe(user: UserProfile | null): Promise<MeResponse> {
-    if (!user) {
-      return {
-        authenticated: false,
-        user: null,
-        runs: [],
-        personal_bests: [],
-      };
-    }
-
-    const { results } = await this.db
-      .prepare(`
-        SELECT
-          pr.id,
-          s.slug AS song_slug,
-          s.title AS song_title,
-          pr.part,
-          pr.mic_enabled,
-          pr.accuracy_pct,
-          pr.weakest_phrase_idx,
-          pr.tempo_scale,
-          pr.completed_at
-        FROM practice_runs pr
-        JOIN songs s ON s.id = pr.song_id
-        WHERE pr.user_id = ?1
-        ORDER BY pr.completed_at DESC, pr.id DESC
-        LIMIT 200
-      `)
-      .bind(user.id)
-      .all<MeRunRow>();
-
+  private buildMeResponse(user: UserProfile, results: MeRunRow[]): MeResponse {
     const runs: PracticeRunRecord[] = [];
     const bestMap = new Map<string, PersonalBestRecord>();
 
@@ -422,6 +385,71 @@ export class ChoirAuth {
       runs,
       personal_bests: Array.from(bestMap.values()),
     };
+  }
+
+  async getMeForRequest(request: Request): Promise<MeResponse> {
+    const cookies = parseCookies(request.headers.get("Cookie"));
+    const rawToken = cookies.get(SESSION_COOKIE_NAME);
+    if (!rawToken) {
+      return {
+        authenticated: false,
+        user: null,
+        runs: [],
+        personal_bests: [],
+      };
+    }
+
+    const tokenHash = await sha256Hex(rawToken);
+    const nowIso = new Date().toISOString();
+
+    const userStmt = this.db
+      .prepare(`
+        SELECT u.id, u.email, u.display_name, u.preferred_part
+        FROM sessions s
+        JOIN users u ON u.id = s.user_id
+        WHERE s.token_hash = ?1 AND s.expires_at > ?2
+        LIMIT 1
+      `)
+      .bind(tokenHash, nowIso);
+
+    const runsStmt = this.db
+      .prepare(`
+        SELECT
+          pr.id,
+          s.slug AS song_slug,
+          s.title AS song_title,
+          pr.part,
+          pr.mic_enabled,
+          pr.accuracy_pct,
+          pr.weakest_phrase_idx,
+          pr.tempo_scale,
+          pr.completed_at
+        FROM practice_runs pr
+        JOIN songs s ON s.id = pr.song_id
+        WHERE pr.user_id = (
+          SELECT user_id FROM sessions
+          WHERE token_hash = ?1 AND expires_at > ?2
+          LIMIT 1
+        )
+        ORDER BY pr.completed_at DESC, pr.id DESC
+        LIMIT 200
+      `)
+      .bind(tokenHash, nowIso);
+
+    const [userRes, runsRes] = await this.db.batch([userStmt, runsStmt]);
+    const userRow = (userRes?.results?.[0] ?? null) as UserRow | null;
+    if (!userRow) {
+      return {
+        authenticated: false,
+        user: null,
+        runs: [],
+        personal_bests: [],
+      };
+    }
+
+    const user = mapUserRow(userRow);
+    const runRows = (runsRes?.results ?? []) as MeRunRow[];
+    return this.buildMeResponse(user, runRows);
   }
 
   async updateMe(
@@ -622,7 +650,7 @@ export class ChoirAuth {
     body: { email?: unknown },
     requestUrl: string,
     env: WorkerEnv,
-  ): Promise<EmailOtpStartResult> {
+  ): Promise<EmailOtpStartResponse> {
     const email = normalizeEmail(body.email);
     const windowStartIso = new Date(Date.now() - OTP_TTL_MS).toISOString();
 
@@ -740,21 +768,6 @@ export class ChoirAuth {
       throw new HttpError(401, "Verification code already used");
     }
 
-    const userRow = await this.db
-      .prepare(`
-        INSERT INTO users (email)
-        VALUES (?1)
-        ON CONFLICT(email) DO UPDATE SET
-          updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
-        RETURNING id, email, display_name, preferred_part
-      `)
-      .bind(email)
-      .first<UserRow>();
-
-    if (!userRow) {
-      throw new HttpError(500, "Failed to upsert user");
-    }
-
     const rawSessionToken = randomBase64Url(32);
     const sessionTokenHash = await sha256Hex(rawSessionToken);
     const sessionExpiresAt = new Date(Date.now() + SESSION_TTL_SEC * 1000).toISOString();
@@ -764,23 +777,42 @@ export class ChoirAuth {
         ? body.anon_client_id.trim().slice(0, 128)
         : null;
 
-    const sessionAndClaim: D1PreparedStatement[] = [
+    const batchStmts: D1PreparedStatement[] = [
       this.db
-        .prepare("INSERT INTO sessions (user_id, token_hash, expires_at) VALUES (?1, ?2, ?3)")
-        .bind(userRow.id, sessionTokenHash, sessionExpiresAt),
+        .prepare(`
+          INSERT INTO users (email)
+          VALUES (?1)
+          ON CONFLICT(email) DO UPDATE SET
+            updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+          RETURNING id, email, display_name, preferred_part
+        `)
+        .bind(email),
+      this.db
+        .prepare(`
+          INSERT INTO sessions (user_id, token_hash, expires_at)
+          SELECT id, ?2, ?3 FROM users WHERE email = ?1
+        `)
+        .bind(email, sessionTokenHash, sessionExpiresAt),
     ];
+
     if (anonClientId) {
-      sessionAndClaim.push(
+      batchStmts.push(
         this.db
-          .prepare(
-            "UPDATE practice_runs SET user_id = ?1 WHERE anon_client_id = ?2 AND user_id IS NULL",
-          )
-          .bind(userRow.id, anonClientId),
+          .prepare(`
+            UPDATE practice_runs
+            SET user_id = (SELECT id FROM users WHERE email = ?1)
+            WHERE anon_client_id = ?2 AND user_id IS NULL
+          `)
+          .bind(email, anonClientId),
       );
     }
 
-    const batchRes = await this.db.batch(sessionAndClaim);
-    const claimedCount = anonClientId ? (batchRes[1]?.meta.changes ?? 0) : 0;
+    const batchRes = await this.db.batch(batchStmts);
+    const userRow = (batchRes[0]?.results?.[0] ?? null) as UserRow | null;
+    if (!userRow) {
+      throw new HttpError(500, "Failed to upsert user");
+    }
+    const claimedCount = anonClientId ? (batchRes[2]?.meta.changes ?? 0) : 0;
 
     return {
       body: {
@@ -923,16 +955,25 @@ export class ChoirAuth {
         ? profile.name.trim().slice(0, 80)
         : null;
 
-    const existing = await this.db
-      .prepare(`
-        SELECT id, email, google_sub, display_name, preferred_part
-        FROM users
-        WHERE google_sub = ?1 OR email = ?2
-        ORDER BY CASE WHEN google_sub = ?1 THEN 0 ELSE 1 END
-        LIMIT 1
-      `)
-      .bind(googleSub, email)
-      .first<UserRow>();
+    const [bySubRes, byEmailRes] = await this.db.batch([
+      this.db
+        .prepare(`
+          SELECT id, email, google_sub, display_name, preferred_part
+          FROM users
+          WHERE google_sub = ?1
+          LIMIT 1
+        `)
+        .bind(googleSub),
+      this.db
+        .prepare(`
+          SELECT id, email, google_sub, display_name, preferred_part
+          FROM users
+          WHERE email = ?1
+          LIMIT 1
+        `)
+        .bind(email),
+    ]);
+    const existing = (bySubRes?.results?.[0] ?? byEmailRes?.results?.[0] ?? null) as UserRow | null;
 
     const rawSessionToken = randomBase64Url(32);
     const sessionTokenHash = await sha256Hex(rawSessionToken);

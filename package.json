@@ -12,7 +12,7 @@
     "test": "vitest run",
     "build": "vite build",
     "dev": "vite",
-    "ingest": "tsx src/cli/ingest.ts",
+    "ingest": "tsx tools/choir-ingest/cli.ts",
     "samples:gen": "tsx scripts/generate-samples.ts",
     "check:budget": "tsx scripts/check-bundle-size.ts",
     "e2e": "playwright test"

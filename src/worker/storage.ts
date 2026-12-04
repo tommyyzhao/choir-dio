@@ -1,35 +1,37 @@
 import {
   type BamlRuntime,
+  type HomeResponse,
   isPartName,
   PART_NAMES,
   PartName,
   type PartPracticeCount,
+  type Phrase,
   type PhraseScore,
   type PracticeRunInput,
   type PublishPayload,
+  type RecordRunResponse,
+  type RunSubmissionBody,
   type ScaleMode,
   type ServiceSet,
   type ServiceSetSong,
   type SongScore,
+  type SongSearchResponse,
   type SongSummary,
   type ValidationReport,
 } from "../shared/baml.js";
 import { bamlWorker } from "../shared/baml-worker.js";
 import {
   type HealthResponse,
-  type HomeResponse,
   HttpError,
   type PublishResponse,
-  type RecordRunResponse,
-  type RunSubmissionBody,
-  type SongDetailResponse,
-  type SongSearchResponse,
   ValidationFailedError,
 } from "./contracts.js";
 
 const R2_CACHE_ORIGIN = "https://cache.choir-dio.internal";
+const HOME_CACHE_URL = `${R2_CACHE_ORIGIN}/api/home/v1`;
 const SONG_SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+const IMMUTABLE_CACHE_CONTROL = "public, max-age=31536000, immutable";
 
 interface SongRow {
   id?: number;
@@ -93,15 +95,7 @@ interface RunInsertRow {
 export interface SongDetailResult {
   notModified: boolean;
   etag: string;
-  detail?: SongDetailResponse;
-}
-
-export interface SampleAssetResult {
-  notModified: boolean;
-  etag: string | null;
-  contentType: string;
-  cacheControl: string;
-  body?: ReadableStream | null;
+  rawJson?: string;
 }
 
 export interface ChoirRepositoryDeps {
@@ -215,24 +209,24 @@ function inferSampleContentType(key: string): { contentType: string; cacheContro
   if (lower.endsWith(".json")) {
     return {
       contentType: "application/json; charset=utf-8",
-      cacheControl: "public, max-age=300, stale-while-revalidate=3600",
+      cacheControl: IMMUTABLE_CACHE_CONTROL,
     };
   }
   if (lower.endsWith(".m4a") || lower.endsWith(".mp4")) {
     return {
       contentType: "audio/mp4",
-      cacheControl: "public, max-age=31536000, immutable",
+      cacheControl: IMMUTABLE_CACHE_CONTROL,
     };
   }
   if (lower.endsWith(".opus") || lower.endsWith(".ogg")) {
     return {
       contentType: "audio/ogg",
-      cacheControl: "public, max-age=31536000, immutable",
+      cacheControl: IMMUTABLE_CACHE_CONTROL,
     };
   }
   return {
     contentType: "application/octet-stream",
-    cacheControl: "public, max-age=3600",
+    cacheControl: IMMUTABLE_CACHE_CONTROL,
   };
 }
 
@@ -263,14 +257,17 @@ export class ChoirRepository {
     }
   }
 
-  private async readImmutableSongScore(r2Key: string): Promise<SongScore | null> {
+  private async readImmutableSongScoreRaw(
+    r2Key: string,
+    waitUntil?: (promise: Promise<unknown>) => void,
+  ): Promise<string | null> {
     const cache = this.resolveCache();
     const cacheReq = new Request(`${R2_CACHE_ORIGIN}/${r2Key}`);
 
     if (cache) {
       const cached = await cache.match(cacheReq);
       if (cached) {
-        return (await cached.json()) as SongScore;
+        return await cached.text();
       }
     }
 
@@ -279,21 +276,66 @@ export class ChoirRepository {
       return null;
     }
     const rawText = await obj.text();
-    const score = JSON.parse(rawText) as SongScore;
 
     if (cache) {
-      await cache.put(
+      const putPromise = cache.put(
         cacheReq,
         new Response(rawText, {
           headers: {
             "Content-Type": "application/json; charset=utf-8",
-            "Cache-Control": "public, max-age=31536000, immutable",
+            "Cache-Control": IMMUTABLE_CACHE_CONTROL,
           },
         }),
       );
+      if (waitUntil) {
+        waitUntil(putPromise);
+      } else {
+        await putPromise;
+      }
     }
 
-    return score;
+    return rawText;
+  }
+
+  private async readSongPhrases(
+    r2Key: string,
+    waitUntil?: (promise: Promise<unknown>) => void,
+  ): Promise<Phrase[] | null> {
+    const cache = this.resolveCache();
+    const phrasesReq = new Request(`${R2_CACHE_ORIGIN}/${r2Key}?view=phrases`);
+
+    if (cache) {
+      const cached = await cache.match(phrasesReq);
+      if (cached) {
+        return (await cached.json()) as Phrase[];
+      }
+    }
+
+    const rawText = await this.readImmutableSongScoreRaw(r2Key, waitUntil);
+    if (!rawText) {
+      return null;
+    }
+    const score = JSON.parse(rawText) as SongScore;
+    const phrases = score.phrases;
+
+    if (cache) {
+      const putPromise = cache.put(
+        phrasesReq,
+        new Response(JSON.stringify(phrases), {
+          headers: {
+            "Content-Type": "application/json; charset=utf-8",
+            "Cache-Control": IMMUTABLE_CACHE_CONTROL,
+          },
+        }),
+      );
+      if (waitUntil) {
+        waitUntil(putPromise);
+      } else {
+        await putPromise;
+      }
+    }
+
+    return phrases;
   }
 
   async getHealth(): Promise<HealthResponse> {
@@ -331,7 +373,15 @@ export class ChoirRepository {
     };
   }
 
-  async getHome(): Promise<HomeResponse> {
+  async getHome(waitUntil?: (promise: Promise<unknown>) => void): Promise<string> {
+    const cache = this.resolveCache();
+    if (cache) {
+      const cached = await cache.match(new Request(HOME_CACHE_URL));
+      if (cached) {
+        return await cached.text();
+      }
+    }
+
     const setStmt = this.db.prepare(`
       SELECT
         ss.id AS service_set_id,
@@ -383,67 +433,111 @@ export class ChoirRepository {
     const pulseRows = (results[1]?.results ?? []) as PulseRow[];
 
     const firstRow = setRows[0];
+    let payload: HomeResponse;
     if (!firstRow) {
       const emptyPulse = await this.baml.aggregateHomePulse(
         "none",
         "This Sunday",
         zeroPartCounts(),
       );
-      return {
+      payload = {
         service_set: null,
         pulse: emptyPulse,
       };
-    }
-
-    const songs: ServiceSetSong[] = [];
-    for (const row of setRows) {
-      if (row.song_slug === null || row.sort_order === null || row.liturgical_role === null) {
-        continue;
+    } else {
+      const songs: ServiceSetSong[] = [];
+      for (const row of setRows) {
+        if (row.song_slug === null || row.sort_order === null || row.liturgical_role === null) {
+          continue;
+        }
+        songs.push({
+          song_slug: row.song_slug,
+          sort_order: row.sort_order,
+          liturgical_role: row.liturgical_role,
+          song: mapHomeRowToSummary(row),
+        });
       }
-      songs.push({
-        song_slug: row.song_slug,
-        sort_order: row.sort_order,
-        liturgical_role: row.liturgical_role,
-        song: mapHomeRowToSummary(row),
-      });
+
+      const serviceSet: ServiceSet = {
+        slug: firstRow.service_slug,
+        label: firstRow.service_label,
+        service_date: firstRow.service_date,
+        is_current: Boolean(firstRow.is_current),
+        songs,
+      };
+
+      const partCounts: PartPracticeCount[] = [];
+      for (const row of pulseRows) {
+        if (isPartName(row.part)) {
+          partCounts.push({ part: row.part, count: row.practice_count });
+        }
+      }
+
+      const pulse = await this.baml.aggregateHomePulse(
+        serviceSet.slug,
+        serviceSet.label,
+        partCounts,
+      );
+      payload = {
+        service_set: serviceSet,
+        pulse,
+      };
     }
 
-    const serviceSet: ServiceSet = {
-      slug: firstRow.service_slug,
-      label: firstRow.service_label,
-      service_date: firstRow.service_date,
-      is_current: Boolean(firstRow.is_current),
-      songs,
-    };
-
-    const partCounts: PartPracticeCount[] = [];
-    for (const row of pulseRows) {
-      if (isPartName(row.part)) {
-        partCounts.push({ part: row.part, count: row.practice_count });
+    const rawJson = JSON.stringify(payload);
+    if (cache) {
+      const putPromise = cache.put(
+        new Request(HOME_CACHE_URL),
+        new Response(rawJson, {
+          headers: {
+            "Content-Type": "application/json; charset=utf-8",
+            "Cache-Control": "public, max-age=60",
+          },
+        }),
+      );
+      if (waitUntil) {
+        waitUntil(putPromise);
+      } else {
+        await putPromise;
       }
     }
 
-    const pulse = await this.baml.aggregateHomePulse(serviceSet.slug, serviceSet.label, partCounts);
-
-    return {
-      service_set: serviceSet,
-      pulse,
-    };
+    return rawJson;
   }
 
   async searchSongs(query: string): Promise<SongSearchResponse> {
     const trimmed = query.trim();
-    const { results } = await this.db
-      .prepare(`
-        SELECT
-          slug, title, tune_name, composer, key_tonic_pc, mode,
-          default_bpm, is_strophic, has_lyrics, lyrics_enabled,
-          verse_count, phrase_count, r2_key, version
-        FROM songs
-        ORDER BY title ASC
-        LIMIT 500
-      `)
-      .all<SongRow>();
+    const ftsTokens = trimmed
+      .split(/\s+/)
+      .map((t) => t.trim())
+      .filter((t) => t.length >= 3);
+
+    const { results } =
+      ftsTokens.length > 0
+        ? await this.db
+            .prepare(`
+              SELECT
+                s.slug, s.title, s.tune_name, s.composer, s.key_tonic_pc, s.mode,
+                s.default_bpm, s.is_strophic, s.has_lyrics, s.lyrics_enabled,
+                s.verse_count, s.phrase_count, s.r2_key, s.version
+              FROM songs_fts f
+              JOIN songs s ON s.id = f.rowid
+              WHERE songs_fts MATCH ?1
+              LIMIT 200
+            `)
+            .bind(ftsTokens.map((t) => `"${t.replaceAll('"', '""')}"`).join(" OR "))
+            .all<SongRow>()
+        : await this.db
+            .prepare(`
+              SELECT
+                slug, title, tune_name, composer, key_tonic_pc, mode,
+                default_bpm, is_strophic, has_lyrics, lyrics_enabled,
+                verse_count, phrase_count, r2_key, version
+              FROM songs
+              ORDER BY title ASC
+              LIMIT 500
+            `)
+            .all<SongRow>();
 
     const summaries = results.map(mapSongRowToSummary);
     const ranked = trimmed.length > 0 ? await this.baml.searchSongs(summaries, trimmed) : summaries;
@@ -453,7 +547,11 @@ export class ChoirRepository {
     };
   }
 
-  async getSongDetail(slug: string, ifNoneMatch?: string | null): Promise<SongDetailResult | null> {
+  async getSongDetail(
+    slug: string,
+    ifNoneMatch?: string | null,
+    waitUntil?: (promise: Promise<unknown>) => void,
+  ): Promise<SongDetailResult | null> {
     if (!slug.trim()) {
       throw new HttpError(400, "Song slug is required");
     }
@@ -480,28 +578,69 @@ export class ChoirRepository {
       return { notModified: true, etag };
     }
 
-    const rawScore = await this.readImmutableSongScore(row.r2_key);
-    if (!rawScore) {
-      return null;
+    const lyricsAllowed = Boolean(row.lyrics_enabled);
+    const summaryJson = JSON.stringify(mapSongRowToSummary(row));
+
+    if (lyricsAllowed) {
+      const rawScoreText = await this.readImmutableSongScoreRaw(row.r2_key, waitUntil);
+      if (!rawScoreText) {
+        return null;
+      }
+      return {
+        notModified: false,
+        etag,
+        rawJson: `{"song":${summaryJson},"score":${rawScoreText}}`,
+      };
     }
 
-    const lyricsAllowed = Boolean(row.lyrics_enabled);
-    const score: SongScore = lyricsAllowed
-      ? rawScore
-      : {
-          ...rawScore,
-          lyrics_enabled: false,
-          verses: [],
-          phrases: rawScore.phrases.map((phrase) => ({ ...phrase, caption: null })),
+    const cache = this.resolveCache();
+    const strippedCacheReq = new Request(`${R2_CACHE_ORIGIN}/${row.r2_key}?lyrics=0`);
+    if (cache) {
+      const cachedStripped = await cache.match(strippedCacheReq);
+      if (cachedStripped) {
+        const strippedText = await cachedStripped.text();
+        return {
+          notModified: false,
+          etag,
+          rawJson: `{"song":${summaryJson},"score":${strippedText}}`,
         };
+      }
+    }
+
+    const rawScoreText = await this.readImmutableSongScoreRaw(row.r2_key, waitUntil);
+    if (!rawScoreText) {
+      return null;
+    }
+    const rawScore = JSON.parse(rawScoreText) as SongScore;
+    const strippedScore: SongScore = {
+      ...rawScore,
+      lyrics_enabled: false,
+      verses: [],
+      phrases: rawScore.phrases.map((phrase) => ({ ...phrase, caption: null })),
+    };
+    const strippedText = JSON.stringify(strippedScore);
+
+    if (cache) {
+      const putPromise = cache.put(
+        strippedCacheReq,
+        new Response(strippedText, {
+          headers: {
+            "Content-Type": "application/json; charset=utf-8",
+            "Cache-Control": IMMUTABLE_CACHE_CONTROL,
+          },
+        }),
+      );
+      if (waitUntil) {
+        waitUntil(putPromise);
+      } else {
+        await putPromise;
+      }
+    }
 
     return {
       notModified: false,
       etag,
-      detail: {
-        song: mapSongRowToSummary(row),
-        score,
-      },
+      rawJson: `{"song":${summaryJson},"score":${strippedText}}`,
     };
   }
 
@@ -600,8 +739,8 @@ export class ChoirRepository {
       throw new HttpError(404, `Unknown song: ${songSlug}`);
     }
 
-    const score = await this.readImmutableSongScore(lookup.r2_key);
-    if (!score) {
+    const phrases = await this.readSongPhrases(lookup.r2_key, waitUntil);
+    if (!phrases) {
       throw new HttpError(404, `Song score payload missing for: ${songSlug}`);
     }
 
@@ -616,11 +755,7 @@ export class ChoirRepository {
       completed_at: completedAtInput,
     };
 
-    const recap = await this.baml.computeRecap(
-      runInput,
-      score.phrases,
-      lookup.previous_best_pct ?? null,
-    );
+    const recap = await this.baml.computeRecap(runInput, phrases, lookup.previous_best_pct ?? null);
 
     // Query 2: Persist run and return ID + timestamp.
     const inserted = await this.db
@@ -658,6 +793,7 @@ export class ChoirRepository {
         ? body.service_slug.trim()
         : null;
 
+    const cache = this.resolveCache();
     const pulsePromise = (
       serviceSlug
         ? this.db
@@ -685,9 +821,11 @@ export class ChoirRepository {
             `)
             .bind(recap.part, lookup.song_id)
             .run()
-    ).catch((err) => {
-      console.error("[storage] failed to increment service_pulse_cache", err);
-    });
+    )
+      .then(() => cache?.delete(new Request(HOME_CACHE_URL)))
+      .catch((err) => {
+        console.error("[storage] failed to increment service_pulse_cache", err);
+      });
 
     waitUntil(pulsePromise);
 
@@ -905,6 +1043,10 @@ export class ChoirRepository {
     }
 
     await this.db.batch(stmts);
+    const cache = this.resolveCache();
+    if (cache) {
+      await cache.delete(new Request(HOME_CACHE_URL));
+    }
 
     return {
       ok: true,
@@ -914,40 +1056,104 @@ export class ChoirRepository {
     };
   }
 
-  async getSampleObject(
-    pathname: string,
-    ifNoneMatch?: string | null,
-  ): Promise<SampleAssetResult | null> {
-    const clean = pathname.replace(/^\/+/, "");
-    if (!clean.startsWith("samples/") || clean.includes("..")) {
+  async serveSample(
+    request: Request,
+    assets?: Fetcher,
+    waitUntil?: (promise: Promise<unknown>) => void,
+  ): Promise<Response | null> {
+    const url = new URL(request.url);
+    const clean = url.pathname.replace(/^\/+/, "");
+    if (
+      !clean.startsWith("samples/") ||
+      clean.includes("..") ||
+      clean.includes("\\") ||
+      clean.includes("\0")
+    ) {
       return null;
+    }
+
+    const ifNoneMatch = request.headers.get("If-None-Match");
+    const defaults = inferSampleContentType(clean);
+    const cache = this.resolveCache();
+    const cacheReq = new Request(`${R2_CACHE_ORIGIN}/${clean}`);
+
+    if (cache) {
+      const cached = await cache.match(cacheReq);
+      if (cached) {
+        const cachedEtag = cached.headers.get("ETag");
+        if (cachedEtag && matchesIfNoneMatch(ifNoneMatch, cachedEtag)) {
+          return new Response(null, {
+            status: 304,
+            headers: {
+              "Content-Type": cached.headers.get("Content-Type") ?? defaults.contentType,
+              "Cache-Control": IMMUTABLE_CACHE_CONTROL,
+              ETag: cachedEtag,
+            },
+          });
+        }
+        return cached;
+      }
     }
 
     const obj = await this.bucket.get(clean);
-    if (!obj) {
-      return null;
+    if (obj) {
+      const etag = obj.httpEtag ?? null;
+      const contentType = obj.httpMetadata?.contentType ?? defaults.contentType;
+      const cacheControl = obj.httpMetadata?.cacheControl ?? defaults.cacheControl;
+      const headers = new Headers({
+        "Content-Type": contentType,
+        "Cache-Control": cacheControl,
+      });
+      if (etag) {
+        headers.set("ETag", etag);
+      }
+
+      if (etag && matchesIfNoneMatch(ifNoneMatch, etag)) {
+        await obj.body?.cancel();
+        return new Response(null, { status: 304, headers });
+      }
+
+      const bodyBytes = await obj.arrayBuffer();
+      if (cache) {
+        const putPromise = cache.put(cacheReq, new Response(bodyBytes, { status: 200, headers }));
+        if (waitUntil) {
+          waitUntil(putPromise);
+        } else {
+          await putPromise;
+        }
+      }
+      return new Response(bodyBytes, { status: 200, headers });
     }
 
-    const etag = obj.httpEtag ?? null;
-    const defaults = inferSampleContentType(clean);
-    const contentType = obj.httpMetadata?.contentType ?? defaults.contentType;
-    const cacheControl = obj.httpMetadata?.cacheControl ?? defaults.cacheControl;
-
-    if (etag && matchesIfNoneMatch(ifNoneMatch, etag)) {
-      return {
-        notModified: true,
-        etag,
-        contentType,
-        cacheControl,
-      };
+    if (assets) {
+      const assetRes = await assets.fetch(request);
+      const rawType = assetRes.headers.get("Content-Type") ?? "";
+      if (assetRes.ok && !rawType.includes("text/html")) {
+        const bodyBytes = await assetRes.arrayBuffer();
+        const resolvedType =
+          !rawType || rawType.startsWith("text/plain") || rawType === "application/octet-stream"
+            ? defaults.contentType
+            : rawType;
+        const headers = new Headers({
+          "Content-Type": resolvedType,
+          "Cache-Control": IMMUTABLE_CACHE_CONTROL,
+        });
+        const assetEtag = assetRes.headers.get("ETag");
+        if (assetEtag) {
+          headers.set("ETag", assetEtag);
+        }
+        if (cache) {
+          const putPromise = cache.put(cacheReq, new Response(bodyBytes, { status: 200, headers }));
+          if (waitUntil) {
+            waitUntil(putPromise);
+          } else {
+            await putPromise;
+          }
+        }
+        return new Response(bodyBytes, { status: 200, headers });
+      }
     }
 
-    return {
-      notModified: false,
-      etag,
-      contentType,
-      cacheControl,
-      body: obj.body,
-    };
+    return null;
   }
 }
