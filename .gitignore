@@ -1,0 +1,9 @@
+node_modules/
+dist/
+.wrangler/
+.local/
+*.pdf
+.env*
+playwright-report/
+test-results/
+.DS_Store
