@@ -24,21 +24,17 @@ export interface HomeViewProps {
 export function HomeView(props: HomeViewProps) {
   const { session, snapshot, serviceSet, pulse, initialArchiveSongs } = props;
   const [query, setQuery] = useState("");
-  const [archiveSongs, setArchiveSongs] = useState<SongSummary[]>(initialArchiveSongs);
+  const [serverMatch, setServerMatch] = useState<{ query: string; songs: SongSummary[] } | null>(
+    null,
+  );
   const [searching, setSearching] = useState(false);
   const searchRequestSeq = useRef(0);
-
-  useEffect(() => {
-    if (!query.trim()) {
-      setArchiveSongs(initialArchiveSongs);
-    }
-  }, [initialArchiveSongs, query]);
 
   useEffect(() => {
     const trimmed = query.trim();
     const seq = ++searchRequestSeq.current;
     if (!trimmed) {
-      setArchiveSongs(initialArchiveSongs);
+      setServerMatch(null);
       setSearching(false);
       return;
     }
@@ -48,10 +44,10 @@ export function HomeView(props: HomeViewProps) {
       try {
         const res = await session.searchArchive(trimmed);
         if (searchRequestSeq.current === seq) {
-          setArchiveSongs(res.songs);
+          setServerMatch({ query: trimmed, songs: res.songs });
         }
       } catch {
-        // Keep instant local filter fallback when offline.
+        // Keep tokenized local filter fallback when offline.
       } finally {
         if (searchRequestSeq.current === seq) {
           setSearching(false);
@@ -60,7 +56,7 @@ export function HomeView(props: HomeViewProps) {
     }, 160);
 
     return () => clearTimeout(timer);
-  }, [query, session, initialArchiveSongs]);
+  }, [query, session]);
 
   const orderedSundaySongs = useMemo(() => {
     if (!serviceSet) return [];
@@ -68,15 +64,18 @@ export function HomeView(props: HomeViewProps) {
   }, [serviceSet]);
 
   const filteredArchive = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    if (!q) return archiveSongs;
-    const source = archiveSongs.length > 0 ? archiveSongs : initialArchiveSongs;
-    return source.filter((song) => {
+    const trimmed = query.trim();
+    if (!trimmed) return initialArchiveSongs;
+    if (serverMatch && serverMatch.query === trimmed) {
+      return serverMatch.songs;
+    }
+    const tokens = trimmed.toLowerCase().split(/\s+/).filter(Boolean);
+    return initialArchiveSongs.filter((song) => {
       const hay =
         `${song.title} ${song.tune_name ?? ""} ${song.composer ?? ""} ${song.slug}`.toLowerCase();
-      return hay.includes(q);
+      return tokens.every((tok) => hay.includes(tok));
     });
-  }, [archiveSongs, initialArchiveSongs, query]);
+  }, [serverMatch, initialArchiveSongs, query]);
 
   const accountLabel = snapshot.authenticated
     ? snapshot.user?.display_name || snapshot.user?.email || "Account"

@@ -45,7 +45,6 @@ export class YinDetector {
   readonly maxHz: number;
 
   private readonly halfWindow: number;
-  private readonly diff: Float32Array;
   private readonly cmndf: Float32Array;
 
   constructor(options?: YinDetectorOptions) {
@@ -57,7 +56,6 @@ export class YinDetector {
     this.maxHz = options?.maxHz ?? DEFAULT_MAX_HZ;
 
     this.halfWindow = Math.floor(this.windowSamples / 2);
-    this.diff = new Float32Array(this.halfWindow + 1);
     this.cmndf = new Float32Array(this.halfWindow + 1);
   }
 
@@ -79,13 +77,13 @@ export class YinDetector {
     // Compute DC-removed RMS so phone mic bias never trips the energy gate.
     let mean = 0;
     for (let i = 0; i < n; i++) {
-      mean += frame[i] ?? 0;
+      mean += frame[i] as number;
     }
     mean /= n;
 
     let sumSq = 0;
     for (let i = 0; i < n; i++) {
-      const d = (frame[i] ?? 0) - mean;
+      const d = (frame[i] as number) - mean;
       sumSq += d * d;
     }
     const rms = Math.sqrt(sumSq / n);
@@ -105,19 +103,16 @@ export class YinDetector {
       return out;
     }
 
-    const diff = this.diff;
     const cmndf = this.cmndf;
-    diff[0] = 0;
     cmndf[0] = 1;
 
     let runningSum = 0;
     for (let tau = 1; tau <= maxLag; tau++) {
       let sqDiff = 0;
       for (let j = 0; j < half; j++) {
-        const delta = (frame[j] ?? 0) - (frame[j + tau] ?? 0);
+        const delta = (frame[j] as number) - (frame[j + tau] as number);
         sqDiff += delta * delta;
       }
-      diff[tau] = sqDiff;
       runningSum += sqDiff;
       cmndf[tau] = runningSum > 1e-12 ? (sqDiff * tau) / runningSum : 1;
     }
@@ -309,8 +304,12 @@ export interface BleedEvaluationInput {
   usingLoopbackAec: boolean;
 }
 
-export function isSpeakerBleedUncertain(input: BleedEvaluationInput): boolean {
-  const { detectedHz, rms, ref, usingLoopbackAec } = input;
+function evaluateSpeakerBleed(
+  detectedHz: number | null,
+  rms: number,
+  ref: AccompanimentReference,
+  usingLoopbackAec: boolean,
+): boolean {
   if (detectedHz === null || ref.accompanimentGain <= 0.05 || ref.activeMidis.length === 0) {
     return false;
   }
@@ -354,6 +353,10 @@ export function isSpeakerBleedUncertain(input: BleedEvaluationInput): boolean {
   return false;
 }
 
+export function isSpeakerBleedUncertain(input: BleedEvaluationInput): boolean {
+  return evaluateSpeakerBleed(input.detectedHz, input.rms, input.ref, input.usingLoopbackAec);
+}
+
 /**
  * Combines vibrato smoothing, onset grace, octave-equivalent cents, and bleed gating
  * into live PitchFrame outputs.
@@ -392,22 +395,36 @@ export class PitchFrameProcessor {
     ref: AccompanimentReference;
     usingLoopbackAec: boolean;
   }): PitchFrame {
-    const { detection, timestampSec, beat, ref, usingLoopbackAec } = params;
+    return this.processFields(
+      params.detection.hz,
+      params.detection.confidence,
+      params.detection.rms,
+      params.timestampSec,
+      params.beat,
+      params.ref,
+      params.usingLoopbackAec,
+    );
+  }
+
+  processFields(
+    hz: number | null,
+    confidence: number,
+    rms: number,
+    timestampSec: number,
+    beat: number,
+    ref: AccompanimentReference,
+    usingLoopbackAec: boolean,
+  ): PitchFrame {
     const dtMs =
       this.lastTimestampSec >= 0 ? Math.max(0, (timestampSec - this.lastTimestampSec) * 1000) : 16;
     this.lastTimestampSec = timestampSec;
 
-    const smoothedHz = this.smoother.push(detection.hz, timestampSec);
+    const smoothedHz = this.smoother.push(hz, timestampSec);
     const midiFloat = smoothedHz !== null ? hzToMidiFloat(smoothedHz) : null;
     const targetMidi = ref.myPartMidi;
     const isOnsetGrace = targetMidi !== null && ref.msSinceNoteOnset < this.onsetGraceMs;
 
-    const isBleedUncertain = isSpeakerBleedUncertain({
-      detectedHz: smoothedHz,
-      rms: detection.rms,
-      ref,
-      usingLoopbackAec,
-    });
+    const isBleedUncertain = evaluateSpeakerBleed(smoothedHz, rms, ref, usingLoopbackAec);
 
     if (isBleedUncertain) {
       this.sustainedBleedMs = Math.min(3000, this.sustainedBleedMs + dtMs);
@@ -436,8 +453,8 @@ export class PitchFrameProcessor {
       beat,
       detectedHz: smoothedHz,
       midiFloat,
-      confidence: smoothedHz !== null ? detection.confidence : 0,
-      rms: detection.rms,
+      confidence: smoothedHz !== null ? confidence : 0,
+      rms,
       targetMidi,
       centsDelta,
       zone,

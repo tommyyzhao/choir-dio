@@ -56,6 +56,8 @@ export const PALETTE = {
   myPartCenter: "rgba(59, 91, 120, 0.92)",
   otherVoiceColor: "#3B5B78",
   lyricHighlightBg: "rgba(109, 90, 62, 0.14)",
+  labelHaloFill: "rgba(249, 247, 242, 0.90)",
+  labelHaloBorder: "rgba(222, 215, 200, 0.72)",
 } as const;
 
 export interface VerticalRange {
@@ -150,6 +152,8 @@ interface PreparedVerse {
   endBeats: Float64Array;
   texts: string[];
   hyphenNext: Uint8Array;
+  activeWidths: Float32Array;
+  inactiveWidths: Float32Array;
 }
 
 interface PreparedScore {
@@ -415,6 +419,8 @@ function prepareVerse(verse: VerseLyrics, totalBeats: number): PreparedVerse {
     endBeats,
     texts,
     hyphenNext,
+    activeWidths: new Float32Array(len),
+    inactiveWidths: new Float32Array(len),
   };
 }
 
@@ -538,6 +544,9 @@ export class PitchRollRenderer {
   private readonly gridMidis = new Int16Array(128);
   private readonly gridRoles = new Uint8Array(128); // 0=scale, 1=do, 2=sol
   private gridCount = 0;
+  private readonly visibleBarX = new Float64Array(256);
+  private readonly visibleBarNums = new Int32Array(256);
+  private visibleBarCount = 0;
 
   // Pointer drag-scrub state
   private pointerId: number | null = null;
@@ -547,7 +556,7 @@ export class PitchRollRenderer {
   private scrubPreviewBeat = 0;
   private lastRenderedBeat = 0;
 
-  // Pre-allocated text cache for diatonic anchor labels
+  // Pre-allocated text & width caches for zero-GC label rendering
   private tonicDoLabels: string[] = Array.from(
     { length: 128 },
     (_, m) => `Do · ${MIDI_LABELS[m] ?? ""}`,
@@ -556,6 +565,9 @@ export class PitchRollRenderer {
     { length: 128 },
     (_, m) => `Sol · ${MIDI_LABELS[m] ?? ""}`,
   );
+  private readonly tonicDoWidths = new Float32Array(128);
+  private readonly fifthSolWidths = new Float32Array(128);
+  private readonly measureLabelWidths = new Float32Array(512);
   private lastTonicPc = -1;
 
   constructor(canvas: CanvasElementLike, options: PitchRollRendererOptions = {}) {
@@ -589,6 +601,8 @@ export class PitchRollRenderer {
         for (let m = 0; m < 128; m++) {
           this.tonicDoLabels[m] = `Do · ${MIDI_LABELS[m] ?? ""}`;
           this.fifthSolLabels[m] = `Sol · ${MIDI_LABELS[m] ?? ""}`;
+          this.tonicDoWidths[m] = 0;
+          this.fifthSolWidths[m] = 0;
         }
       }
     }
@@ -801,11 +815,11 @@ export class PitchRollRenderer {
       }
     }
 
-    // 2. Diatonic scale grid (Do & Sol firmer anchors)
-    this.renderDiatonicGrid(ctx, score, width, stageTop, stageBottom, minMidi, maxMidi);
+    // 2. Diatonic scale grid lines (Do & Sol firmer anchors)
+    this.renderDiatonicGridLines(ctx, score, width, stageTop, stageBottom, minMidi, maxMidi);
 
     // 3. Pickup-aware measure barlines & beat ticks
-    this.renderMeasureGrid(
+    this.renderMeasureGridLines(
       ctx,
       score,
       beat,
@@ -829,7 +843,7 @@ export class PitchRollRenderer {
       state.activePhraseIndex,
     );
 
-    // Clip pitch area for notes & trace
+    // Clip pitch area for notes, trace & haloed stage labels
     ctx.save();
     ctx.beginPath();
     ctx.rect(0, stageTop, width, stageHeight);
@@ -881,6 +895,9 @@ export class PitchRollRenderer {
       minMidi,
       maxMidi,
     );
+
+    // 7b. Haloed left-edge Do/Sol & bar-number labels above note borders
+    this.renderStageLabelPills(ctx, stageTop, stageBottom, minMidi, maxMidi);
 
     ctx.restore();
 
@@ -979,7 +996,7 @@ export class PitchRollRenderer {
     }
   }
 
-  private renderDiatonicGrid(
+  private renderDiatonicGridLines(
     ctx: Canvas2DContextLike,
     score: SongScore,
     width: number,
@@ -1003,10 +1020,6 @@ export class PitchRollRenderer {
     }
     this.gridCount = count;
 
-    ctx.font = "500 10px -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif";
-    ctx.textAlign = "left";
-    ctx.textBaseline = "middle";
-
     for (let i = 0; i < this.gridCount; i++) {
       const midi = this.gridMidis[i] ?? 60;
       const role = this.gridRoles[i] ?? 0;
@@ -1027,18 +1040,10 @@ export class PitchRollRenderer {
       ctx.moveTo(0, y);
       ctx.lineTo(width, y);
       ctx.stroke();
-
-      if (role === 1) {
-        ctx.fillStyle = PALETTE.slate;
-        ctx.fillText(this.tonicDoLabels[midi] ?? "", 6, y - 7);
-      } else if (role === 2) {
-        ctx.fillStyle = PALETTE.brass;
-        ctx.fillText(this.fifthSolLabels[midi] ?? "", 6, y - 7);
-      }
     }
   }
 
-  private renderMeasureGrid(
+  private renderMeasureGridLines(
     ctx: Canvas2DContextLike,
     score: SongScore,
     beat: number,
@@ -1069,10 +1074,6 @@ export class PitchRollRenderer {
     // Pickup-offset measure barlines
     ctx.strokeStyle = PALETTE.measureLine;
     ctx.lineWidth = 1.25;
-    ctx.fillStyle = PALETTE.inkMuted;
-    ctx.font = "500 10px -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif";
-    ctx.textAlign = "left";
-    ctx.textBaseline = "top";
 
     if (pickup > 0 && minBeat <= 0 && maxBeat >= 0) {
       const x0 = nowX + (0 - beat) * pxPerBeat;
@@ -1082,6 +1083,7 @@ export class PitchRollRenderer {
       ctx.stroke();
     }
 
+    let barCount = 0;
     const firstIdx = minBeat <= pickup ? 0 : Math.ceil((minBeat - pickup) / bpm);
     for (let idx = firstIdx; ; idx++) {
       const mb = pickup + idx * bpm;
@@ -1093,12 +1095,76 @@ export class PitchRollRenderer {
       ctx.stroke();
 
       const measureNumber = idx + 1;
-      if (measureNumber < MEASURE_LABELS.length) {
-        const label = MEASURE_LABELS[measureNumber] ?? "";
-        if (label) {
-          ctx.fillText(label, x + 4, stageTop + 2);
-        }
+      if (measureNumber < MEASURE_LABELS.length && barCount < this.visibleBarX.length) {
+        this.visibleBarX[barCount] = x;
+        this.visibleBarNums[barCount] = measureNumber;
+        barCount += 1;
       }
+    }
+    this.visibleBarCount = barCount;
+  }
+
+  private renderStageLabelPills(
+    ctx: Canvas2DContextLike,
+    stageTop: number,
+    stageBottom: number,
+    minMidi: number,
+    maxMidi: number,
+  ): void {
+    ctx.font = "500 10px -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif";
+
+    // Bar-number labels with subtle warm-parchment pill halo
+    ctx.textAlign = "left";
+    ctx.textBaseline = "middle";
+    for (let i = 0; i < this.visibleBarCount; i++) {
+      const measureNumber = this.visibleBarNums[i] ?? 0;
+      const label = MEASURE_LABELS[measureNumber] ?? "";
+      if (!label) continue;
+      let textW = this.measureLabelWidths[measureNumber] ?? 0;
+      if (textW <= 0) {
+        textW = ctx.measureText(label).width;
+        this.measureLabelWidths[measureNumber] = textW;
+      }
+      const x = this.visibleBarX[i] ?? 0;
+      drawRoundedBar(ctx, x + 2, stageTop + 2, textW + 8, 13, 4);
+      ctx.fillStyle = PALETTE.labelHaloFill;
+      ctx.fill();
+      ctx.strokeStyle = PALETTE.labelHaloBorder;
+      ctx.lineWidth = 0.75;
+      ctx.stroke();
+      ctx.fillStyle = PALETTE.inkMuted;
+      ctx.fillText(label, x + 6, stageTop + 8.5);
+    }
+
+    // Left-edge Do/Sol solfège labels with subtle warm-parchment pill halo
+    const minLabelY = stageTop + 22;
+    const maxLabelY = stageBottom - 9;
+    for (let i = 0; i < this.gridCount; i++) {
+      const role = this.gridRoles[i] ?? 0;
+      if (role !== 1 && role !== 2) continue;
+      const midi = this.gridMidis[i] ?? 60;
+      const y = this.midiToScreenY(midi, stageTop, stageBottom, minMidi, maxMidi);
+      const labelY = Math.max(minLabelY, Math.min(maxLabelY, y - 7));
+      const label =
+        role === 1 ? (this.tonicDoLabels[midi] ?? "") : (this.fifthSolLabels[midi] ?? "");
+      if (!label) continue;
+
+      const widths = role === 1 ? this.tonicDoWidths : this.fifthSolWidths;
+      let textW = widths[midi] ?? 0;
+      if (textW <= 0) {
+        textW = ctx.measureText(label).width;
+        widths[midi] = textW;
+      }
+
+      drawRoundedBar(ctx, 4, labelY - 6.5, textW + 8, 13, 4);
+      ctx.fillStyle = PALETTE.labelHaloFill;
+      ctx.fill();
+      ctx.strokeStyle = PALETTE.labelHaloBorder;
+      ctx.lineWidth = 0.75;
+      ctx.stroke();
+
+      ctx.fillStyle = role === 1 ? PALETTE.slate : PALETTE.brass;
+      ctx.fillText(label, 8, labelY);
     }
   }
 
@@ -1405,7 +1471,12 @@ export class PitchRollRenderer {
           : "500 14px -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif";
 
         const rawX = nowX + (sb - beat) * pxPerBeat;
-        const textWidth = ctx.measureText(text).width;
+        const widthCache = isActive ? verse.activeWidths : verse.inactiveWidths;
+        let textWidth = widthCache[i] ?? 0;
+        if (textWidth <= 0) {
+          textWidth = ctx.measureText(text).width;
+          widthCache[i] = textWidth;
+        }
         const drawX = Math.max(rawX, prevRightEdge + (verse.hyphenNext[i - 1] === 1 ? 2 : 7));
 
         if (drawX > width + 24) continue;

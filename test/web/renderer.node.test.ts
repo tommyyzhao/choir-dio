@@ -24,6 +24,7 @@ function createMockCanvas() {
   const fillTexts: string[] = [];
   let lineStrokes = 0;
   let fills = 0;
+  let measureCalls = 0;
 
   const ctx: Canvas2DContextLike = {
     save() {},
@@ -53,6 +54,7 @@ function createMockCanvas() {
       fillTexts.push(text);
     },
     measureText(text: string) {
+      measureCalls += 1;
       return { width: text.length * 7 };
     },
     setLineDash() {},
@@ -78,7 +80,7 @@ function createMockCanvas() {
   return {
     canvas,
     ctx,
-    getCounts: () => ({ fillTexts, lineStrokes, fills }),
+    getCounts: () => ({ fillTexts, lineStrokes, fills, measureCalls }),
   };
 }
 
@@ -201,6 +203,22 @@ describe("PitchRollRenderer math & rendering", () => {
     expect(counts.lineStrokes).toBeGreaterThan(10);
     expect(counts.fills).toBeGreaterThan(5);
     expect(counts.fillTexts.some((t) => t.includes("man-"))).toBe(true);
+    expect(counts.fillTexts.some((t) => t.startsWith("Do ·") || t.startsWith("Sol ·"))).toBe(true);
+
+    // Consecutive frame on the same score incurs zero measureText calls (cached Float32Array widths)
+    const measuresBeforeSteadyFrame = counts.measureCalls;
+    renderer.render({
+      currentBeat: 2.25,
+      myPart: "Tenor",
+      zoomMode: "my-part",
+      audibleParts: { Soprano: true, Alto: true, Tenor: false, Bass: true },
+      activeVerseNumber: 1,
+      activePhraseIndex: 0,
+      loop: { startBeat: 0, endBeat: 12, phraseIndex: 0 },
+      countInBeatsRemaining: 0,
+      isPlaying: true,
+    });
+    expect(getCounts().measureCalls).toBe(measuresBeforeSteadyFrame);
 
     // Loop wrap / backward jump resets trace safely
     renderer.pushPitchFrame({

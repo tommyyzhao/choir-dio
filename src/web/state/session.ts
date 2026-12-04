@@ -1,16 +1,24 @@
 import {
+  type ClaimRunsResponse,
+  type EmailOtpStartResponse,
+  type EmailOtpVerifyResponse,
   type HomePulse,
+  type HomeResponse,
   isPartName,
+  type MeResponse,
   PART_NAMES,
   PartName,
+  type PersonalBestRecord,
   type Phrase,
   type PhraseScore,
   type PitchSample,
   type PracticeRunInput,
+  type PracticeRunRecord,
   type RecapSummary,
-  type ServiceSet,
-  type SongScore,
-  type SongSummary,
+  type RecordRunResponse,
+  type SongDetailResponse,
+  type SongSearchResponse,
+  type UserProfile,
 } from "../../shared/baml.js";
 import {
   CHORAL_POCKET_CENTS,
@@ -32,32 +40,6 @@ const STORAGE_KEYS = {
 
 const MAX_LOCAL_ANON_RUNS = 50;
 
-export interface UserProfile {
-  id: number;
-  email: string | null;
-  display_name: string | null;
-  preferred_part: PartName | null;
-}
-
-export interface PracticeRunRecord {
-  id: number;
-  song_slug: string;
-  song_title?: string | null;
-  part: PartName;
-  mic_enabled: boolean;
-  accuracy_pct: number | null;
-  phrase_scores: PhraseScore[];
-  weakest_phrase_idx: number | null;
-  tempo_scale: number;
-  completed_at: string;
-}
-
-export interface PersonalBestRecord {
-  song_slug: string;
-  part: PartName;
-  best_accuracy_pct: number;
-}
-
 export interface StoredAnonRun extends PracticeRunInput {
   client_run_id: string;
 }
@@ -68,53 +50,6 @@ export interface StagePreferences {
   countInEnabled: boolean;
   zoomMode: PitchZoomMode;
   scaffoldMode: ScaffoldMode;
-}
-
-export interface HomeResponse {
-  service_set: ServiceSet | null;
-  pulse: HomePulse;
-}
-
-export interface SongsSearchResponse {
-  songs: SongSummary[];
-  query: string;
-}
-
-export interface SongDetailResponse {
-  song: SongSummary;
-  score: SongScore;
-}
-
-export interface MeResponse {
-  authenticated: boolean;
-  user: UserProfile | null;
-  runs: PracticeRunRecord[];
-  personal_bests: PersonalBestRecord[];
-}
-
-export interface SubmitRunResponse {
-  run_id: number;
-  completed_at: string;
-  recap: RecapSummary;
-}
-
-export interface EmailStartResponse {
-  ok: boolean;
-  expires_in_sec: number;
-  dev_code?: string;
-}
-
-export interface EmailVerifyResponse {
-  ok: boolean;
-  user: UserProfile;
-  claimed_count: number;
-}
-
-export interface ClaimResponse {
-  ok: boolean;
-  claimed_count: number;
-  imported_count: number;
-  user: UserProfile | null;
 }
 
 export interface ClientSessionOptions {
@@ -454,9 +389,9 @@ export class ClientSession {
     };
   }
 
-  async searchArchive(query: string): Promise<SongsSearchResponse> {
+  async searchArchive(query: string): Promise<SongSearchResponse> {
     const qs = query.trim() ? `?q=${encodeURIComponent(query.trim())}` : "";
-    return this.requestJson<SongsSearchResponse>(`/api/songs${qs}`);
+    return this.requestJson<SongSearchResponse>(`/api/songs${qs}`);
   }
 
   async loadSong(slug: string): Promise<SongDetailResponse> {
@@ -468,17 +403,7 @@ export class ClientSession {
     this.authenticated = Boolean(res.authenticated && res.user);
     this.user = res.user;
     this.historyRuns = res.runs ?? [];
-
-    if (res.personal_bests) {
-      for (const pb of res.personal_bests) {
-        const key = bestKey(pb.song_slug, pb.part);
-        const current = this.personalBests[key];
-        if (current === undefined || pb.best_accuracy_pct > current) {
-          this.personalBests[key] = pb.best_accuracy_pct;
-        }
-      }
-      this.safeSetItem(STORAGE_KEYS.personalBests, JSON.stringify(this.personalBests));
-    }
+    this.mergePersonalBests(res.personal_bests);
 
     if (this.authenticated && res.user?.preferred_part && isPartName(res.user.preferred_part)) {
       this.preferredPart = res.user.preferred_part;
@@ -489,20 +414,27 @@ export class ClientSession {
       await this.claimAnonymousRuns();
       const refreshed = await this.requestJson<MeResponse>("/api/me");
       this.historyRuns = refreshed.runs ?? this.historyRuns;
-      if (refreshed.personal_bests) {
-        for (const pb of refreshed.personal_bests) {
-          const key = bestKey(pb.song_slug, pb.part);
-          const current = this.personalBests[key];
-          if (current === undefined || pb.best_accuracy_pct > current) {
-            this.personalBests[key] = pb.best_accuracy_pct;
-          }
-        }
-        this.safeSetItem(STORAGE_KEYS.personalBests, JSON.stringify(this.personalBests));
-      }
+      this.mergePersonalBests(refreshed.personal_bests);
     }
 
     this.notify();
     return res;
+  }
+
+  private mergePersonalBests(list: PersonalBestRecord[] | undefined): void {
+    if (!list || list.length === 0) return;
+    let changed = false;
+    for (const pb of list) {
+      const key = bestKey(pb.song_slug, pb.part);
+      const current = this.personalBests[key];
+      if (current === undefined || pb.best_accuracy_pct > current) {
+        this.personalBests[key] = pb.best_accuracy_pct;
+        changed = true;
+      }
+    }
+    if (changed) {
+      this.safeSetItem(STORAGE_KEYS.personalBests, JSON.stringify(this.personalBests));
+    }
   }
 
   async submitRun(
@@ -537,7 +469,7 @@ export class ClientSession {
         service_slug: serviceSlug ?? undefined,
         client_run_id: clientRunId,
       };
-      const serverResp = await this.requestJson<SubmitRunResponse>("/api/runs", {
+      const serverResp = await this.requestJson<RecordRunResponse>("/api/runs", {
         method: "POST",
         body: JSON.stringify(payload),
       });
@@ -564,7 +496,6 @@ export class ClientSession {
           part: run.part,
           mic_enabled: run.mic_enabled,
           accuracy_pct: finalRecap.mic_enabled ? finalRecap.accuracy_pct : null,
-          phrase_scores: finalRecap.phrase_scores,
           weakest_phrase_idx: finalRecap.weakest_phrase_idx ?? null,
           tempo_scale: run.tempo_scale,
           completed_at: completedAt,
@@ -577,8 +508,8 @@ export class ClientSession {
     return finalRecap;
   }
 
-  async claimAnonymousRuns(): Promise<ClaimResponse> {
-    const res = await this.requestJson<ClaimResponse>("/api/me/claim", {
+  async claimAnonymousRuns(): Promise<ClaimRunsResponse> {
+    const res = await this.requestJson<ClaimRunsResponse>("/api/me/claim", {
       method: "POST",
       body: JSON.stringify({
         anon_client_id: this.anonClientId,
@@ -597,15 +528,15 @@ export class ClientSession {
     return res;
   }
 
-  async startEmailOtp(email: string): Promise<EmailStartResponse> {
-    return this.requestJson<EmailStartResponse>("/api/auth/email/start", {
+  async startEmailOtp(email: string): Promise<EmailOtpStartResponse> {
+    return this.requestJson<EmailOtpStartResponse>("/api/auth/email/start", {
       method: "POST",
       body: JSON.stringify({ email: email.trim() }),
     });
   }
 
-  async verifyEmailOtp(email: string, code: string): Promise<EmailVerifyResponse> {
-    const res = await this.requestJson<EmailVerifyResponse>("/api/auth/email/verify", {
+  async verifyEmailOtp(email: string, code: string): Promise<EmailOtpVerifyResponse> {
+    const res = await this.requestJson<EmailOtpVerifyResponse>("/api/auth/email/verify", {
       method: "POST",
       body: JSON.stringify({
         email: email.trim(),
@@ -616,9 +547,6 @@ export class ClientSession {
     if (res.ok) {
       this.authenticated = true;
       this.user = res.user;
-      if (this.anonRuns.length > 0) {
-        await this.claimAnonymousRuns().catch(() => undefined);
-      }
       await this.loadMe().catch(() => undefined);
       this.notify();
     }

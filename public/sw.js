@@ -1,14 +1,37 @@
-const SHELL_CACHE = "choir-dio-shell-v1";
+const BUILD_VERSION = "__CHOIR_DIO_SW_VERSION__";
+const SHELL_CACHE_PREFIX = "choir-dio-shell-";
+const SHELL_CACHE = `${SHELL_CACHE_PREFIX}${BUILD_VERSION}`;
 const SAMPLES_CACHE = "choir-dio-samples-v1";
 const SONGS_CACHE = "choir-dio-songs-v1";
 
 const SHELL_URLS = ["/", "/manifest.webmanifest"];
 
+const OFFLINE_HTML = `<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Choir Dio · Offline</title>
+  <style>
+    body { margin: 0; font-family: Georgia, serif; background: #FBF9F5; color: #1E1C1A; display: grid; place-items: center; min-height: 100vh; padding: 24px; }
+    main { max-width: 28rem; border: 1px solid #DED7C8; border-radius: 12px; padding: 24px; background: #F5F1E8; }
+    h1 { margin: 0 0 8px; font-size: 1.25rem; }
+    p { margin: 0; line-height: 1.5; color: #6F6A61; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>You're offline</h1>
+    <p>Reconnect briefly to open uncached hymns. Previously opened scores and voice samples stay ready offline.</p>
+  </main>
+</body>
+</html>`;
+
 self.addEventListener("install", (event) => {
   event.waitUntil(
     caches
       .open(SHELL_CACHE)
-      .then((cache) => cache.addAll(SHELL_URLS).catch(() => undefined))
+      .then((cache) => Promise.all(SHELL_URLS.map((url) => cache.add(url).catch(() => undefined))))
       .then(() => self.skipWaiting()),
   );
 });
@@ -40,18 +63,27 @@ self.addEventListener("fetch", (event) => {
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
 
-  // Never cache authenticated user state or auth flows.
+  // Always let the browser check network for service worker script updates and private/mutating routes.
   if (
+    url.pathname === "/sw.js" ||
     url.pathname.startsWith("/api/auth/") ||
+    url.pathname.startsWith("/api/admin/") ||
+    url.pathname === "/api/runs" ||
     url.pathname === "/api/me" ||
     url.pathname.startsWith("/api/me/")
   ) {
     return;
   }
 
-  // Immutable audio samples: cache-first forever.
+  // Immutable audio samples: cache-first forever (never cache HTML fallbacks).
   if (url.pathname.startsWith("/samples/")) {
     event.respondWith(cacheFirst(request, SAMPLES_CACHE));
+    return;
+  }
+
+  // Content-hashed Vite bundles: cache-first, evicted automatically on SHELL_CACHE version bump.
+  if (url.pathname.startsWith("/assets/")) {
+    event.respondWith(cacheFirst(request, SHELL_CACHE));
     return;
   }
 
@@ -72,57 +104,74 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  // Navigation requests: network-first with "/" shell fallback for SPA offline launch.
+  // Navigation requests: network-first with "/" shell cache + offline fallback page.
   if (request.mode === "navigate") {
-    event.respondWith(
-      fetch(request)
-        .then((response) => {
-          if (response.ok) {
-            const copy = response.clone();
-            caches
-              .open(SHELL_CACHE)
-              .then((cache) => cache.put(request, copy))
-              .catch(() => undefined);
-          }
-          return response;
-        })
-        .catch(async () => {
-          const cached = await caches.match(request);
-          if (cached) return cached;
-          const rootShell = await caches.match("/");
-          return rootShell ?? Response.error();
-        }),
-    );
+    event.respondWith(navigateWithFallback(request));
     return;
   }
 
-  // Static JS/CSS/assets: stale-while-revalidate.
+  // Unhashed static assets (manifest, icons, etc.): stale-while-revalidate.
   if (
-    url.pathname.startsWith("/assets/") ||
     url.pathname.endsWith(".js") ||
     url.pathname.endsWith(".css") ||
-    url.pathname.endsWith(".webmanifest")
+    url.pathname.endsWith(".webmanifest") ||
+    url.pathname.endsWith(".svg") ||
+    url.pathname.endsWith(".png") ||
+    url.pathname.endsWith(".ico")
   ) {
     event.respondWith(staleWhileRevalidate(request, SHELL_CACHE));
   }
 });
 
+function isCacheableAssetResponse(response) {
+  if (response?.status !== 200 || response.type === "error") return false;
+  const contentType = response.headers.get("content-type") || "";
+  return !contentType.includes("text/html");
+}
+
+async function navigateWithFallback(request) {
+  const cache = await caches.open(SHELL_CACHE);
+  try {
+    const response = await fetch(request);
+    if (response.status === 200) {
+      const contentType = response.headers.get("content-type") || "";
+      if (contentType.includes("text/html")) {
+        cache.put("/", response.clone()).catch(() => undefined);
+      }
+    }
+    return response;
+  } catch {
+    const cachedRoute = await cache.match(request);
+    if (cachedRoute) return cachedRoute;
+    const rootShell = await cache.match("/");
+    if (rootShell) return rootShell;
+    return new Response(OFFLINE_HTML, {
+      status: 503,
+      headers: { "content-type": "text/html; charset=utf-8" },
+    });
+  }
+}
+
 async function cacheFirst(request, cacheName) {
   const cache = await caches.open(cacheName);
   const cached = await cache.match(request);
   if (cached) return cached;
-  const response = await fetch(request);
-  if (response.ok) {
-    cache.put(request, response.clone()).catch(() => undefined);
+  try {
+    const response = await fetch(request);
+    if (isCacheableAssetResponse(response)) {
+      cache.put(request, response.clone()).catch(() => undefined);
+    }
+    return response;
+  } catch {
+    return new Response("Offline", { status: 503, headers: { "content-type": "text/plain" } });
   }
-  return response;
 }
 
 async function networkFirst(request, cacheName) {
   const cache = await caches.open(cacheName);
   try {
     const response = await fetch(request);
-    if (response.ok) {
+    if (isCacheableAssetResponse(response)) {
       cache.put(request, response.clone()).catch(() => undefined);
     }
     return response;
@@ -141,11 +190,15 @@ async function staleWhileRevalidate(request, cacheName) {
   const cached = await cache.match(request);
   const networkPromise = fetch(request)
     .then((response) => {
-      if (response.ok) {
+      if (isCacheableAssetResponse(response)) {
         cache.put(request, response.clone()).catch(() => undefined);
       }
       return response;
     })
-    .catch(() => cached ?? Response.error());
+    .catch(
+      () =>
+        cached ??
+        new Response("Offline", { status: 503, headers: { "content-type": "text/plain" } }),
+    );
   return cached ?? networkPromise;
 }

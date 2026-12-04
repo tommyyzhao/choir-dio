@@ -121,20 +121,22 @@ export class YinWorkletProcessor extends BaseAudioWorkletProcessor {
     if (this.totalWritten >= win && this.samplesSinceHop >= this.hopSize) {
       this.samplesSinceHop %= this.hopSize;
 
-      // Copy ring buffer linearly into analysisBuffer using subarray views (zero allocations).
-      const tailLen = win - this.writeIndex;
-      if (tailLen > 0) {
-        this.analysisBuffer.set(ring.subarray(this.writeIndex, win), 0);
+      // Copy ring buffer linearly into analysisBuffer with direct index loops (zero TypedArray views).
+      const analysis = this.analysisBuffer;
+      const writeIdx = this.writeIndex;
+      const tailLen = win - writeIdx;
+      for (let i = 0; i < tailLen; i++) {
+        analysis[i] = ring[writeIdx + i] as number;
       }
-      if (this.writeIndex > 0) {
-        this.analysisBuffer.set(ring.subarray(0, this.writeIndex), tailLen);
+      for (let i = 0; i < writeIdx; i++) {
+        analysis[tailLen + i] = ring[i] as number;
       }
 
       const sr = typeof sampleRate === "number" && sampleRate > 0 ? sampleRate : 48_000;
       const nowSec =
         typeof currentTime === "number" ? currentTime : this.totalWritten / Math.max(1, sr);
 
-      const res = this.detector.detectInto(this.analysisBuffer, sr, this.scratchResult);
+      const res = this.detector.detectInto(analysis, sr, this.scratchResult);
       this.messagePayload.hz = res.hz;
       this.messagePayload.confidence = res.confidence;
       this.messagePayload.rms = res.rms;

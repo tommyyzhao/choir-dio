@@ -2,8 +2,6 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { PartName, type SongScore } from "../../src/shared/baml.js";
-import { midiToHz } from "../../src/shared/player-contracts.js";
-import { HeadlessAudioEngine, NoopPitchTracker } from "../../src/web/state/fallback-adapters.js";
 import { ClientSession } from "../../src/web/state/session.js";
 
 function createMemoryStorage(): Storage {
@@ -189,7 +187,6 @@ describe("ClientSession persistence, offline recap, and account claim", () => {
                     part: PartName.Bass,
                     mic_enabled: true,
                     accuracy_pct: 82,
-                    phrase_scores: [],
                     weakest_phrase_idx: 2,
                     tempo_scale: 1,
                     completed_at: "2026-12-04T12:00:00Z",
@@ -241,52 +238,5 @@ describe("ClientSession persistence, offline recap, and account claim", () => {
     await session.logout();
     expect(session.getSnapshot().authenticated).toBe(false);
     expect(session.getPreferredPart()).toBe(PartName.Bass);
-  });
-});
-
-describe("Wave 1 fallback adapters", () => {
-  const score = loadEmmanuel();
-
-  it("runs HeadlessAudioEngine playback, loop wrapping, and NoopPitchTracker recording", async () => {
-    const engine = new HeadlessAudioEngine({ countInEnabled: true, myPart: PartName.Soprano });
-    await engine.loadScore(score);
-
-    await engine.play(0);
-    const snap = engine.getPlaybackSnapshot();
-    expect(snap.status).toBe("counting-in");
-    expect(snap.countInBeatsRemaining).toBeGreaterThan(0);
-
-    const acc = engine.getActiveAccompaniment(1);
-    expect(acc.myPartMidi).toBe(67);
-    expect(acc.activeMidis.length).toBeGreaterThanOrEqual(1);
-
-    engine.updateConfig({
-      loop: { startBeat: 12, endBeat: 24, phraseIndex: 1 },
-      scaffoldMode: "solo",
-    });
-    const soloAcc = engine.getActiveAccompaniment(12);
-    expect(soloAcc.activeMidis).toEqual([67]);
-
-    engine.pause();
-    expect(engine.getPlaybackSnapshot().status).toBe("paused");
-    await engine.dispose();
-
-    const tracker = new NoopPitchTracker();
-    tracker.emitExternalFrame({
-      timestampSec: 1,
-      beat: 1,
-      detectedHz: midiToHz(67),
-      midiFloat: 67,
-      confidence: 0.95,
-      rms: 0.1,
-      targetMidi: 67,
-      centsDelta: 0,
-      zone: "in-pocket",
-      isOnsetGrace: false,
-      isBleedUncertain: false,
-      phraseIndex: 0,
-    });
-    expect(tracker.getRecordedSamples()).toHaveLength(1);
-    await tracker.dispose();
   });
 });

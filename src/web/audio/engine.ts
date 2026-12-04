@@ -226,7 +226,8 @@ export function mapPlayElapsedToScoreBeat(
   return loop.startBeat + ((startOffset + elapsed) % loopLen);
 }
 
-export function findPhraseIndexAtBeat(score: SongScore, beat: number): number | null {
+export function findPhraseIndexAtBeat(score: SongScore | null, beat: number): number | null {
+  if (!score) return null;
   for (const phrase of score.phrases) {
     if (beat >= phrase.start_beat - 1e-6 && beat < phrase.end_beat - 1e-6) {
       return phrase.index;
@@ -272,58 +273,103 @@ export function computeAccompanimentAtBeat(
   prepared: PreparedScore,
   beat: number,
   config: AudioEngineConfig,
+  out?: AccompanimentReference,
 ): AccompanimentReference {
+  const target: AccompanimentReference = out ?? {
+    activeMidis: [],
+    accompanimentGain: 0,
+    myPartMidi: null,
+    phraseIndex: null,
+    msSinceNoteOnset: 0,
+  };
+  target.activeMidis.length = 0;
+
   const { score, parts } = prepared;
   if (beat < 0 || beat >= score.total_beats) {
-    return {
-      activeMidis: [],
-      accompanimentGain: 0,
-      myPartMidi: null,
-      phraseIndex: null,
-      msSinceNoteOnset: 0,
-    };
+    target.accompanimentGain = 0;
+    target.myPartMidi = null;
+    target.phraseIndex = null;
+    target.msSinceNoteOnset = 0;
+    return target;
   }
 
   const effectiveBpm = score.default_bpm * clampTempoScale(config.tempoScale);
   const msPerBeat = 60_000 / effectiveBpm;
-  const normalizedLoop = normalizeLoopRange(score, config.loop);
+  const rawLoop = config.loop;
+  const loopStart =
+    rawLoop &&
+    Number.isFinite(rawLoop.startBeat) &&
+    Number.isFinite(rawLoop.endBeat) &&
+    Math.min(score.total_beats, rawLoop.endBeat) - Math.max(0, rawLoop.startBeat) > 0.05
+      ? Math.max(0, Math.min(score.total_beats, rawLoop.startBeat))
+      : null;
 
   let myPartMidi: number | null = null;
   let msSinceNoteOnset = 0;
-  const activeMidiSet = new Set<number>();
   let maxActiveGain = 0;
+  const activeMidis = target.activeMidis;
 
-  for (const part of PART_NAMES) {
+  for (let p = 0; p < PART_NAMES.length; p++) {
+    const part = PART_NAMES[p];
+    if (!part) continue;
     const notes = parts[part];
-    const active = notes.find((n) => beat >= n.startBeat - 1e-6 && beat < n.endBeat - 1e-6);
+    let active: PreparedNoteEvent | undefined;
+    for (let i = 0; i < notes.length; i++) {
+      const candidate = notes[i];
+      if (!candidate) continue;
+      if (beat >= candidate.startBeat - 1e-6 && beat < candidate.endBeat - 1e-6) {
+        active = candidate;
+        break;
+      }
+      if (candidate.startBeat > beat + 1e-6) {
+        break;
+      }
+    }
     if (!active) continue;
 
     if (part === config.myPart) {
       myPartMidi = active.note.midi;
       const onsetBeat =
-        normalizedLoop && beat >= normalizedLoop.startBeat
-          ? Math.max(active.effectiveOnsetBeat, normalizedLoop.startBeat)
+        loopStart !== null && beat >= loopStart
+          ? Math.max(active.effectiveOnsetBeat, loopStart)
           : active.effectiveOnsetBeat;
       msSinceNoteOnset = Math.max(0, (beat - onsetBeat) * msPerBeat);
     }
 
     const gain = computePartGain(part, config);
     if (gain > 0) {
-      activeMidiSet.add(active.note.midi);
+      const midi = active.note.midi;
+      let duplicate = false;
+      for (let k = 0; k < activeMidis.length; k++) {
+        if (activeMidis[k] === midi) {
+          duplicate = true;
+          break;
+        }
+      }
+      if (!duplicate) {
+        activeMidis.push(midi);
+      }
       if (gain > maxActiveGain) {
         maxActiveGain = gain;
       }
     }
   }
 
-  const activeMidis = Array.from(activeMidiSet).sort((a, b) => a - b);
-  return {
-    activeMidis,
-    accompanimentGain: activeMidis.length > 0 ? maxActiveGain : 0,
-    myPartMidi,
-    phraseIndex: findPhraseIndexAtBeat(score, beat),
-    msSinceNoteOnset,
-  };
+  for (let i = 1; i < activeMidis.length; i++) {
+    const key = activeMidis[i] as number;
+    let j = i - 1;
+    while (j >= 0 && (activeMidis[j] as number) > key) {
+      activeMidis[j + 1] = activeMidis[j] as number;
+      j--;
+    }
+    activeMidis[j + 1] = key;
+  }
+
+  target.accompanimentGain = activeMidis.length > 0 ? maxActiveGain : 0;
+  target.myPartMidi = myPartMidi;
+  target.phraseIndex = findPhraseIndexAtBeat(score, beat);
+  target.msSinceNoteOnset = msSinceNoteOnset;
+  return target;
 }
 
 /**
@@ -802,7 +848,13 @@ export class WebAudioEngine implements AudioEngine {
     }
   }
 
-  getPlaybackSnapshot(): PlaybackSnapshot {
+  getPlaybackSnapshot(out?: PlaybackSnapshot): PlaybackSnapshot {
+    const target: PlaybackSnapshot = out ?? {
+      status: "stopped",
+      beat: 0,
+      countInBeatsRemaining: 0,
+      contextTimeSec: 0,
+    };
     const now = this.currentTime;
     const beatsPerSec = this.effectiveBpm() / 60;
     const totalBeats = this.prepared?.score.total_beats ?? 0;
@@ -811,72 +863,71 @@ export class WebAudioEngine implements AudioEngine {
       const elapsedBeats = Math.max(0, (now - this.countInStartTimeSec) * beatsPerSec);
       if (elapsedBeats < this.countInStartRemaining) {
         const remaining = this.countInStartRemaining - elapsedBeats;
-        return {
-          status: "counting-in",
-          beat: this.countInTargetBeat - remaining,
-          countInBeatsRemaining: remaining,
-          contextTimeSec: now,
-        };
+        target.status = "counting-in";
+        target.beat = this.countInTargetBeat - remaining;
+        target.countInBeatsRemaining = remaining;
+        target.contextTimeSec = now;
+        return target;
       }
       const playElapsed = elapsedBeats - this.countInStartRemaining;
-      const beat = mapPlayElapsedToScoreBeat(
+      target.status = "playing";
+      target.beat = mapPlayElapsedToScoreBeat(
         this.countInTargetBeat,
         playElapsed,
         totalBeats,
         this.config.loop,
       );
-      return {
-        status: "playing",
-        beat,
-        countInBeatsRemaining: 0,
-        contextTimeSec: now,
-      };
+      target.countInBeatsRemaining = 0;
+      target.contextTimeSec = now;
+      return target;
     }
 
     if (this.status === "playing") {
       const playElapsed = Math.max(0, (now - this.playStartTimeSec) * beatsPerSec);
-      const beat = mapPlayElapsedToScoreBeat(
+      target.status = "playing";
+      target.beat = mapPlayElapsedToScoreBeat(
         this.playStartBeat,
         playElapsed,
         totalBeats,
         this.config.loop,
       );
-      return {
-        status: "playing",
-        beat,
-        countInBeatsRemaining: 0,
-        contextTimeSec: now,
-      };
+      target.countInBeatsRemaining = 0;
+      target.contextTimeSec = now;
+      return target;
     }
 
     if (this.status === "paused") {
-      return {
-        status: "paused",
-        beat: this.pausedBeat,
-        countInBeatsRemaining: this.pausedCountInRemaining,
-        contextTimeSec: now,
-      };
+      target.status = "paused";
+      target.beat = this.pausedBeat;
+      target.countInBeatsRemaining = this.pausedCountInRemaining;
+      target.contextTimeSec = now;
+      return target;
     }
 
-    return {
-      status: "stopped",
-      beat: this.pausedBeat,
-      countInBeatsRemaining: 0,
-      contextTimeSec: now,
-    };
+    target.status = "stopped";
+    target.beat = this.pausedBeat;
+    target.countInBeatsRemaining = 0;
+    target.contextTimeSec = now;
+    return target;
   }
 
-  getActiveAccompaniment(beat: number): AccompanimentReference {
+  getActiveAccompaniment(beat: number, out?: AccompanimentReference): AccompanimentReference {
     if (!this.prepared) {
-      return {
+      const target: AccompanimentReference = out ?? {
         activeMidis: [],
         accompanimentGain: 0,
         myPartMidi: null,
         phraseIndex: null,
         msSinceNoteOnset: 0,
       };
+      target.activeMidis.length = 0;
+      target.accompanimentGain = 0;
+      target.myPartMidi = null;
+      target.phraseIndex = null;
+      target.msSinceNoteOnset = 0;
+      return target;
     }
-    return computeAccompanimentAtBeat(this.prepared, beat, this.config);
+    return computeAccompanimentAtBeat(this.prepared, beat, this.config, out);
   }
 
   getLoopbackStream(): MediaStream | null {

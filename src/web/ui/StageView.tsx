@@ -9,24 +9,26 @@ import {
   type ServiceSet,
   type SongScore,
 } from "../../shared/baml.js";
+import type {
+  AccompanimentReference,
+  LoopRange,
+  PitchFrame,
+  PitchZoomMode,
+  PlaybackSnapshot,
+  PlaybackTransportStatus,
+  ScaffoldMode,
+  TimbreId,
+  VoiceToggleMap,
+} from "../../shared/player-contracts.js";
 import {
-  type AudioEngine,
   classifyPitchZone,
   hzToMidiFloat,
-  type LoopRange,
   midiToHz,
   octaveEquivalentCents,
-  type PitchFrame,
-  type PitchTracker,
-  type PitchZoomMode,
-  type PlaybackTransportStatus,
-  type ScaffoldMode,
-  type TimbreId,
-  type VoiceToggleMap,
 } from "../../shared/player-contracts.js";
+import { findPhraseIndexAtBeat, WebAudioEngine } from "../audio/engine.js";
+import { WorkletPitchTracker } from "../pitch/tracker.js";
 import { PitchRollRenderer, type PitchRollRenderState } from "../stage/renderer.js";
-import { createDefaultAudioEngine, createDefaultPitchTracker } from "../state/adapters.js";
-import { NoopPitchTracker } from "../state/fallback-adapters.js";
 import {
   type ClientSession,
   type ClientSessionSnapshot,
@@ -84,17 +86,9 @@ const SCAFFOLD_OPTIONS: readonly { id: ScaffoldMode; label: string }[] = [
   { id: "off", label: "Off" },
 ];
 
-function findPhraseIndexAtBeat(score: SongScore | null, beat: number): number {
+function resolveStagePhraseIndex(score: SongScore | null, beat: number): number {
   if (!score || score.phrases.length === 0) return 0;
-  for (let i = 0; i < score.phrases.length; i++) {
-    const p = score.phrases[i];
-    if (!p) continue;
-    if (beat >= p.start_beat && beat < p.end_beat) {
-      return p.index;
-    }
-  }
-  const last = score.phrases[score.phrases.length - 1];
-  return last ? last.index : 0;
+  return findPhraseIndexAtBeat(score, beat) ?? score.phrases[score.phrases.length - 1]?.index ?? 0;
 }
 
 function findMeasureLabelAtBeat(score: SongScore | null, beat: number): string {
@@ -186,10 +180,23 @@ export function StageView(props: StageViewProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const canvasWrapRef = useRef<HTMLDivElement | null>(null);
   const rendererRef = useRef<PitchRollRenderer | null>(null);
-  const audioEngineRef = useRef<AudioEngine | null>(null);
-  const pitchTrackerRef = useRef<PitchTracker | null>(null);
+  const audioEngineRef = useRef<WebAudioEngine | null>(null);
+  const pitchTrackerRef = useRef<WorkletPitchTracker | null>(null);
   const simulatedSamplesRef = useRef<PitchSample[]>([]);
   const scoreRef = useRef<SongScore | null>(null);
+  const snapScratchRef = useRef<PlaybackSnapshot>({
+    status: "stopped",
+    beat: 0,
+    countInBeatsRemaining: 0,
+    contextTimeSec: 0,
+  });
+  const accScratchRef = useRef<AccompanimentReference>({
+    activeMidis: [],
+    accompanimentGain: 0,
+    myPartMidi: null,
+    phraseIndex: null,
+    msSinceNoteOnset: 0,
+  });
   const renderStateRef = useRef<PitchRollRenderState>({
     currentBeat: 0,
     myPart,
@@ -280,7 +287,7 @@ export function StageView(props: StageViewProps) {
 
   // Initialize AudioEngine, PitchTracker, and PitchRollRenderer once on mount.
   useEffect(() => {
-    const engine = createDefaultAudioEngine({
+    const engine = new WebAudioEngine({
       timbre: liveRefs.current.timbre,
       tempoScale: liveRefs.current.tempoScale,
       countInEnabled: liveRefs.current.countInEnabled,
@@ -290,7 +297,7 @@ export function StageView(props: StageViewProps) {
       loop: null,
       sampleBaseUrl: "/samples",
     });
-    const tracker = createDefaultPitchTracker();
+    const tracker = new WorkletPitchTracker();
     audioEngineRef.current = engine;
     pitchTrackerRef.current = tracker;
 
@@ -299,7 +306,7 @@ export function StageView(props: StageViewProps) {
       const renderer = new PitchRollRenderer(canvas, {
         onSeek: (snappedBeat) => {
           engine.seek(snappedBeat);
-          setActivePhraseIndex(findPhraseIndexAtBeat(scoreRef.current, snappedBeat));
+          setActivePhraseIndex(resolveStagePhraseIndex(scoreRef.current, snappedBeat));
         },
         onScrubStateChange: (isScrubbing, previewBeat) => {
           renderStateRef.current.isScrubbing = isScrubbing;
@@ -334,22 +341,24 @@ export function StageView(props: StageViewProps) {
     let rafId = 0;
     let lastPhrase = -1;
     let lastStatus: PlaybackTransportStatus = "stopped";
+    const snapScratch = snapScratchRef.current;
+    const accScratch = accScratchRef.current;
     const tick = () => {
-      const snap = engine.getPlaybackSnapshot();
+      const snap = engine.getPlaybackSnapshot(snapScratch);
       if (snap.status !== lastStatus) {
         lastStatus = snap.status;
         setStatus(snap.status);
       }
 
       const currentScore = scoreRef.current;
-      const phraseIdx = findPhraseIndexAtBeat(currentScore, snap.beat);
+      const phraseIdx = resolveStagePhraseIndex(currentScore, snap.beat);
       if (phraseIdx !== lastPhrase) {
         lastPhrase = phraseIdx;
         setActivePhraseIndex(phraseIdx);
       }
 
       if (tracker.isActive) {
-        tracker.updateTarget(snap.beat, engine.getActiveAccompaniment(snap.beat));
+        tracker.updateTarget(snap.beat, engine.getActiveAccompaniment(snap.beat, accScratch));
       }
 
       const rs = renderStateRef.current;
@@ -504,20 +513,15 @@ export function StageView(props: StageViewProps) {
           setBleedRecommended(true);
         }
 
-        const tracker = pitchTrackerRef.current;
-        if (tracker instanceof NoopPitchTracker) {
-          tracker.emitExternalFrame(fullFrame);
-        } else {
-          simulatedSamplesRef.current.push({
-            beat: fullFrame.beat,
-            midi_target: Math.round(targetMidi),
-            detected_hz: fullFrame.detectedHz,
-            confidence: fullFrame.confidence,
-            phrase_index: fullFrame.phraseIndex ?? 0,
-            ms_since_note_onset: fullFrame.isOnsetGrace ? 0 : (target?.msSinceOnset ?? 150),
-            is_bleed_uncertain: fullFrame.isBleedUncertain,
-          });
-        }
+        simulatedSamplesRef.current.push({
+          beat: fullFrame.beat,
+          midi_target: Math.round(targetMidi),
+          detected_hz: fullFrame.detectedHz,
+          confidence: fullFrame.confidence,
+          phrase_index: fullFrame.phraseIndex ?? 0,
+          ms_since_note_onset: fullFrame.isOnsetGrace ? 0 : (target?.msSinceOnset ?? 150),
+          is_bleed_uncertain: fullFrame.isBleedUncertain,
+        });
 
         const rs = renderStateRef.current;
         rs.currentBeat = beat;

@@ -253,17 +253,15 @@ export class WorkletPitchTracker implements PitchTracker {
 
   /** Evaluates a single worklet detection result against the active target and notifies listeners. */
   ingestWorkletReading(reading: WorkletReading): PitchFrame {
-    const frame = this.processor.process({
-      detection: {
-        hz: reading.hz,
-        confidence: reading.confidence,
-        rms: reading.rms,
-      },
-      timestampSec: reading.timestampSec,
-      beat: this.currentBeat,
-      ref: this.currentRef,
-      usingLoopbackAec: this._usingLoopbackAec,
-    });
+    const frame = this.processor.processFields(
+      reading.hz,
+      reading.confidence,
+      reading.rms,
+      reading.timestampSec,
+      this.currentBeat,
+      this.currentRef,
+      this._usingLoopbackAec,
+    );
 
     this.maybeRecordSample(frame);
     for (const listener of this.listeners) {
