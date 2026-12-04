@@ -1,0 +1,444 @@
+import { readdirSync, readFileSync, statSync } from "node:fs";
+import { resolve } from "node:path";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { SongScore } from "../../src/shared/baml.js";
+import {
+  AUDIO_SAMPLE_FORMAT,
+  type AudioEngineConfig,
+  type SamplePackManifest,
+} from "../../src/shared/player-contracts.js";
+import {
+  collectScheduledSlices,
+  computeAccompanimentAtBeat,
+  computeCountInCues,
+  computePartGain,
+  DEFAULT_AUDIO_ENGINE_CONFIG,
+  mapPlayElapsedToScoreBeat,
+  prepareScoreTimeline,
+  WebAudioEngine,
+} from "../../src/web/audio/engine.js";
+import { SampleBank } from "../../src/web/audio/samples.js";
+
+function loadFixture(name: string): SongScore {
+  const raw = readFileSync(resolve(process.cwd(), "fixtures", name), "utf8");
+  return JSON.parse(raw) as SongScore;
+}
+
+function createFakeAudioEnv() {
+  let timeSec = 0;
+  const scheduledOscs: Array<{ startTime: number; stopTime: number; freq: number }> = [];
+  const scheduledBufferSources: Array<{
+    playbackRate: number;
+    startTime: number;
+    stopTime: number;
+  }> = [];
+
+  const makeParam = (initial = 1) => ({
+    value: initial,
+    setValueAtTime: vi.fn(),
+    linearRampToValueAtTime: vi.fn(),
+    exponentialRampToValueAtTime: vi.fn(),
+    setTargetAtTime: vi.fn(),
+    cancelScheduledValues: vi.fn(),
+  });
+
+  const makeNode = () => ({
+    connect: vi.fn(),
+    disconnect: vi.fn(),
+  });
+
+  const loopbackTrack = { readyState: "live", stop: vi.fn() };
+  const loopbackStream = {
+    getAudioTracks: () => [loopbackTrack],
+    getTracks: () => [loopbackTrack],
+  } as unknown as MediaStream;
+
+  let ctxState: AudioContextState = "suspended";
+  const ctx = {
+    get state() {
+      return ctxState;
+    },
+    get currentTime() {
+      return timeSec;
+    },
+    destination: {} as AudioDestinationNode,
+    resume: vi.fn(async () => {
+      ctxState = "running";
+    }),
+    close: vi.fn(async () => {
+      ctxState = "closed";
+    }),
+    createGain: vi.fn(() => ({ ...makeNode(), gain: makeParam(1) })),
+    createBiquadFilter: vi.fn(() => ({
+      ...makeNode(),
+      type: "lowpass",
+      frequency: makeParam(1000),
+      Q: makeParam(1),
+    })),
+    createOscillator: vi.fn(() => {
+      const freqParam = makeParam(440);
+      const record = { startTime: -1, stopTime: -1, freq: 440 };
+      freqParam.setValueAtTime = vi.fn((val: number) => {
+        record.freq = val;
+      });
+      return {
+        ...makeNode(),
+        type: "sine",
+        frequency: freqParam,
+        onended: null as (() => void) | null,
+        start: vi.fn((when = 0) => {
+          record.startTime = when;
+          scheduledOscs.push(record);
+        }),
+        stop: vi.fn((when = 0) => {
+          record.stopTime = when;
+        }),
+      };
+    }),
+    createBufferSource: vi.fn(() => {
+      const rateParam = makeParam(1);
+      const record = { playbackRate: 1, startTime: -1, stopTime: -1 };
+      rateParam.setValueAtTime = vi.fn((val: number) => {
+        record.playbackRate = val;
+      });
+      return {
+        ...makeNode(),
+        buffer: null as AudioBuffer | null,
+        playbackRate: rateParam,
+        loop: false,
+        loopStart: 0,
+        loopEnd: 0,
+        onended: null as (() => void) | null,
+        start: vi.fn((when = 0) => {
+          record.startTime = when;
+          scheduledBufferSources.push(record);
+        }),
+        stop: vi.fn((when = 0) => {
+          record.stopTime = when;
+        }),
+      };
+    }),
+    createMediaStreamDestination: vi.fn(() => ({
+      ...makeNode(),
+      stream: loopbackStream,
+    })),
+    decodeAudioData: vi.fn(async () => ({ duration: 2.5 }) as AudioBuffer),
+  } as unknown as AudioContext;
+
+  return {
+    ctx,
+    scheduledOscs,
+    scheduledBufferSources,
+    loopbackStream,
+    advanceTime(deltaSec: number) {
+      timeSec += deltaSec;
+    },
+  };
+}
+
+function directoryByteSize(dir: string): number {
+  let total = 0;
+  for (const entry of readdirSync(dir)) {
+    const full = resolve(dir, entry);
+    const info = statSync(full);
+    if (info.isDirectory()) {
+      total += directoryByteSize(full);
+    } else {
+      total += info.size;
+    }
+  }
+  return total;
+}
+
+describe("Generated musical sample packs", () => {
+  it("covers C2-C6 at minor-3rd intervals in AAC-LC .m4a under 1.5 MB total", () => {
+    const samplesDir = resolve(process.cwd(), "public/samples");
+    const totalBytes = directoryByteSize(samplesDir);
+    expect(totalBytes).toBeGreaterThan(50_000);
+    expect(totalBytes).toBeLessThan(1_500_000);
+
+    const expectedMidis = [36, 39, 42, 45, 48, 51, 54, 57, 60, 63, 66, 69, 72, 75, 78, 81, 84];
+    for (const timbre of ["piano", "pad"] as const) {
+      const manifestRaw = readFileSync(resolve(samplesDir, timbre, "manifest.json"), "utf8");
+      const manifest = JSON.parse(manifestRaw) as SamplePackManifest;
+      expect(manifest.timbre).toBe(timbre);
+      expect(manifest.format).toBe(AUDIO_SAMPLE_FORMAT);
+      expect(manifest.samples.map((s) => s.midi)).toEqual(expectedMidis);
+      for (const sample of manifest.samples) {
+        expect(sample.url).toBe(`/samples/${timbre}/${sample.midi}.m4a`);
+        expect(statSync(resolve(samplesDir, timbre, `${sample.midi}.m4a`)).size).toBeGreaterThan(
+          5_000,
+        );
+      }
+    }
+  });
+
+  it("SampleBank picks nearest sample and computes exact semitone playbackRate", async () => {
+    const manifest: SamplePackManifest = {
+      timbre: "piano",
+      format: AUDIO_SAMPLE_FORMAT,
+      samples: [
+        { midi: 60, url: "/samples/piano/60.m4a", format: AUDIO_SAMPLE_FORMAT },
+        { midi: 63, url: "/samples/piano/63.m4a", format: AUDIO_SAMPLE_FORMAT },
+      ],
+    };
+    const fakeFetch = vi.fn(async (url: string) => {
+      if (url.endsWith("manifest.json")) {
+        return new Response(JSON.stringify(manifest), { status: 200 });
+      }
+      return new Response(new Uint8Array([1, 2, 3, 4]), { status: 200 });
+    });
+    const env = createFakeAudioEnv();
+    const bank = new SampleBank({ fetchFn: fakeFetch });
+    await bank.preload("piano", env.ctx);
+
+    const exact = bank.pickNearestSample("piano", 60);
+    expect(exact?.sampleMidi).toBe(60);
+    expect(exact?.playbackRate).toBeCloseTo(1, 6);
+
+    const shiftedUp = bank.pickNearestSample("piano", 61);
+    expect(shiftedUp?.sampleMidi).toBe(60);
+    expect(shiftedUp?.playbackRate).toBeCloseTo(2 ** (1 / 12), 6);
+
+    const shiftedDown = bank.pickNearestSample("piano", 62);
+    expect(shiftedDown?.sampleMidi).toBe(63);
+    expect(shiftedDown?.playbackRate).toBeCloseTo(2 ** (-1 / 12), 6);
+  });
+});
+
+describe("Pure score timing, gain matrix, loop seams, and accompaniment math", () => {
+  it("enforces My Part + Guide ladder + independent S/A/T/B audibleParts", () => {
+    const base: AudioEngineConfig = {
+      ...DEFAULT_AUDIO_ENGINE_CONFIG,
+      myPart: "Tenor",
+      audibleParts: { Soprano: true, Alto: true, Tenor: true, Bass: true },
+    };
+
+    expect(computePartGain("Tenor", { ...base, scaffoldMode: "solo" })).toBe(1.0);
+    expect(computePartGain("Soprano", { ...base, scaffoldMode: "solo" })).toBe(0);
+
+    expect(computePartGain("Tenor", { ...base, scaffoldMode: "lead" })).toBeGreaterThan(
+      computePartGain("Alto", { ...base, scaffoldMode: "lead" }),
+    );
+    expect(computePartGain("Alto", { ...base, scaffoldMode: "lead" })).toBeGreaterThan(0);
+
+    expect(computePartGain("Soprano", { ...base, scaffoldMode: "blend" })).toBe(
+      computePartGain("Bass", { ...base, scaffoldMode: "blend" }),
+    );
+    expect(computePartGain("Tenor", { ...base, scaffoldMode: "off" })).toBe(0);
+
+    // Muting Alto isolates Tenor + Bass cleanly; muting My Part silences it without changing identity
+    const muted: AudioEngineConfig = {
+      ...base,
+      scaffoldMode: "blend",
+      audibleParts: { Soprano: false, Alto: false, Tenor: false, Bass: true },
+    };
+    expect(computePartGain("Tenor", muted)).toBe(0);
+    expect(computePartGain("Bass", muted)).toBeGreaterThan(0);
+  });
+
+  it("handles tied notes, pickup-aware count-in cues, and getActiveAccompaniment", () => {
+    const emanuel = loadFixture("o-come-o-come-emmanuel.json");
+    const prepared = prepareScoreTimeline(emanuel);
+
+    // Soprano beat 8..12 is tied (beat 8 dur 1 articulated:true + beat 9 dur 3 articulated:false)
+    const slices = collectScheduledSlices({
+      prepared,
+      playStartBeat: 0,
+      windowStartUnwrapped: 8,
+      windowEndUnwrapped: 12,
+      loop: null,
+    });
+    const sopSlices = slices.filter((s) => s.part === "Soprano");
+    expect(sopSlices).toHaveLength(1);
+    expect(sopSlices[0]?.scoreStartBeat).toBe(8);
+    expect(sopSlices[0]?.durationBeat).toBe(4);
+
+    // At beat 9.5 (inside tied continuation), msSinceNoteOnset traces back to beat 8 at tempoScale 0.75
+    const cfg: AudioEngineConfig = {
+      ...DEFAULT_AUDIO_ENGINE_CONFIG,
+      myPart: "Soprano",
+      scaffoldMode: "lead",
+      tempoScale: 0.75,
+    };
+    const acc = computeAccompanimentAtBeat(prepared, 9.5, cfg);
+    expect(acc.myPartMidi).toBe(69);
+    expect(acc.phraseIndex).toBe(0);
+    expect(acc.activeMidis).toContain(69);
+    expect(acc.accompanimentGain).toBeCloseTo(0.85, 5);
+    const expectedMs = 1.5 * (60_000 / (emanuel.default_bpm * 0.75));
+    expect(acc.msSinceNoteOnset).toBeCloseTo(expectedMs, 3);
+
+    // In Off (acapella) mode, myPartMidi remains tracked visually/for pitch while accompanimentGain is 0
+    const accOff = computeAccompanimentAtBeat(prepared, 0.5, { ...cfg, scaffoldMode: "off" });
+    expect(accOff.myPartMidi).toBe(64);
+    expect(accOff.activeMidis).toEqual([]);
+    expect(accOff.accompanimentGain).toBe(0);
+
+    // Pickup count-in: emanuel has pickup_beats=1, beats_per_measure=4 (barlines at 1, 5, ...)
+    const pickupCues = computeCountInCues(0, 4, 1);
+    expect(pickupCues.map((c) => c.beat)).toEqual([-2, -1]);
+    expect(pickupCues[0]?.accented).toBe(false);
+    expect(pickupCues[0]?.playTonicCue).toBe(true);
+    expect(pickupCues[1]?.accented).toBe(false);
+
+    // Starting at beat 2 with pickup=0, beats_per_measure=4: beat -2 is beat 0 (downbeat!) -> accented
+    const barCues = computeCountInCues(2, 4, 0);
+    expect(barCues[0]?.accented).toBe(true);
+    expect(barCues[1]?.accented).toBe(false);
+  });
+
+  it("wraps loop boundaries seamlessly without dropping or double-triggering notes", () => {
+    const emanuel = loadFixture("o-come-o-come-emmanuel.json");
+    const prepared = prepareScoreTimeline(emanuel);
+    const loop = { startBeat: 12, endBeat: 24, phraseIndex: 1 };
+
+    // Play window spanning end of phrase 1 (beat 23) across wrap back into beat 12..13
+    const slices = collectScheduledSlices({
+      prepared,
+      playStartBeat: 12,
+      windowStartUnwrapped: 11,
+      windowEndUnwrapped: 13,
+      loop,
+    });
+    const sopAtEnd = slices.find((s) => s.part === "Soprano" && s.unwrappedStartBeat < 12);
+    const sopAtWrap = slices.find((s) => s.part === "Soprano" && s.unwrappedStartBeat >= 12);
+    // Beat 21..24 already started at beat 20/21, so beat 23 shouldn't retrigger; wrapped beat 12 starts at unwrapped 12
+    expect(sopAtEnd).toBeUndefined();
+    expect(sopAtWrap?.scoreStartBeat).toBe(12);
+    expect(sopAtWrap?.unwrappedStartBeat).toBe(12);
+
+    expect(mapPlayElapsedToScoreBeat(12, 13, emanuel.total_beats, loop)).toBe(13);
+    expect(mapPlayElapsedToScoreBeat(0, 25, emanuel.total_beats, loop)).toBe(13);
+  });
+});
+
+describe("WebAudioEngine transport lifecycle", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("runs pickup count-in, tempo scaling, loop wrap, visibility auto-pause, synth->sample upgrade, and song end", async () => {
+    vi.useFakeTimers();
+    const env = createFakeAudioEnv();
+    const score = loadFixture("old-hundredth.json"); // 96 BPM, 48 beats
+
+    const manifest: SamplePackManifest = {
+      timbre: "piano",
+      format: AUDIO_SAMPLE_FORMAT,
+      samples: [{ midi: 60, url: "/samples/piano/60.m4a", format: AUDIO_SAMPLE_FORMAT }],
+    };
+    const fakeFetch = vi.fn(async (url: string) => {
+      if (url.endsWith("manifest.json")) {
+        return new Response(JSON.stringify(manifest), { status: 200 });
+      }
+      return new Response(new Uint8Array([9, 8, 7]), { status: 200 });
+    });
+
+    const visibilityListeners = new Set<() => void>();
+    const visibilityTarget = {
+      visibilityState: "visible",
+      addEventListener: (_: string, fn: () => void) => visibilityListeners.add(fn),
+      removeEventListener: (_: string, fn: () => void) => visibilityListeners.delete(fn),
+    };
+
+    const engine = new WebAudioEngine(
+      { countInEnabled: true, scaffoldMode: "lead" },
+      {
+        createAudioContext: () => env.ctx,
+        fetchFn: fakeFetch,
+        visibilityTarget,
+      },
+    );
+
+    const stateEvents: Array<
+      Partial<ReturnType<WebAudioEngine["getPlaybackSnapshot"]>> & Record<string, unknown>
+    > = [];
+    engine.onStateChange((patch) => stateEvents.push(patch));
+    const onEnd = vi.fn();
+    engine.onSongEnd(onEnd);
+
+    // Prevent background preload in loadScore from resolving before we test synth fallback
+    await engine.loadScore(score);
+    await engine.play(0);
+
+    // 1. Resumed AudioContext for iOS Safari unlock and started 2-beat breath count-in
+    expect(env.ctx.resume).toHaveBeenCalled();
+    const snap0 = engine.getPlaybackSnapshot();
+    expect(snap0.status).toBe("counting-in");
+    expect(snap0.countInBeatsRemaining).toBeCloseTo(2, 4);
+    expect(snap0.beat).toBeCloseTo(-2, 4);
+
+    // Advance 1 beat (96 BPM -> 0.625s/beat)
+    env.advanceTime(0.625);
+    vi.advanceTimersByTime(25);
+    const snap1 = engine.getPlaybackSnapshot();
+    expect(snap1.status).toBe("counting-in");
+    expect(snap1.countInBeatsRemaining).toBeCloseTo(1, 3);
+    expect(snap1.beat).toBeCloseTo(-1, 3);
+
+    // Advance past count-in into playing (total 1.875s -> beat 1.0)
+    env.advanceTime(1.25);
+    vi.advanceTimersByTime(25);
+    const snap2 = engine.getPlaybackSnapshot();
+    expect(snap2.status).toBe("playing");
+    expect(snap2.countInBeatsRemaining).toBe(0);
+    expect(snap2.beat).toBeCloseTo(1, 3);
+
+    // Change tempo mid-playback to 50%: beat must remain at 1.0 without jumping!
+    engine.updateConfig({ tempoScale: 0.5 });
+    expect(engine.getPlaybackSnapshot().beat).toBeCloseTo(1, 3);
+
+    // Advance 1.25s at 48 BPM (0.8 beats/sec) -> +1.0 beat -> beat 2.0
+    env.advanceTime(1.25);
+    vi.advanceTimersByTime(25);
+    expect(engine.getPlaybackSnapshot().beat).toBeCloseTo(2, 3);
+
+    // Visibility change auto-pauses cleanly
+    visibilityTarget.visibilityState = "hidden";
+    for (const fn of visibilityListeners) fn();
+    expect(engine.getPlaybackSnapshot().status).toBe("paused");
+    expect(engine.getPlaybackSnapshot().beat).toBeCloseTo(2, 3);
+
+    // playStartingPitch works even in acapella off mode
+    engine.updateConfig({ scaffoldMode: "off" });
+    const oscCountBefore = env.scheduledOscs.length + env.scheduledBufferSources.length;
+    await engine.playStartingPitch("Bass");
+    const oscCountAfter = env.scheduledOscs.length + env.scheduledBufferSources.length;
+    expect(oscCountAfter).toBeGreaterThan(oscCountBefore);
+
+    // Loopback stream is exposed cleanly
+    expect(engine.getLoopbackStream()).toBe(env.loopbackStream);
+
+    // Resume playback at loop [0, 12] -> wraps seamlessly and never ends song
+    engine.updateConfig({
+      tempoScale: 1,
+      scaffoldMode: "blend",
+      loop: { startBeat: 0, endBeat: 12, phraseIndex: 0 },
+    });
+    await engine.play(10);
+    env.advanceTime(1.25); // skip 2-beat count-in
+    vi.advanceTimersByTime(25);
+    env.advanceTime(2.5); // +4 beats from beat 10 -> wraps across 12 to beat 2
+    vi.advanceTimersByTime(25);
+    expect(engine.getPlaybackSnapshot().beat).toBeCloseTo(2, 3);
+    expect(onEnd).not.toHaveBeenCalled();
+
+    // Check zero-latency synth fallback before preload finishes, then decoded sample upgrade
+    expect(env.scheduledOscs.length).toBeGreaterThan(0);
+    await engine.preloadTimbre("piano");
+    expect(stateEvents.some((ev) => ev.samplesLoaded === true)).toBe(true);
+    await engine.playStartingPitch("Bass");
+    expect(env.scheduledBufferSources.length).toBeGreaterThan(0);
+
+    // Disable loop mid-iteration -> beat stays at ~2, then advance past beat 48 -> fires onSongEnd
+    engine.updateConfig({ loop: null });
+    expect(engine.getPlaybackSnapshot().beat).toBeCloseTo(2, 3);
+    env.advanceTime(30); // +48 beats -> reaches end
+    vi.advanceTimersByTime(25);
+    expect(onEnd).toHaveBeenCalledTimes(1);
+    expect(engine.getPlaybackSnapshot().status).toBe("stopped");
+
+    await engine.dispose();
+  });
+});

@@ -1,0 +1,151 @@
+import { type YinDetectionResult, YinDetector } from "./yin.js";
+
+export const YIN_WORKLET_PROCESSOR_NAME = "choir-dio-yin";
+
+interface WorkletProcessorOptions {
+  processorOptions?: {
+    windowSamples?: number;
+    hopSize?: number;
+    yinThreshold?: number;
+    rmsGate?: number;
+    confidenceGate?: number;
+  };
+}
+
+interface WorkletGlobalConstructor {
+  new (
+    options?: WorkletProcessorOptions,
+  ): {
+    readonly port: MessagePort;
+    process(
+      inputs: Float32Array[][],
+      outputs: Float32Array[][],
+      parameters: Record<string, Float32Array>,
+    ): boolean;
+  };
+}
+
+declare const AudioWorkletProcessor: WorkletGlobalConstructor | undefined;
+declare function registerProcessor(name: string, ctor: WorkletGlobalConstructor): void;
+declare const sampleRate: number | undefined;
+declare const currentTime: number | undefined;
+
+const BaseAudioWorkletProcessor: WorkletGlobalConstructor =
+  typeof AudioWorkletProcessor !== "undefined"
+    ? AudioWorkletProcessor
+    : class {
+        readonly port = {
+          postMessage() {},
+          onmessage: null,
+        } as unknown as MessagePort;
+
+        process(): boolean {
+          return true;
+        }
+      };
+
+export interface WorkletPitchMessage {
+  hz: number | null;
+  confidence: number;
+  rms: number;
+  timestampSec: number;
+}
+
+export class YinWorkletProcessor extends BaseAudioWorkletProcessor {
+  private readonly windowSamples: number;
+  private readonly hopSize: number;
+  private readonly ringBuffer: Float32Array;
+  private readonly analysisBuffer: Float32Array;
+  private readonly detector: YinDetector;
+  private readonly scratchResult: YinDetectionResult = { hz: null, confidence: 0, rms: 0 };
+  private readonly messagePayload: WorkletPitchMessage = {
+    hz: null,
+    confidence: 0,
+    rms: 0,
+    timestampSec: 0,
+  };
+
+  private writeIndex = 0;
+  private totalWritten = 0;
+  private samplesSinceHop = 0;
+  private running = true;
+
+  constructor(options?: WorkletProcessorOptions) {
+    super(options);
+    const opts = options?.processorOptions;
+    this.windowSamples = Math.max(256, opts?.windowSamples ?? 2048);
+    this.hopSize = Math.max(128, opts?.hopSize ?? 512);
+    this.ringBuffer = new Float32Array(this.windowSamples);
+    this.analysisBuffer = new Float32Array(this.windowSamples);
+    this.detector = new YinDetector({
+      windowSamples: this.windowSamples,
+      yinThreshold: opts?.yinThreshold,
+      rmsGate: opts?.rmsGate,
+      confidenceGate: opts?.confidenceGate,
+    });
+
+    this.port.onmessage = (event: MessageEvent<{ type?: string }>) => {
+      if (event.data?.type === "stop") {
+        this.running = false;
+      }
+    };
+  }
+
+  override process(
+    inputs: Float32Array[][],
+    _outputs: Float32Array[][],
+    _parameters: Record<string, Float32Array>,
+  ): boolean {
+    if (!this.running) return false;
+
+    const channel = inputs[0]?.[0];
+    if (!channel || channel.length === 0) {
+      return true;
+    }
+
+    const len = channel.length;
+    const win = this.windowSamples;
+    const ring = this.ringBuffer;
+
+    for (let i = 0; i < len; i++) {
+      ring[this.writeIndex] = channel[i] ?? 0;
+      this.writeIndex++;
+      if (this.writeIndex >= win) {
+        this.writeIndex = 0;
+      }
+    }
+
+    this.totalWritten += len;
+    this.samplesSinceHop += len;
+
+    if (this.totalWritten >= win && this.samplesSinceHop >= this.hopSize) {
+      this.samplesSinceHop %= this.hopSize;
+
+      // Copy ring buffer linearly into analysisBuffer using subarray views (zero allocations).
+      const tailLen = win - this.writeIndex;
+      if (tailLen > 0) {
+        this.analysisBuffer.set(ring.subarray(this.writeIndex, win), 0);
+      }
+      if (this.writeIndex > 0) {
+        this.analysisBuffer.set(ring.subarray(0, this.writeIndex), tailLen);
+      }
+
+      const sr = typeof sampleRate === "number" && sampleRate > 0 ? sampleRate : 48_000;
+      const nowSec =
+        typeof currentTime === "number" ? currentTime : this.totalWritten / Math.max(1, sr);
+
+      const res = this.detector.detectInto(this.analysisBuffer, sr, this.scratchResult);
+      this.messagePayload.hz = res.hz;
+      this.messagePayload.confidence = res.confidence;
+      this.messagePayload.rms = res.rms;
+      this.messagePayload.timestampSec = nowSec;
+      this.port.postMessage(this.messagePayload);
+    }
+
+    return true;
+  }
+}
+
+if (typeof registerProcessor === "function") {
+  registerProcessor(YIN_WORKLET_PROCESSOR_NAME, YinWorkletProcessor);
+}

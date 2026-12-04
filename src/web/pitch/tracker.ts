@@ -1,0 +1,297 @@
+import type { PitchSample } from "../../shared/baml.js";
+import type {
+  AccompanimentReference,
+  PitchFrame,
+  PitchTracker,
+  PitchTrackerConfig,
+} from "../../shared/player-contracts.js";
+import { PitchFrameProcessor } from "./yin.js";
+
+const WORKLET_PROCESSOR_NAME = "choir-dio-yin";
+const DEFAULT_SAMPLE_RECORD_INTERVAL_SEC = 0.02; // ~50 Hz quantized BAML sample stream
+const MAX_RECORDED_SAMPLES = 20_000;
+
+export interface WorkletReading {
+  hz: number | null;
+  confidence: number;
+  rms: number;
+  timestampSec: number;
+}
+
+export interface WorkletPitchTrackerDeps {
+  getUserMedia?: (constraints: MediaStreamConstraints) => Promise<MediaStream>;
+  createWorkletNode?: (
+    ctx: AudioContext,
+    name: string,
+    options?: AudioWorkletNodeOptions,
+  ) => AudioWorkletNode;
+  resolveWorkletUrl?: () => Promise<string>;
+}
+
+const loadedWorkletContexts = new WeakSet<AudioContext>();
+
+async function defaultResolveWorkletUrl(): Promise<string> {
+  try {
+    const mod = await import("./yin-worklet.ts?worker&url");
+    if (typeof mod.default === "string" && mod.default.length > 0) {
+      return mod.default;
+    }
+  } catch {
+    // Fallback for plain ESM/Node environments without Vite worker bundler.
+  }
+  return new URL(/* @vite-ignore */ "./yin-worklet.ts", import.meta.url).href;
+}
+
+function roundTo(value: number, factor: number): number {
+  return Math.round(value * factor) / factor;
+}
+
+export class WorkletPitchTracker implements PitchTracker {
+  private readonly config: PitchTrackerConfig;
+  private readonly deps: WorkletPitchTrackerDeps;
+  private readonly processor: PitchFrameProcessor;
+  private readonly listeners = new Set<(frame: PitchFrame) => void>();
+  private readonly recordedSamples: PitchSample[] = [];
+
+  private _isActive = false;
+  private _usingLoopbackAec = false;
+  private currentBeat = 0;
+  private currentRef: AccompanimentReference = {
+    activeMidis: [],
+    accompanimentGain: 0,
+    myPartMidi: null,
+    phraseIndex: null,
+    msSinceNoteOnset: 0,
+  };
+  private lastRecordedSec = -1;
+
+  private micStream: MediaStream | null = null;
+  private micSource: MediaStreamAudioSourceNode | null = null;
+  private workletNode: AudioWorkletNode | null = null;
+  private silentSink: GainNode | null = null;
+
+  constructor(config?: PitchTrackerConfig, deps?: WorkletPitchTrackerDeps) {
+    this.config = config ?? {};
+    this.deps = deps ?? {};
+    this.processor = new PitchFrameProcessor(this.config);
+  }
+
+  get isActive(): boolean {
+    return this._isActive;
+  }
+
+  get usingLoopbackAec(): boolean {
+    return this._usingLoopbackAec;
+  }
+
+  get bleedHintRecommended(): boolean {
+    return this.processor.bleedHintRecommended;
+  }
+
+  async start(audioContext: AudioContext, loopbackStream?: MediaStream | null): Promise<void> {
+    if (this._isActive) {
+      this._usingLoopbackAec = Boolean(
+        loopbackStream && (loopbackStream.getAudioTracks?.().length ?? 0) > 0,
+      );
+      return;
+    }
+
+    const requestMic =
+      this.deps.getUserMedia ??
+      ((constraints) => {
+        if (typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia) {
+          throw new Error("Microphone capture (getUserMedia) is unavailable in this browser");
+        }
+        return navigator.mediaDevices.getUserMedia(constraints);
+      });
+
+    const stream = await requestMic({
+      audio: {
+        echoCancellation: true,
+        noiseSuppression: false,
+        autoGainControl: false,
+      },
+    });
+
+    try {
+      if (audioContext.state === "suspended") {
+        await audioContext.resume();
+      }
+
+      if (!audioContext.audioWorklet) {
+        throw new Error(
+          "AudioWorklet is unavailable on this AudioContext (requires secure HTTPS context)",
+        );
+      }
+
+      if (!loadedWorkletContexts.has(audioContext)) {
+        const workletUrl =
+          this.config.workletUrl ??
+          (await (this.deps.resolveWorkletUrl ?? defaultResolveWorkletUrl)());
+        await audioContext.audioWorklet.addModule(workletUrl);
+        loadedWorkletContexts.add(audioContext);
+      }
+
+      const createNode =
+        this.deps.createWorkletNode ?? ((ctx, name, opts) => new AudioWorkletNode(ctx, name, opts));
+
+      const workletNode = createNode(audioContext, WORKLET_PROCESSOR_NAME, {
+        numberOfInputs: 1,
+        numberOfOutputs: 1,
+        outputChannelCount: [1],
+        processorOptions: {
+          windowSamples: this.config.windowSamples ?? 2048,
+          hopSize: 512,
+          yinThreshold: this.config.yinThreshold ?? 0.15,
+          rmsGate: this.config.rmsGate ?? 0.008,
+          confidenceGate: this.config.confidenceGate ?? 0.5,
+        },
+      });
+
+      const micSource = audioContext.createMediaStreamSource(stream);
+      const silentSink = audioContext.createGain();
+      silentSink.gain.setValueAtTime(0, audioContext.currentTime);
+
+      // Connect through a zero-gain sink so Web Audio's pull graph drives process() silently.
+      micSource.connect(workletNode);
+      workletNode.connect(silentSink);
+      silentSink.connect(audioContext.destination);
+
+      workletNode.port.onmessage = (event: MessageEvent<WorkletReading>) => {
+        if (!this._isActive || !event.data) return;
+        this.ingestWorkletReading(event.data);
+      };
+
+      this.micStream = stream;
+      this.micSource = micSource;
+      this.workletNode = workletNode;
+      this.silentSink = silentSink;
+      this._isActive = true;
+      this._usingLoopbackAec = Boolean(
+        loopbackStream && (loopbackStream.getAudioTracks?.().length ?? 0) > 0,
+      );
+    } catch (error) {
+      for (const track of stream.getTracks()) {
+        track.stop();
+      }
+      throw error;
+    }
+  }
+
+  async stop(): Promise<void> {
+    this._isActive = false;
+    this._usingLoopbackAec = false;
+
+    if (this.workletNode) {
+      try {
+        this.workletNode.port.onmessage = null;
+        this.workletNode.port.postMessage({ type: "stop" });
+      } catch {
+        // Ignore closed worklet ports.
+      }
+      try {
+        this.workletNode.disconnect();
+      } catch {
+        // Ignore already disconnected nodes.
+      }
+      this.workletNode = null;
+    }
+
+    if (this.micSource) {
+      try {
+        this.micSource.disconnect();
+      } catch {
+        // Ignore already disconnected source.
+      }
+      this.micSource = null;
+    }
+
+    if (this.silentSink) {
+      try {
+        this.silentSink.disconnect();
+      } catch {
+        // Ignore already disconnected sink.
+      }
+      this.silentSink = null;
+    }
+
+    if (this.micStream) {
+      for (const track of this.micStream.getTracks()) {
+        track.stop();
+      }
+      this.micStream = null;
+    }
+  }
+
+  updateTarget(beat: number, ref: AccompanimentReference): void {
+    this.currentBeat = beat;
+    this.currentRef = ref;
+  }
+
+  onFrame(listener: (frame: PitchFrame) => void): () => void {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  }
+
+  getRecordedSamples(): PitchSample[] {
+    return this.recordedSamples.slice();
+  }
+
+  clearSamples(): void {
+    this.recordedSamples.length = 0;
+    this.lastRecordedSec = -1;
+    this.processor.reset();
+  }
+
+  async dispose(): Promise<void> {
+    await this.stop();
+    this.listeners.clear();
+    this.clearSamples();
+  }
+
+  /** Evaluates a single worklet detection result against the active target and notifies listeners. */
+  ingestWorkletReading(reading: WorkletReading): PitchFrame {
+    const frame = this.processor.process({
+      detection: {
+        hz: reading.hz,
+        confidence: reading.confidence,
+        rms: reading.rms,
+      },
+      timestampSec: reading.timestampSec,
+      beat: this.currentBeat,
+      ref: this.currentRef,
+      usingLoopbackAec: this._usingLoopbackAec,
+    });
+
+    this.maybeRecordSample(frame);
+    for (const listener of this.listeners) {
+      listener(frame);
+    }
+    return frame;
+  }
+
+  private maybeRecordSample(frame: PitchFrame): void {
+    if (frame.targetMidi === null || frame.phraseIndex === null) return;
+    if (
+      this.lastRecordedSec >= 0 &&
+      frame.timestampSec - this.lastRecordedSec < DEFAULT_SAMPLE_RECORD_INTERVAL_SEC - 1e-6
+    ) {
+      return;
+    }
+    if (this.recordedSamples.length >= MAX_RECORDED_SAMPLES) {
+      return;
+    }
+    this.lastRecordedSec = frame.timestampSec;
+    this.recordedSamples.push({
+      beat: roundTo(frame.beat, 1000),
+      midi_target: frame.targetMidi,
+      detected_hz: frame.detectedHz !== null ? roundTo(frame.detectedHz, 100) : null,
+      confidence: roundTo(frame.confidence, 1000),
+      phrase_index: frame.phraseIndex,
+      ms_since_note_onset: roundTo(this.currentRef.msSinceNoteOnset, 10),
+      is_bleed_uncertain: frame.isBleedUncertain,
+    });
+  }
+}

@@ -1,0 +1,91 @@
+{
+  "timbre": "pad",
+  "format": "audio/mp4",
+  "samples": [
+    {
+      "midi": 36,
+      "url": "/samples/pad/36.m4a",
+      "format": "audio/mp4"
+    },
+    {
+      "midi": 39,
+      "url": "/samples/pad/39.m4a",
+      "format": "audio/mp4"
+    },
+    {
+      "midi": 42,
+      "url": "/samples/pad/42.m4a",
+      "format": "audio/mp4"
+    },
+    {
+      "midi": 45,
+      "url": "/samples/pad/45.m4a",
+      "format": "audio/mp4"
+    },
+    {
+      "midi": 48,
+      "url": "/samples/pad/48.m4a",
+      "format": "audio/mp4"
+    },
+    {
+      "midi": 51,
+      "url": "/samples/pad/51.m4a",
+      "format": "audio/mp4"
+    },
+    {
+      "midi": 54,
+      "url": "/samples/pad/54.m4a",
+      "format": "audio/mp4"
+    },
+    {
+      "midi": 57,
+      "url": "/samples/pad/57.m4a",
+      "format": "audio/mp4"
+    },
+    {
+      "midi": 60,
+      "url": "/samples/pad/60.m4a",
+      "format": "audio/mp4"
+    },
+    {
+      "midi": 63,
+      "url": "/samples/pad/63.m4a",
+      "format": "audio/mp4"
+    },
+    {
+      "midi": 66,
+      "url": "/samples/pad/66.m4a",
+      "format": "audio/mp4"
+    },
+    {
+      "midi": 69,
+      "url": "/samples/pad/69.m4a",
+      "format": "audio/mp4"
+    },
+    {
+      "midi": 72,
+      "url": "/samples/pad/72.m4a",
+      "format": "audio/mp4"
+    },
+    {
+      "midi": 75,
+      "url": "/samples/pad/75.m4a",
+      "format": "audio/mp4"
+    },
+    {
+      "midi": 78,
+      "url": "/samples/pad/78.m4a",
+      "format": "audio/mp4"
+    },
+    {
+      "midi": 81,
+      "url": "/samples/pad/81.m4a",
+      "format": "audio/mp4"
+    },
+    {
+      "midi": 84,
+      "url": "/samples/pad/84.m4a",
+      "format": "audio/mp4"
+    }
+  ]
+}
