@@ -14,7 +14,6 @@ import {
 } from "../notation/engraver.js";
 import { getActivePalette, getPartColors, type PartPaletteScheme } from "../theme/palettes.js";
 import type { IconFamily } from "../theme/styles.js";
-import { VoiceIcon } from "./VoiceIcons.js";
 
 const COLOR_INK = "var(--sheet-ink, #1B2330)";
 const COLOR_HARMONY = "var(--sheet-harmony, #6E7B8C)";
@@ -606,8 +605,6 @@ export interface SheetMusicThumbnailProps {
 export function SheetMusicThumbnail(props: SheetMusicThumbnailProps) {
   const { score, part, title } = props;
   const scheme = props.palette ?? getActivePalette();
-  const partTokens = getPartColors(part, scheme);
-  const iconFamily = props.iconFamily ?? "critters";
 
   const engraved = useMemo(() => {
     if (!score) return null;
@@ -629,24 +626,13 @@ export function SheetMusicThumbnail(props: SheetMusicThumbnailProps) {
           <span />
           <span />
         </div>
-        <span class="sheet-thumb-caption">Loading {part} score…</span>
+        <span class="sheet-thumb-caption">Loading score…</span>
       </div>
     );
   }
 
   return (
     <div class="sheet-thumb-frame" data-testid={`sheet-thumb-${score?.slug ?? "song"}-${part}`}>
-      <div
-        class="sheet-thumb-badge"
-        style={{
-          background: partTokens.soft,
-          color: partTokens.main,
-          borderColor: partTokens.border,
-        }}
-      >
-        <VoiceIcon family={iconFamily} part={part} size={18} />
-        <span>{part}</span>
-      </div>
       <svg
         class="sheet-thumb-svg"
         viewBox={`0 0 ${engraved.width} ${engraved.height}`}

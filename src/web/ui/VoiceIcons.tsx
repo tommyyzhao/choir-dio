@@ -2,7 +2,14 @@ import type { ComponentChildren } from "preact";
 import type { PartName } from "../../shared/baml.js";
 import type { IconFamily } from "../theme/styles.js";
 
-export type VoiceIconMood = "idle" | "active" | "singing" | "in-pocket" | "sharp" | "flat";
+export type VoiceIconMood =
+  | "idle"
+  | "active"
+  | "singing"
+  | "in-pocket"
+  | "sharp"
+  | "flat"
+  | "radiant";
 
 export interface VoiceIconProps {
   family?: IconFamily;
@@ -197,6 +204,29 @@ function renderCritter(part: PartName): ComponentChildren {
   }
 }
 
+function renderRadiantHalo(part: PartName): ComponentChildren {
+  const isBird = part === "Soprano" || part === "Alto";
+  return (
+    <g class="voice-icon-radiant-aura">
+      <circle cx="16" cy="16" r="14.4" fill="#F2C14E" opacity="0.2" />
+      <path
+        d={
+          isBird
+            ? "M4.8 2.4L5.5 4.2L7.3 4.9L5.5 5.6L4.8 7.4L4.1 5.6L2.3 4.9L4.1 4.2Z"
+            : "M16 1L16.7 2.8L18.5 3.5L16.7 4.2L16 6L15.3 4.2L13.5 3.5L15.3 2.8Z"
+        }
+        fill="#F2C14E"
+        opacity="0.95"
+      />
+      <path
+        d="M27.6 24.4L28.1 25.8L29.5 26.3L28.1 26.8L27.6 28.2L27.1 26.8L25.7 26.3L27.1 25.8Z"
+        fill="#F2C14E"
+        opacity="0.9"
+      />
+    </g>
+  );
+}
+
 export function VoiceIcon(props: VoiceIconProps) {
   const size = props.size ?? 26;
   const mood = props.mood ?? "idle";
@@ -210,6 +240,7 @@ export function VoiceIcon(props: VoiceIconProps) {
       aria-hidden="true"
       class={`voice-icon ${moodClass} ${props.class ?? ""}`.trim()}
     >
+      {mood === "radiant" && renderRadiantHalo(props.part)}
       {renderCritter(props.part)}
     </svg>
   );

@@ -29,9 +29,11 @@ import {
 import { findPhraseIndexAtBeat, WebAudioEngine } from "../audio/engine.js";
 import { WorkletPitchTracker } from "../pitch/tracker.js";
 import { PitchRollRenderer, type PitchRollRenderState } from "../stage/renderer.js";
+import { computeRunInsights, type NextStepSuggestion, type RunContext } from "../state/insights.js";
 import {
   type ClientSession,
   type ClientSessionSnapshot,
+  type RecapSummaryWithInsights,
   scoreSamplesLocally,
 } from "../state/session.js";
 import { getPartColors } from "../theme/palettes.js";
@@ -74,6 +76,7 @@ export interface StageViewProps {
   auraReactiveRef?: { current: AuraReactiveState };
   onBack: () => void;
   onSwitchSong: (slug: string) => void;
+  onRunCompleted?: (part: PartName) => void;
 }
 
 export interface ChoirDioTestHook {
@@ -250,7 +253,7 @@ export function StageView(props: StageViewProps) {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [songPickerOpen, setSongPickerOpen] = useState(false);
   const [pitchCueActive, setPitchCueActive] = useState(false);
-  const [recap, setRecap] = useState<RecapSummary | null>(null);
+  const [recap, setRecap] = useState<RecapSummaryWithInsights | null>(null);
   const [scrubLabel, setScrubLabel] = useState<string | null>(null);
   const [statusToast, setStatusToast] = useState<string | null>(null);
   const [companionState, setCompanionState] = useState<{
@@ -282,8 +285,11 @@ export function StageView(props: StageViewProps) {
   );
   const pitchLiveRef = useRef<{
     zone: PitchFrame["zone"] | null;
+    bleedUncertain: boolean;
     lastFrameAtSec: number;
     streakStartSec: number;
+    inPocketHoldUntilSec: number;
+    radiantUntilSec: number;
     mood: VoiceIconMood;
     label: string | null;
     pendingMood: VoiceIconMood;
@@ -291,8 +297,11 @@ export function StageView(props: StageViewProps) {
     pendingSinceSec: number;
   }>({
     zone: null,
+    bleedUncertain: false,
     lastFrameAtSec: 0,
     streakStartSec: 0,
+    inPocketHoldUntilSec: 0,
+    radiantUntilSec: 0,
     mood: "idle",
     label: null,
     pendingMood: "idle",
@@ -345,6 +354,14 @@ export function StageView(props: StageViewProps) {
     reducedMotion: reducedMotionRef.current,
   });
 
+  const nextSundaySong = useMemo(() => {
+    if (!serviceSet || serviceSet.songs.length === 0) return null;
+    const ordered = [...serviceSet.songs].sort((a, b) => a.sort_order - b.sort_order);
+    const idx = ordered.findIndex((s) => s.song_slug === slug);
+    if (idx === -1 || idx + 1 >= ordered.length) return null;
+    return ordered[idx + 1] ?? null;
+  }, [serviceSet, slug]);
+
   const liveRefs = useRef({
     slug,
     myPart,
@@ -365,6 +382,8 @@ export function StageView(props: StageViewProps) {
     recapOpen: false,
     bleedHintVisible: false,
     serviceSlug: serviceSet?.slug ?? null,
+    nextSundaySong,
+    onRunCompleted: props.onRunCompleted,
   });
 
   liveRefs.current = {
@@ -387,6 +406,8 @@ export function StageView(props: StageViewProps) {
     recapOpen: recap !== null,
     bleedHintVisible: micEnabled && bleedRecommended && !snapshot.bleedHintDismissed,
     serviceSlug: serviceSet?.slug ?? null,
+    nextSundaySong,
+    onRunCompleted: props.onRunCompleted,
   };
 
   useEffect(() => {
@@ -403,18 +424,25 @@ export function StageView(props: StageViewProps) {
   const recordLivePitchSample = useCallback((frame: PitchFrame) => {
     const nowSec = typeof performance !== "undefined" ? performance.now() * 0.001 : 0;
     const live = pitchLiveRef.current;
+    live.bleedUncertain = frame.isBleedUncertain;
     const isActiveVoice = frame.zone !== "uncertain" && frame.centsDelta !== null;
     if (isActiveVoice) {
       live.zone = frame.zone;
       live.lastFrameAtSec = nowSec;
       if (frame.zone === "in-pocket") {
         if (live.streakStartSec === 0) live.streakStartSec = nowSec;
+        live.inPocketHoldUntilSec = nowSec + 0.45;
       } else {
         live.streakStartSec = 0;
       }
     } else {
       live.zone = null;
       live.streakStartSec = 0;
+    }
+
+    // Hold "radiant" companion celebration calmly for ~1.4s without twitching back early.
+    if (nowSec < live.radiantUntilSec) {
+      return;
     }
 
     const noteName =
@@ -433,6 +461,15 @@ export function StageView(props: StageViewProps) {
       nextLabel = noteName ? `${noteName} ${sharp ? "↓" : "↑"}` : sharp ? "↓" : "↑";
     }
 
+    // Hold "in-pocket" calmly for ~450ms instead of twitching on brief drift or vibrato edges.
+    if (
+      live.mood === "in-pocket" &&
+      nextMood !== "in-pocket" &&
+      nowSec < live.inPocketHoldUntilSec
+    ) {
+      return;
+    }
+
     // 110ms companion HUD hysteresis keeps feedback calm instead of flickering on vibrato edges.
     if (nextMood === live.mood && nextLabel === live.label) {
       live.pendingMood = nextMood;
@@ -446,13 +483,41 @@ export function StageView(props: StageViewProps) {
       live.pendingSinceSec = nowSec;
       return;
     }
-    if (nowSec - live.pendingSinceSec >= 0.11 || live.mood === "idle") {
+    if (nowSec - live.pendingSinceSec >= 0.11 || live.mood === "idle" || live.mood === "radiant") {
       live.mood = nextMood;
       live.label = nextLabel;
       live.pendingSinceSec = 0;
       setCompanionState({ mood: nextMood, label: nextLabel });
     }
   }, []);
+
+  const celebrateGoldenPhrase = useCallback(
+    (phraseIdx: number) => {
+      const renderer = rendererRef.current;
+      if (!renderer || phraseIdx < 0 || !liveRefs.current.micEnabled) return;
+      if (renderer.isPhraseGolden(phraseIdx)) return;
+      if (renderer.getPhraseHitRatio(phraseIdx, liveRefs.current.myPart) < 0.85) return;
+
+      renderer.markPhraseGolden(phraseIdx);
+
+      // Soft AcousticAura caustic ripple near bottom-left companion position (no audio/haptics).
+      const aura = auraReactiveRef.current;
+      aura.touchX = 0.12;
+      aura.touchY = 0.14;
+      aura.touchPulse = 0.65;
+
+      const nowSec = typeof performance !== "undefined" ? performance.now() * 0.001 : 0;
+      const live = pitchLiveRef.current;
+      live.radiantUntilSec = nowSec + 1.4;
+      live.mood = "radiant";
+      live.label = "Gold Phrase!";
+      live.pendingMood = "radiant";
+      live.pendingLabel = "Gold Phrase!";
+      live.pendingSinceSec = 0;
+      setCompanionState({ mood: "radiant", label: "Gold Phrase!" });
+    },
+    [auraReactiveRef],
+  );
 
   const requestMicrophoneStart = useCallback(
     async (fromUserGesture: boolean): Promise<boolean> => {
@@ -516,10 +581,14 @@ export function StageView(props: StageViewProps) {
   );
 
   const finishRun = useCallback(
-    async (forceMicOn: boolean, overrideSamples?: PitchSample[]): Promise<RecapSummary | null> => {
+    async (
+      forceMicOn: boolean,
+      overrideSamples?: PitchSample[],
+    ): Promise<RecapSummaryWithInsights | null> => {
       const currentScore = scoreRef.current;
       if (!currentScore) return null;
 
+      const part = liveRefs.current.myPart;
       const tracker = pitchTrackerRef.current;
       const recorded =
         overrideSamples ??
@@ -530,10 +599,46 @@ export function StageView(props: StageViewProps) {
       const useMic = forceMicOn || (liveRefs.current.micEnabled && recorded.length > 0);
       const phraseScores = useMic ? scoreSamplesLocally(recorded, currentScore.phrases) : [];
 
+      let totalVoiced = 0;
+      let totalInPocket = 0;
+      for (const ps of phraseScores) {
+        totalVoiced += ps.voiced_frames;
+        totalInPocket += ps.in_pocket_frames;
+      }
+      const accuracyPct =
+        totalVoiced > 0 ? Math.round((totalInPocket / totalVoiced) * 1000) / 10 : 0;
+
+      const previousBestPct = session.getPersonalBest(currentScore.slug, part);
+      const previousMastery = session.getMastery(currentScore.slug, part);
+      const nextSong = liveRefs.current.nextSundaySong;
+      const runContext: RunContext = {
+        scaffoldMode: liveRefs.current.scaffoldMode,
+        tempoScale: liveRefs.current.tempoScale,
+        isLoop: liveRefs.current.loop !== null,
+        nextSundaySong: nextSong
+          ? {
+              song_slug: nextSong.song_slug,
+              title: nextSong.song?.title ?? nextSong.song_slug,
+            }
+          : null,
+      };
+
+      const insights = computeRunInsights({
+        score: currentScore,
+        part,
+        samples: recorded,
+        phraseScores,
+        accuracyPct,
+        micEnabled: useMic,
+        previousBestPct,
+        previousMastery,
+        context: runContext,
+      });
+
       const summary = await session.submitRun(
         {
           song_slug: currentScore.slug,
-          part: liveRefs.current.myPart,
+          part,
           mic_enabled: useMic,
           accuracy_pct: null,
           phrase_scores: phraseScores,
@@ -542,10 +647,26 @@ export function StageView(props: StageViewProps) {
         },
         currentScore.phrases,
         liveRefs.current.serviceSlug,
+        insights,
       );
+
+      if (useMic) {
+        session.recordRunMastery(
+          currentScore.slug,
+          part,
+          insights,
+          runContext,
+          summary.accuracy_pct,
+        );
+      }
+
+      liveRefs.current.onRunCompleted?.(part);
 
       // Show end-of-run recap ONLY when live pitch feedback was active; mic-off runs complete silently.
       if (summary.mic_enabled && (summary.total_voiced_frames > 0 || forceMicOn)) {
+        if (insights.isTruePersonalBest || insights.tierUp) {
+          audioEngineRef.current?.playVictoryCadence(currentScore.key_tonic_pc, currentScore.mode);
+        }
         setRecap(summary);
       }
       return summary;
@@ -612,6 +733,9 @@ export function StageView(props: StageViewProps) {
 
     const unsubSongEnd = engine.onSongEnd(() => {
       setStatus("stopped");
+      if (liveRefs.current.micEnabled) {
+        celebrateGoldenPhrase(liveRefs.current.activePhraseIndex);
+      }
       void finishRun(false);
     });
 
@@ -626,6 +750,7 @@ export function StageView(props: StageViewProps) {
     let lastVerse = -1;
     let lastStatus: PlaybackTransportStatus = "stopped";
     let lastUiBeat = -999;
+    let prevTickBeat = -1;
     const snapScratch = snapScratchRef.current;
     const accScratch = accScratchRef.current;
     const tick = () => {
@@ -635,10 +760,16 @@ export function StageView(props: StageViewProps) {
         setStatus(snap.status);
       }
 
+      const isActivelyPlaying = snap.status === "playing";
+      const prevVerseBeforeChange = lastVerse;
+      let verseAdvanced = false;
       if (snap.verseNumber !== undefined && snap.verseNumber !== lastVerse) {
         const prevVerse = lastVerse;
         lastVerse = snap.verseNumber;
         setActiveVerseNumber(snap.verseNumber);
+        if (prevVerse !== -1 && snap.verseNumber > prevVerse) {
+          verseAdvanced = true;
+        }
         if (
           prevVerse !== -1 &&
           (snap.status === "playing" || snap.status === "counting-in") &&
@@ -656,11 +787,23 @@ export function StageView(props: StageViewProps) {
       const currentScore = scoreRef.current;
       const phraseIdx = resolveStagePhraseIndex(currentScore, snap.beat);
       if (phraseIdx !== lastPhrase) {
+        const prevPhrase = lastPhrase;
+        const naturalForwardStep =
+          isActivelyPlaying &&
+          prevPhrase >= 0 &&
+          ((phraseIdx > prevPhrase &&
+            prevTickBeat >= 0 &&
+            snap.beat >= prevTickBeat &&
+            snap.beat - prevTickBeat < 1.5) ||
+            (verseAdvanced && prevVerseBeforeChange !== -1));
+        if (naturalForwardStep && liveRefs.current.micEnabled) {
+          celebrateGoldenPhrase(prevPhrase);
+        }
         lastPhrase = phraseIdx;
         setActivePhraseIndex(phraseIdx);
       }
+      prevTickBeat = snap.beat;
 
-      const isActivelyPlaying = snap.status === "playing";
       if (tracker.isActive) {
         const acc = engine.getActiveAccompaniment(snap.beat, accScratch);
         if (!isActivelyPlaying) {
@@ -674,20 +817,36 @@ export function StageView(props: StageViewProps) {
       const nowSec = typeof performance !== "undefined" ? performance.now() * 0.001 : 0;
       const livePitch = pitchLiveRef.current;
       const playingNow = snap.status === "playing" || snap.status === "counting-in";
+      const inRadiantWindow = nowSec < livePitch.radiantUntilSec;
       if (livePitch.zone !== null && nowSec - livePitch.lastFrameAtSec > 0.65) {
         livePitch.zone = null;
         livePitch.streakStartSec = 0;
-        const idleMood: VoiceIconMood = playingNow ? "singing" : "idle";
-        if (livePitch.mood !== idleMood || livePitch.label !== null) {
-          livePitch.mood = idleMood;
-          livePitch.label = null;
-          setCompanionState({ mood: idleMood, label: null });
+        if (!inRadiantWindow) {
+          const idleMood: VoiceIconMood = playingNow ? "singing" : "idle";
+          if (livePitch.mood !== idleMood || livePitch.label !== null) {
+            livePitch.mood = idleMood;
+            livePitch.label = null;
+            setCompanionState({ mood: idleMood, label: null });
+          }
         }
+      } else if (!inRadiantWindow && livePitch.mood === "radiant") {
+        const fallbackMood: VoiceIconMood = playingNow ? "singing" : "idle";
+        livePitch.mood = fallbackMood;
+        livePitch.label = null;
+        setCompanionState({ mood: fallbackMood, label: null });
       }
+
+      const inPocketStreakSec =
+        livePitch.zone === "in-pocket" && livePitch.streakStartSec > 0
+          ? Math.max(0, nowSec - livePitch.streakStartSec)
+          : 0;
 
       const aura = auraReactiveRef.current;
       aura.energy = playingNow ? (livePitch.zone ? 0.85 : 0.42) : 0.14;
-      aura.resonance = livePitch.zone === "in-pocket" ? 1 : 0;
+      aura.resonance =
+        liveRefs.current.micEnabled && isActivelyPlaying && !livePitch.bleedUncertain
+          ? Math.min(1, inPocketStreakSec / 3)
+          : 0;
 
       const rs = renderStateRef.current;
       rs.currentBeat = snap.beat;
@@ -703,10 +862,7 @@ export function StageView(props: StageViewProps) {
       rs.canvasTheme = liveRefs.current.designStyle.canvasTheme;
       rs.nowTimeSec = nowSec;
       rs.livePitchZone = livePitch.zone;
-      rs.inPocketStreakSec =
-        livePitch.zone === "in-pocket" && livePitch.streakStartSec > 0
-          ? nowSec - livePitch.streakStartSec
-          : 0;
+      rs.inPocketStreakSec = inPocketStreakSec;
       rs.micActive = liveRefs.current.micEnabled;
       rs.reducedMotion = reducedMotionRef.current;
 
@@ -728,7 +884,7 @@ export function StageView(props: StageViewProps) {
       audioEngineRef.current = null;
       pitchTrackerRef.current = null;
     };
-  }, [auraReactiveRef, finishRun, recordLivePitchSample, showStatusToast]);
+  }, [auraReactiveRef, celebrateGoldenPhrase, finishRun, recordLivePitchSample, showStatusToast]);
 
   // Ask for microphone permission automatically by default on Rehearsal Stage mount.
   useEffect(() => {
@@ -831,6 +987,7 @@ export function StageView(props: StageViewProps) {
     simulatedSamplesRef.current = [];
     pitchTrackerRef.current?.clearSamples();
     rendererRef.current?.clearTrace();
+    rendererRef.current?.resetGoldenPhrases();
 
     const applyScore = async (loaded: SongScore) => {
       if (cancelled) return;
@@ -998,14 +1155,6 @@ export function StageView(props: StageViewProps) {
     };
   }, [finishRun, recordLivePitchSample]);
 
-  const nextSundaySong = useMemo(() => {
-    if (!serviceSet || serviceSet.songs.length === 0) return null;
-    const ordered = [...serviceSet.songs].sort((a, b) => a.sort_order - b.sort_order);
-    const idx = ordered.findIndex((s) => s.song_slug === slug);
-    if (idx === -1 || idx + 1 >= ordered.length) return null;
-    return ordered[idx + 1] ?? null;
-  }, [serviceSet, slug]);
-
   const sectionPills = useMemo(() => {
     if (!score) return [];
     const pills: { label: string; startBeat: number; phraseIndex: number }[] = [];
@@ -1034,6 +1183,9 @@ export function StageView(props: StageViewProps) {
     if (snap.status === "playing" || snap.status === "counting-in") {
       engine.pause();
       return;
+    }
+    if (snap.status === "stopped") {
+      rendererRef.current?.resetGoldenPhrases();
     }
     await engine.play();
     if (
@@ -1072,6 +1224,7 @@ export function StageView(props: StageViewProps) {
     simulatedSamplesRef.current = [];
     pitchTrackerRef.current?.clearSamples();
     rendererRef.current?.clearTrace();
+    rendererRef.current?.resetGoldenPhrases();
     if (!loop) {
       const firstVerse = scoreRef.current?.verses[0]?.verse_number ?? 1;
       setActiveVerseNumber(firstVerse);
@@ -1136,41 +1289,116 @@ export function StageView(props: StageViewProps) {
     songPickerOpen,
   ]);
 
-  const handleJumpToPhrase = (phraseIdx: number, startLoopAndPlay = false) => {
-    if (!score) return;
-    const phrase = score.phrases[phraseIdx] ?? score.phrases[0];
-    if (!phrase) return;
-    setActivePhraseIndex(phrase.index);
+  const handleJumpToPhrase = useCallback(
+    (phraseIdx: number, startLoopAndPlay = false) => {
+      const currentScore = scoreRef.current;
+      if (!currentScore) return;
+      const phrase =
+        currentScore.phrases.find((p) => p.index === phraseIdx) ??
+        currentScore.phrases[phraseIdx] ??
+        currentScore.phrases[0];
+      if (!phrase) return;
+      setActivePhraseIndex(phrase.index);
+      rendererRef.current?.clearTrace();
+
+      if (startLoopAndPlay) {
+        const nextLoop: LoopRange = {
+          startBeat: phrase.start_beat,
+          endBeat: phrase.end_beat,
+          phraseIndex: phrase.index,
+        };
+        setLoop(nextLoop);
+        setRecap(null);
+        simulatedSamplesRef.current = [];
+        pitchTrackerRef.current?.clearSamples();
+        rendererRef.current?.resetGoldenPhrases();
+        audioEngineRef.current?.updateConfig({ loop: nextLoop });
+        audioEngineRef.current?.stop();
+        setDisplayBeat(phrase.start_beat);
+        void audioEngineRef.current?.play(phrase.start_beat);
+        return;
+      }
+
+      if (liveRefs.current.loop !== null) {
+        const nextLoop: LoopRange = {
+          startBeat: phrase.start_beat,
+          endBeat: phrase.end_beat,
+          phraseIndex: phrase.index,
+        };
+        setLoop(nextLoop);
+        audioEngineRef.current?.updateConfig({ loop: nextLoop });
+      }
+      handleSeekBeat(phrase.start_beat);
+    },
+    [handleSeekBeat],
+  );
+
+  const startFreshRun = useCallback(() => {
+    setRecap(null);
+    setLoop(null);
+    const firstVerse = scoreRef.current?.verses[0]?.verse_number ?? 1;
+    setActiveVerseNumber(firstVerse);
+    audioEngineRef.current?.setActiveVerse(firstVerse);
+    audioEngineRef.current?.updateConfig({ loop: null });
+    simulatedSamplesRef.current = [];
+    pitchTrackerRef.current?.clearSamples();
     rendererRef.current?.clearTrace();
+    rendererRef.current?.resetGoldenPhrases();
+    setDisplayBeat(0);
+    void audioEngineRef.current?.play(0);
+  }, []);
 
-    if (startLoopAndPlay) {
-      const nextLoop: LoopRange = {
-        startBeat: phrase.start_beat,
-        endBeat: phrase.end_beat,
-        phraseIndex: phrase.index,
-      };
-      setLoop(nextLoop);
-      setRecap(null);
-      simulatedSamplesRef.current = [];
-      pitchTrackerRef.current?.clearSamples();
-      audioEngineRef.current?.updateConfig({ loop: nextLoop });
-      audioEngineRef.current?.stop();
-      setDisplayBeat(phrase.start_beat);
-      void audioEngineRef.current?.play(phrase.start_beat);
-      return;
-    }
-
-    if (loop !== null) {
-      const nextLoop: LoopRange = {
-        startBeat: phrase.start_beat,
-        endBeat: phrase.end_beat,
-        phraseIndex: phrase.index,
-      };
-      setLoop(nextLoop);
-      audioEngineRef.current?.updateConfig({ loop: nextLoop });
-    }
-    handleSeekBeat(phrase.start_beat);
-  };
+  const handleExecuteNextStep = useCallback(
+    (step: NextStepSuggestion) => {
+      switch (step.kind) {
+        case "practice-phrase": {
+          if (step.nextTempo !== undefined) {
+            setTempoScale(step.nextTempo);
+            session.updatePrefs({ tempoScale: step.nextTempo });
+            audioEngineRef.current?.updateConfig({ tempoScale: step.nextTempo });
+          }
+          if (step.nextScaffold !== undefined) {
+            setScaffoldMode(step.nextScaffold);
+            session.updatePrefs({ scaffoldMode: step.nextScaffold });
+            audioEngineRef.current?.updateConfig({ scaffoldMode: step.nextScaffold });
+          }
+          handleJumpToPhrase(step.phraseIndex ?? 0, true);
+          return;
+        }
+        case "step-up-scaffold": {
+          if (step.nextScaffold !== undefined) {
+            setScaffoldMode(step.nextScaffold);
+            session.updatePrefs({ scaffoldMode: step.nextScaffold });
+            audioEngineRef.current?.updateConfig({ scaffoldMode: step.nextScaffold });
+          }
+          startFreshRun();
+          return;
+        }
+        case "step-up-tempo": {
+          if (step.nextTempo !== undefined) {
+            setTempoScale(step.nextTempo);
+            session.updatePrefs({ tempoScale: step.nextTempo });
+            audioEngineRef.current?.updateConfig({ tempoScale: step.nextTempo });
+          }
+          startFreshRun();
+          return;
+        }
+        case "next-song": {
+          setRecap(null);
+          const targetSlug = step.nextSongSlug ?? liveRefs.current.nextSundaySong?.song_slug;
+          if (targetSlug) {
+            props.onSwitchSong(targetSlug);
+          }
+          return;
+        }
+        case "sing-again": {
+          startFreshRun();
+          return;
+        }
+      }
+    },
+    [handleJumpToPhrase, props.onSwitchSong, session, startFreshRun],
+  );
 
   const handleToggleMic = async () => {
     const tracker = pitchTrackerRef.current;
@@ -1193,6 +1421,7 @@ export function StageView(props: StageViewProps) {
     simulatedSamplesRef.current = [];
     pitchTrackerRef.current?.clearSamples();
     rendererRef.current?.clearTrace();
+    rendererRef.current?.resetGoldenPhrases();
     audioEngineRef.current?.updateConfig({ myPart: part });
     void session.setPreferredPart(part);
   };
@@ -1428,7 +1657,11 @@ export function StageView(props: StageViewProps) {
               data-testid="live-voice-companion"
               style={{
                 borderColor:
-                  effectiveCompanionMood === "in-pocket" ? "var(--sage)" : myPartTokens.border,
+                  effectiveCompanionMood === "radiant"
+                    ? "var(--brass)"
+                    : effectiveCompanionMood === "in-pocket"
+                      ? "var(--sage)"
+                      : myPartTokens.border,
                 color: myPartTokens.main,
               }}
             >
@@ -1658,23 +1891,12 @@ export function StageView(props: StageViewProps) {
         nextSundaySong={nextSundaySong}
         onPracticeWeakestPhrase={(idx) => handleJumpToPhrase(idx, true)}
         onPracticePhrase={(idx) => handleJumpToPhrase(idx, true)}
-        onRunAgain={() => {
-          setRecap(null);
-          setLoop(null);
-          const firstVerse = score?.verses[0]?.verse_number ?? 1;
-          setActiveVerseNumber(firstVerse);
-          audioEngineRef.current?.setActiveVerse(firstVerse);
-          audioEngineRef.current?.updateConfig({ loop: null });
-          simulatedSamplesRef.current = [];
-          pitchTrackerRef.current?.clearSamples();
-          rendererRef.current?.clearTrace();
-          setDisplayBeat(0);
-          void audioEngineRef.current?.play(0);
-        }}
+        onRunAgain={startFreshRun}
         onNextSundaySong={(nextSlug) => {
           setRecap(null);
           props.onSwitchSong(nextSlug);
         }}
+        onExecuteNextStep={handleExecuteNextStep}
         onClose={() => setRecap(null)}
       />
     </main>

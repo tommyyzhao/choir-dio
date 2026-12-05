@@ -844,6 +844,7 @@ export class WebAudioEngine implements AudioEngine {
   private masterGain: GainNode | null = null;
   private busInput: AudioNode | null = null;
   private reverbSendGain: GainNode | null = null;
+  private cadenceBus: GainNode | null = null;
   private partGains: Record<PartName, GainNode> | null = null;
   private loopbackDest: MediaStreamAudioDestinationNode | null = null;
   private loopbackStream: MediaStream | null = null;
@@ -1309,6 +1310,88 @@ export class WebAudioEngine implements AudioEngine {
     }
   }
 
+  /**
+   * Plays a soft, warm choral plagal "Amen" cadence (IV -> I, ~1.2s) on the Salamander piano
+   * routed through the sanctuary reverb send. Strictly call after playback stops and mic is off.
+   * Safe no-op if the AudioContext is not initialized/unlocked or muted; never throws.
+   */
+  playVictoryCadence(tonicPc?: number, mode?: string): void {
+    try {
+      if (this.disposed) return;
+      const ctx = this.audioCtx;
+      if (ctx?.state !== "running") return;
+      if (!this.masterGain || this.masterGain.gain.value <= 0.001) return;
+      const allPartsMuted = PART_NAMES.every((part) => !this.config.audibleParts[part]);
+      if (allPartsMuted) return;
+
+      const dryDest = this.busInput ?? this.masterGain;
+      if (!dryDest) return;
+      let dest: AudioNode = dryDest;
+      if (this.reverbSendGain) {
+        if (!this.cadenceBus) {
+          const bus = ctx.createGain();
+          bus.gain.setValueAtTime(1, ctx.currentTime);
+          bus.connect(dryDest);
+          bus.connect(this.reverbSendGain);
+          this.cadenceBus = bus;
+        }
+        dest = this.cadenceBus;
+      }
+
+      const rawTonic =
+        tonicPc !== undefined && Number.isFinite(tonicPc)
+          ? Math.round(tonicPc)
+          : (this.prepared?.score.key_tonic_pc ?? 0);
+      const tonic = ((rawTonic % 12) + 12) % 12;
+      const resolvedMode = (mode ?? this.prepared?.score.mode ?? "major").toLowerCase();
+      const isMinor =
+        resolvedMode === "minor" || resolvedMode === "aeolian" || resolvedMode === "phrygian";
+
+      // Center tonic in E3..Eb4 (MIDI 52..63) so bass stays >= E2 (40) and soprano <= C5 (72).
+      const tonicMidi = 52 + ((tonic - 4 + 12) % 12);
+      const ivChord = [tonicMidi - 7, tonicMidi, tonicMidi + (isMinor ? 8 : 9)];
+      const iChord = [tonicMidi - 12, tonicMidi, tonicMidi + 4, tonicMidi + 7];
+
+      const t0 = ctx.currentTime + 0.02;
+      const rollSec = 0.035;
+
+      for (let idx = 0; idx < ivChord.length; idx++) {
+        const midi = ivChord[idx] as number;
+        const offset = idx * rollSec;
+        triggerMusicalNote({
+          context: ctx,
+          destination: dest,
+          bank: this.sampleBank,
+          timbre: "piano",
+          midi,
+          startTimeSec: t0 + offset,
+          durationSec: 0.48 - offset,
+          gain: idx === ivChord.length - 1 ? 0.35 : 0.3 + idx * 0.02,
+          registerStopHandle: (stopFn) => this.trackStopHandle(stopFn),
+        });
+      }
+
+      const t1 = t0 + 0.48;
+      for (let idx = 0; idx < iChord.length; idx++) {
+        const midi = iChord[idx] as number;
+        const offset = idx * rollSec;
+        triggerMusicalNote({
+          context: ctx,
+          destination: dest,
+          bank: this.sampleBank,
+          timbre: "piano",
+          midi,
+          startTimeSec: t1 + offset,
+          durationSec: 0.72 - offset,
+          gain: idx === iChord.length - 1 ? 0.35 : 0.3 + idx * 0.015,
+          registerStopHandle: (stopFn) => this.trackStopHandle(stopFn),
+        });
+      }
+    } catch {
+      // Safe no-op: victory cadence must never disrupt recap flow.
+    }
+  }
+
   /** Computes the exact score beat at an arbitrary AudioContext timestamp (for latency compensation). */
   beatAtContextTime(contextTimeSec: number): number {
     const beatsPerSec = this.effectiveBpm() / 60;
@@ -1531,6 +1614,7 @@ export class WebAudioEngine implements AudioEngine {
       this.masterGain = null;
       this.busInput = null;
       this.reverbSendGain = null;
+      this.cadenceBus = null;
       this.partGains = null;
     }
   }

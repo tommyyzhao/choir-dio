@@ -1,5 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "preact/hooks";
-import type { HomePulse, PartName, ServiceSet, SongSummary } from "../../shared/baml.js";
+import {
+  type HomePulse,
+  PART_NAMES,
+  type PartName,
+  type ServiceSet,
+  type SongSummary,
+} from "../../shared/baml.js";
 import { buildEmptyPulse, ClientSession, type ClientSessionSnapshot } from "../state/session.js";
 import {
   type DesignStyleSpec,
@@ -24,6 +30,61 @@ function parseLocationRoute(pathname: string): AppRoute {
   return { kind: "home" };
 }
 
+function formatPulseDisplayText(
+  serviceLabel: string,
+  total: number,
+  counts: Map<PartName, number>,
+): string {
+  const partsText = PART_NAMES.map((part) => `${part} ${counts.get(part) ?? 0}`).join(" · ");
+  return `${total} parts rehearsed for ${serviceLabel} · ${partsText}`;
+}
+
+function incrementPulseForPart(prev: HomePulse, part: PartName): HomePulse {
+  const counts = new Map<PartName, number>();
+  for (const item of prev.by_part) {
+    counts.set(item.part, Math.max(0, item.count));
+  }
+  counts.set(part, (counts.get(part) ?? 0) + 1);
+  const byPart = PART_NAMES.map((p) => ({ part: p, count: counts.get(p) ?? 0 }));
+  const total = byPart.reduce((sum, entry) => sum + entry.count, 0);
+  return {
+    ...prev,
+    total_parts_rehearsed: Math.max(prev.total_parts_rehearsed + 1, total),
+    by_part: byPart,
+    display_text: formatPulseDisplayText(prev.service_label, total, counts),
+  };
+}
+
+function mergeOptimisticPulse(
+  serverPulse: HomePulse,
+  prev: HomePulse,
+  hasOptimistic: boolean,
+): HomePulse {
+  if (!hasOptimistic || serverPulse.service_slug !== prev.service_slug) {
+    return serverPulse;
+  }
+  const serverMap = new Map<PartName, number>();
+  for (const item of serverPulse.by_part) {
+    serverMap.set(item.part, Math.max(0, item.count));
+  }
+  const prevMap = new Map<PartName, number>();
+  for (const item of prev.by_part) {
+    prevMap.set(item.part, Math.max(0, item.count));
+  }
+  const mergedCounts = new Map<PartName, number>();
+  for (const part of PART_NAMES) {
+    mergedCounts.set(part, Math.max(serverMap.get(part) ?? 0, prevMap.get(part) ?? 0));
+  }
+  const byPart = PART_NAMES.map((part) => ({ part, count: mergedCounts.get(part) ?? 0 }));
+  const total = byPart.reduce((sum, entry) => sum + entry.count, 0);
+  return {
+    ...serverPulse,
+    total_parts_rehearsed: Math.max(serverPulse.total_parts_rehearsed, total),
+    by_part: byPart,
+    display_text: formatPulseDisplayText(serverPulse.service_label, total, mergedCounts),
+  };
+}
+
 export function App() {
   const session = useMemo(() => new ClientSession(), []);
   const [snapshot, setSnapshot] = useState<ClientSessionSnapshot>(() => session.getSnapshot());
@@ -31,11 +92,13 @@ export function App() {
   const [route, setRoute] = useState<AppRoute>(() => parseLocationRoute(window.location.pathname));
   const [serviceSet, setServiceSet] = useState<ServiceSet | null>(null);
   const [pulse, setPulse] = useState<HomePulse>(() => buildEmptyPulse());
+  const [lastRehearsedPart, setLastRehearsedPart] = useState<PartName | null>(null);
   const [archiveSongs, setArchiveSongs] = useState<SongSummary[]>([]);
   const [homeLoading, setHomeLoading] = useState(true);
   const [homeError, setHomeError] = useState<string | null>(null);
   const auraReactiveRef = useRef(createInitialAuraReactiveState());
   const hasLoadedHomeRef = useRef(false);
+  const hasOptimisticPulseRef = useRef(false);
 
   useEffect(() => {
     return session.subscribe(() => {
@@ -61,7 +124,7 @@ export function App() {
       ]);
       hasLoadedHomeRef.current = true;
       setServiceSet(homeRes.service_set);
-      setPulse(homeRes.pulse);
+      setPulse((prev) => mergeOptimisticPulse(homeRes.pulse, prev, hasOptimisticPulseRef.current));
       if (songsRes.songs.length > 0) {
         setArchiveSongs(songsRes.songs);
       } else if (homeRes.service_set) {
@@ -122,6 +185,12 @@ export function App() {
     [session],
   );
 
+  const handleRunCompleted = useCallback((part: PartName) => {
+    hasOptimisticPulseRef.current = true;
+    setLastRehearsedPart(part);
+    setPulse((prev) => incrementPulseForPart(prev, part));
+  }, []);
+
   const routeKey = route.kind === "stage" ? `stage:${route.slug}` : route.kind;
 
   return (
@@ -144,6 +213,7 @@ export function App() {
             auraReactiveRef={auraReactiveRef}
             onBack={navigateHome}
             onSwitchSong={(nextSlug) => navigateSong(nextSlug)}
+            onRunCompleted={handleRunCompleted}
           />
         </div>
       ) : (
@@ -154,6 +224,8 @@ export function App() {
             designStyle={designStyle}
             serviceSet={serviceSet}
             pulse={pulse}
+            mastery={snapshot.mastery}
+            lastRehearsedPart={lastRehearsedPart}
             initialArchiveSongs={archiveSongs}
             loading={homeLoading}
             error={homeError}

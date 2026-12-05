@@ -7,10 +7,13 @@ import {
   type SongScore,
   type SongSummary,
 } from "../../shared/baml.js";
+import type { MasteryRecord } from "../state/insights.js";
 import { bestKey, type ClientSession, type ClientSessionSnapshot } from "../state/session.js";
 import { getPartColors } from "../theme/palettes.js";
 import { type DesignStyleSpec, toggleDesignTone } from "../theme/styles.js";
 import { LiquidPartPicker } from "./LiquidPartPicker.js";
+import { MedalBadge } from "./MedalBadge.js";
+import { RoseWindow } from "./RoseWindow.js";
 import { SheetMusicThumbnail } from "./SheetMusicView.js";
 import { IconMoon, IconSearch, IconSun, VoiceIcon } from "./VoiceIcons.js";
 
@@ -20,6 +23,8 @@ export interface HomeViewProps {
   designStyle: DesignStyleSpec;
   serviceSet: ServiceSet | null;
   pulse: HomePulse;
+  mastery?: Record<string, MasteryRecord>;
+  lastRehearsedPart?: PartName | null;
   initialArchiveSongs: SongSummary[];
   loading: boolean;
   error: string | null;
@@ -256,6 +261,8 @@ export function HomeView(props: HomeViewProps) {
   }, [orderedSundaySongs, filteredArchive, session]);
 
   const selectedPart = snapshot.preferredPart;
+  const selectedPartTokens = getPartColors(selectedPart, palette);
+  const masteryMap = props.mastery ?? snapshot.mastery;
   const totalPulse = Math.max(0, pulse.total_parts_rehearsed);
 
   const pulseByPart = useMemo(() => {
@@ -269,15 +276,6 @@ export function HomeView(props: HomeViewProps) {
       tokens: getPartColors(part, palette),
     }));
   }, [pulse.by_part, palette]);
-
-  const activeSectionsCount = useMemo(
-    () => pulseByPart.filter((entry) => entry.count > 0).length,
-    [pulseByPart],
-  );
-  const maxPartPulseCount = useMemo(
-    () => Math.max(1, ...pulseByPart.map((entry) => entry.count)),
-    [pulseByPart],
-  );
 
   return (
     <main class="home-shell">
@@ -407,48 +405,31 @@ export function HomeView(props: HomeViewProps) {
               onMouseLeave={handlePulseMouseLeave}
             >
               <div class="pulse-popover-head">
-                <div>
-                  <div class="pulse-popover-title">Choir Practice Pulse</div>
-                  <div class="pulse-popover-sub">
-                    {activeSectionsCount} of 4 sections active
-                    {serviceSet ? ` · ${serviceSet.label}` : ""}
-                  </div>
-                </div>
-                <span class="pulse-popover-total">
-                  {totalPulse} {totalPulse === 1 ? "run" : "runs"}
-                </span>
+                <div class="pulse-popover-title">Choir Practice Pulse</div>
               </div>
 
-              <div class="pulse-popover-rows">
+              <RoseWindow
+                pulse={pulse}
+                palette={palette}
+                highlightPart={props.lastRehearsedPart ?? null}
+                size={136}
+                showLegend={false}
+              />
+
+              <div class="pulse-popover-sections">
                 {pulseByPart.map(({ part, count, tokens }) => {
-                  const pct =
-                    count > 0 ? Math.max(8, Math.round((count / maxPartPulseCount) * 100)) : 0;
                   const isMine = part === selectedPart;
                   return (
                     <div
                       key={part}
-                      class={`pulse-popover-row ${isMine ? "pulse-popover-row-mine" : ""}`}
+                      class={`pulse-popover-chip ${isMine ? "pulse-popover-row-mine" : ""}`}
+                      style={isMine ? { background: tokens.soft } : undefined}
                     >
                       <span class="pulse-popover-icon" style={{ color: tokens.main }}>
-                        <VoiceIcon family={designStyle.iconFamily} part={part} size={22} />
+                        <VoiceIcon family={designStyle.iconFamily} part={part} size={18} />
                       </span>
-                      <div class="pulse-popover-row-body">
-                        <div class="pulse-popover-row-meta">
-                          <span class="pulse-popover-part">
-                            {part}
-                            {isMine && <span class="pulse-popover-you">You</span>}
-                          </span>
-                          <span class="pulse-popover-count">
-                            {count} {count === 1 ? "run" : "runs"}
-                          </span>
-                        </div>
-                        <div class="pulse-popover-track" aria-hidden="true">
-                          <span
-                            class="pulse-popover-fill"
-                            style={{ width: `${pct}%`, background: tokens.main }}
-                          />
-                        </div>
-                      </div>
+                      <span class="pulse-popover-part">{part}</span>
+                      <span class="pulse-popover-count">{count}</span>
                     </div>
                   );
                 })}
@@ -467,7 +448,9 @@ export function HomeView(props: HomeViewProps) {
               const summary = entry.song;
               const title = summary?.title ?? entry.song_slug;
               const subtitle = [summary?.tune_name, summary?.composer].filter(Boolean).join(" · ");
-              const best = snapshot.personalBests[bestKey(entry.song_slug, selectedPart)];
+              const partKey = bestKey(entry.song_slug, selectedPart);
+              const best = snapshot.personalBests[partKey];
+              const medalTier = masteryMap[partKey]?.tier ?? 0;
               const previewScore = loadedScores[entry.song_slug] ?? null;
               const roleLabel = entry.liturgical_role?.trim();
               const showRole = Boolean(roleLabel && roleLabel.toLowerCase() !== "hymn");
@@ -477,8 +460,7 @@ export function HomeView(props: HomeViewProps) {
                   key={`${entry.sort_order}-${entry.song_slug}`}
                   class="song-card song-card-sunday"
                   style={{
-                    borderLeftColor: getPartColors(selectedPart, palette).main,
-                    "--card-glow": getPartColors(selectedPart, palette).glow,
+                    "--card-glow": selectedPartTokens.glow,
                   }}
                   data-testid={`sunday-song-${entry.song_slug}`}
                 >
@@ -492,10 +474,21 @@ export function HomeView(props: HomeViewProps) {
                       <span class="song-title">{title}</span>
                       {subtitle && <span class="song-subtitle">{subtitle}</span>}
                     </button>
-                    {best !== undefined && (
-                      <span class="best-badge" title="Personal best">
-                        {Math.round(best)}%
-                      </span>
+                    {(medalTier >= 1 || best !== undefined) && (
+                      <div class="song-card-badges">
+                        {medalTier >= 1 && (
+                          <MedalBadge
+                            size="card"
+                            tier={medalTier}
+                            accentColor={selectedPartTokens.main}
+                          />
+                        )}
+                        {best !== undefined && (
+                          <span class="best-badge" title="Personal best">
+                            {Math.round(best)}%
+                          </span>
+                        )}
+                      </div>
                     )}
                   </div>
 
@@ -549,7 +542,9 @@ export function HomeView(props: HomeViewProps) {
           <div class="song-list" data-testid="archive-song-list">
             {filteredArchive.map((song) => {
               const subtitle = [song.tune_name, song.composer].filter(Boolean).join(" · ");
-              const best = snapshot.personalBests[bestKey(song.slug, selectedPart)];
+              const partKey = bestKey(song.slug, selectedPart);
+              const best = snapshot.personalBests[partKey];
+              const medalTier = masteryMap[partKey]?.tier ?? 0;
               const previewScore = loadedScores[song.slug] ?? null;
 
               return (
@@ -567,7 +562,22 @@ export function HomeView(props: HomeViewProps) {
                       <span class="song-title">{song.title}</span>
                       {subtitle && <span class="song-subtitle">{subtitle}</span>}
                     </button>
-                    {best !== undefined && <span class="best-badge">{Math.round(best)}%</span>}
+                    {(medalTier >= 1 || best !== undefined) && (
+                      <div class="song-card-badges">
+                        {medalTier >= 1 && (
+                          <MedalBadge
+                            size="card"
+                            tier={medalTier}
+                            accentColor={selectedPartTokens.main}
+                          />
+                        )}
+                        {best !== undefined && (
+                          <span class="best-badge" title="Personal best">
+                            {Math.round(best)}%
+                          </span>
+                        )}
+                      </div>
+                    )}
                   </div>
 
                   <button

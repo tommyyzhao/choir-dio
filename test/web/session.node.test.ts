@@ -81,7 +81,8 @@ describe("ClientSession persistence, offline recap, and account claim", () => {
 
     expect(recap.accuracy_pct).toBe(70);
     expect(recap.weakest_phrase_idx).toBe(1);
-    expect(recap.is_new_personal_best).toBe(true);
+    expect(recap.is_new_personal_best).toBe(false);
+    expect(recap.summary_line).toBe("70% · First run");
 
     // Second instance reading same storage restores anon_client_id, part, best, and pending anon runs
     const session2 = new ClientSession({ storage, fetchFn: offlineFetch });

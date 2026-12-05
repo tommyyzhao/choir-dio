@@ -32,6 +32,15 @@ const MIN_FULL_SATB_SPAN_SEMITONES = 16;
 const DEFAULT_SNAP_THRESHOLD_BEATS = 0.45;
 const DRAG_ACTIVATION_PX = 4;
 
+// Sunlit-gold accents for completed Golden Phrases & sustained-streak motes (zero per-frame alloc)
+const GOLD_FILL_LIGHT = "#D99B26";
+const GOLD_FILL_DARK = "#F5C96B";
+const GOLD_STROKE_LIGHT = "#B87E14";
+const GOLD_STROKE_DARK = "#FFD97D";
+const GOLD_BURST_OFFSET_X = new Float32Array([-12, 10, -6, 14, -15, 6, -3, 12]);
+const GOLD_BURST_OFFSET_Y = new Float32Array([-22, -16, -6, 4, 14, 22, -26, 12]);
+const GOLD_BURST_SIZES = new Float32Array([3.8, 3.2, 4.2, 3.4, 3.6, 3.0, 3.5, 4.0]);
+
 // Choirdio sanctuary palette
 export const PALETTE = {
   parchment: "#F7F8FA",
@@ -625,10 +634,11 @@ export class PitchRollRenderer {
   private latestRmsTimeSec = -1;
   private latestIsBleedUncertain = false;
 
-  // Pre-allocated zero-GC celebration mote pool (in-pocket sparkles)
+  // Pre-allocated zero-GC celebration mote pool (in-pocket sparkles & golden phrase bursts)
   private static readonly MOTE_CAPACITY = 48;
   private readonly moteBeat = new Float64Array(PitchRollRenderer.MOTE_CAPACITY);
   private readonly moteMidi = new Float32Array(PitchRollRenderer.MOTE_CAPACITY);
+  private readonly moteOffsetX = new Float32Array(PitchRollRenderer.MOTE_CAPACITY);
   private readonly moteOffsetY = new Float32Array(PitchRollRenderer.MOTE_CAPACITY);
   private readonly moteAge = new Float32Array(PitchRollRenderer.MOTE_CAPACITY).fill(-1);
   private readonly moteSize = new Float32Array(PitchRollRenderer.MOTE_CAPACITY);
@@ -636,6 +646,11 @@ export class PitchRollRenderer {
   private moteHead = 0;
   private lastMoteEmitBeat = Number.NEGATIVE_INFINITY;
   private lastRenderTimeSec = 0;
+  private lastInPocketStreakSec = 0;
+  private lastReducedMotion = false;
+
+  // Pre-allocated Golden Phrase flags (resized cleanly on setScore, zero per-frame alloc)
+  private goldenPhrases = new Uint8Array(0);
 
   // Pre-allocated grid scratch buffers
   private readonly diatonicPcMask = new Uint8Array(12);
@@ -667,11 +682,30 @@ export class PitchRollRenderer {
     this.ctx = ctx;
     this.onSeek = options.onSeek;
     this.onScrubStateChange = options.onScrubStateChange;
+    try {
+      if (typeof window !== "undefined" && typeof window.matchMedia === "function") {
+        this.lastReducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      }
+    } catch {
+      // Ignore matchMedia failures in non-DOM test environments.
+    }
   }
 
   setScore(score: SongScore | null): void {
     this.prepared = score ? prepareScore(score) : null;
     this.hasZoomTarget = false;
+    let phraseCapacity = score ? score.phrases.length : 0;
+    if (score) {
+      for (let i = 0; i < score.phrases.length; i++) {
+        const idx = score.phrases[i]?.index ?? i;
+        if (idx + 1 > phraseCapacity) phraseCapacity = idx + 1;
+      }
+    }
+    if (this.goldenPhrases.length !== phraseCapacity) {
+      this.goldenPhrases = new Uint8Array(phraseCapacity);
+    } else {
+      this.goldenPhrases.fill(0);
+    }
     this.clearTrace();
     for (let p = 0; p < 12; p++) {
       this.diatonicPcMask[p] = 0;
@@ -685,6 +719,65 @@ export class PitchRollRenderer {
         }
       }
     }
+  }
+
+  resetGoldenPhrases(): void {
+    this.goldenPhrases.fill(0);
+  }
+
+  isPhraseGolden(phraseIndex: number): boolean {
+    return (
+      phraseIndex >= 0 &&
+      phraseIndex < this.goldenPhrases.length &&
+      this.goldenPhrases[phraseIndex] === 1
+    );
+  }
+
+  markPhraseGolden(phraseIndex: number): void {
+    if (phraseIndex < 0 || phraseIndex >= this.goldenPhrases.length) return;
+    if (this.goldenPhrases[phraseIndex] === 1) return;
+    this.goldenPhrases[phraseIndex] = 1;
+
+    if (this.lastReducedMotion) return;
+    const centerMidi = (this.currentMinMidi + this.currentMaxMidi) * 0.5;
+    const centerBeat = this.lastRenderedBeat;
+    for (let k = 0; k < GOLD_BURST_OFFSET_X.length; k++) {
+      const mIdx = this.moteHead;
+      this.moteBeat[mIdx] = centerBeat;
+      this.moteMidi[mIdx] = centerMidi;
+      this.moteOffsetX[mIdx] = GOLD_BURST_OFFSET_X[k] ?? 0;
+      this.moteOffsetY[mIdx] = GOLD_BURST_OFFSET_Y[k] ?? 0;
+      this.moteAge[mIdx] = 0;
+      this.moteSize[mIdx] = GOLD_BURST_SIZES[k] ?? 3.6;
+      this.moteWarm[mIdx] = 3;
+      this.moteHead = (mIdx + 1) % PitchRollRenderer.MOTE_CAPACITY;
+    }
+  }
+
+  getPhraseHitRatio(phraseIndex: number, part?: PartName): number {
+    const prepared = this.prepared;
+    if (!prepared) return 0;
+    const activePart = part ?? this.lastMyPart;
+    const partNotes = getPartNotes(prepared.score, activePart);
+    const hitEnds = prepared.partNoteHitEndBeats[activePart];
+    let totalBeats = 0;
+    let hitBeats = 0;
+    for (let i = 0; i < partNotes.length; i++) {
+      const note = partNotes[i];
+      if (!note || note.phrase_index !== phraseIndex) continue;
+      const dur = note.duration_beat;
+      if (dur <= 0) continue;
+      totalBeats += dur;
+      const hitEnd = hitEnds[i] ?? -1;
+      if (hitEnd > note.start_beat) {
+        const covered = Math.min(dur, hitEnd - note.start_beat);
+        if (covered > 0) {
+          hitBeats += covered;
+        }
+      }
+    }
+    if (totalBeats <= 0) return 0;
+    return Math.max(0, Math.min(1, hitBeats / totalBeats));
   }
 
   resize(cssWidth: number, cssHeight: number, devicePixelRatio = 1): void {
@@ -706,6 +799,8 @@ export class PitchRollRenderer {
     this.traceCount = 0;
     this.lastPushedBeat = Number.NEGATIVE_INFINITY;
     this.lastMoteEmitBeat = Number.NEGATIVE_INFINITY;
+    this.lastInPocketStreakSec = 0;
+    this.moteOffsetX.fill(0);
     this.moteAge.fill(-1);
     this.latestRawMidi = Number.NaN;
     this.latestDisplayMidi = Number.NaN;
@@ -822,12 +917,15 @@ export class PitchRollRenderer {
       frame.beat - this.lastMoteEmitBeat >= 0.14
     ) {
       const mIdx = this.moteHead;
+      const streak = this.lastInPocketStreakSec;
+      const streakScale = 1 + Math.min(0.32, Math.max(0, (streak - 1) * 0.08));
       this.moteBeat[mIdx] = frame.beat;
       this.moteMidi[mIdx] = displayMidi;
+      this.moteOffsetX[mIdx] = 0;
       this.moteOffsetY[mIdx] = ((mIdx % 7) - 3) * 1.1;
       this.moteAge[mIdx] = 0;
-      this.moteSize[mIdx] = 2.2 + (mIdx % 3) * 0.75;
-      this.moteWarm[mIdx] = mIdx % 2;
+      this.moteSize[mIdx] = (2.2 + (mIdx % 3) * 0.75) * streakScale;
+      this.moteWarm[mIdx] = streak >= 4 ? 2 : streak >= 2 && mIdx % 3 === 0 ? 2 : mIdx % 2;
       this.moteHead = (mIdx + 1) % PitchRollRenderer.MOTE_CAPACITY;
       this.lastMoteEmitBeat = frame.beat;
     }
@@ -979,7 +1077,10 @@ export class PitchRollRenderer {
 
     const score = prepared.score;
     const scheme = state.palette ?? DEFAULT_PART_PALETTE;
-    const reducedMotion = Boolean(state.reducedMotion);
+    const reducedMotion = state.reducedMotion ?? this.lastReducedMotion;
+    this.lastReducedMotion = reducedMotion;
+    const inPocketStreakSec = state.inPocketStreakSec ?? 0;
+    this.lastInPocketStreakSec = inPocketStreakSec;
     const beat = this.isDragging ? this.scrubPreviewBeat : state.currentBeat;
     this.lastRenderedBeat = beat;
     this.lastMyPart = state.myPart;
@@ -1133,6 +1234,7 @@ export class PitchRollRenderer {
       minMidi,
       maxMidi,
       dt,
+      inPocketStreakSec,
       reducedMotion,
     );
 
@@ -1447,20 +1549,26 @@ export class PitchRollRenderer {
     ctx.textAlign = "left";
     ctx.textBaseline = "middle";
 
+    const goldStroke = theme.isDark ? GOLD_STROKE_DARK : GOLD_STROKE_LIGHT;
     for (let i = 0; i < starts.length; i++) {
       const startBeat = starts[i] ?? 0;
       if (startBeat < leftBeat - 4 || startBeat > rightBeat) continue;
       const x = nowX + (startBeat - beat) * pxPerBeat;
       const isActive = i === activePhraseIndex;
+      const phraseIdx = prepared.score.phrases[i]?.index ?? i;
+      const isGolden =
+        phraseIdx >= 0 &&
+        phraseIdx < this.goldenPhrases.length &&
+        this.goldenPhrases[phraseIdx] === 1;
 
-      ctx.strokeStyle = isActive ? theme.brass : theme.border;
-      ctx.lineWidth = isActive ? 1.5 : 1;
+      ctx.strokeStyle = isGolden ? goldStroke : isActive ? theme.brass : theme.border;
+      ctx.lineWidth = isActive || isGolden ? 1.5 : 1;
       ctx.beginPath();
       ctx.moveTo(x, 2);
       ctx.lineTo(x, TOP_MARKER_BAND - 2);
       ctx.stroke();
 
-      ctx.fillStyle = isActive ? theme.brass : theme.inkMuted;
+      ctx.fillStyle = isGolden ? goldStroke : isActive ? theme.brass : theme.inkMuted;
       ctx.fillText(labels[i] ?? "", x + 5, TOP_MARKER_BAND * 0.5);
     }
   }
@@ -1549,6 +1657,8 @@ export class PitchRollRenderer {
     const halfPocket = pocketHeight * 0.5;
     const radius = Math.min(8, halfPocket * 0.7);
     const colors = getPartColors(myPart, scheme);
+    const goldFill = theme.isDark ? GOLD_FILL_DARK : GOLD_FILL_LIGHT;
+    const goldStroke = theme.isDark ? GOLD_STROKE_DARK : GOLD_STROKE_LIGHT;
     const inPocketNow = livePitchZone === "in-pocket";
     const pulse = reducedMotion ? 0.45 : 0.5 + 0.5 * Math.sin(nowTimeSec * 4.5);
 
@@ -1564,12 +1674,17 @@ export class PitchRollRenderer {
       const cy = this.midiToScreenY(note.midi, stageTop, stageBottom, minMidi, maxMidi);
       const isDimmedAmen = note.start_beat >= dimAfterBeat - 1e-4;
       const isCurrent = !isDimmedAmen && beat >= note.start_beat && beat <= noteEnd;
+      const isGolden =
+        !isDimmedAmen &&
+        note.phrase_index >= 0 &&
+        note.phrase_index < this.goldenPhrases.length &&
+        this.goldenPhrases[note.phrase_index] === 1;
 
       if (isDimmedAmen) {
         ctx.globalAlpha = 0.42;
       }
 
-      // Soft fuzzy glow halo on currently sounding note ribbon
+      // Soft fuzzy glow halo on currently sounding note ribbon or gilded Golden Phrase ribbon
       if (isCurrent) {
         const pad = 4 + (inPocketNow ? 2.5 * pulse : 1.2 * pulse);
         drawRoundedBar(
@@ -1584,13 +1699,27 @@ export class PitchRollRenderer {
         ctx.fillStyle = inPocketNow ? theme.sage : colors.main;
         ctx.fill();
         ctx.globalAlpha = 1;
+      } else if (isGolden) {
+        const gPad = 2.5;
+        drawRoundedBar(
+          ctx,
+          x - gPad * 0.5,
+          cy - halfPocket - gPad,
+          w + gPad,
+          pocketHeight + gPad * 2,
+          radius + gPad,
+        );
+        ctx.globalAlpha = theme.isDark ? 0.22 : 0.16;
+        ctx.fillStyle = goldFill;
+        ctx.fill();
+        ctx.globalAlpha = 1;
       }
 
       drawRoundedBar(ctx, x, cy - halfPocket, w, pocketHeight, radius);
       ctx.fillStyle = isCurrent ? colors.ribbonActiveFill : colors.ribbonFill;
       ctx.fill();
 
-      // Yousician-style progressive sage fill for sung in-pocket portion of this note
+      // Yousician-style progressive fill for sung in-pocket portion (gilded gold for Golden Phrases)
       const hitEnd = hitEndBeats[i] ?? -1;
       if (!isDimmedAmen && hitEnd > note.start_beat + 0.01) {
         const ratio = Math.max(
@@ -1601,19 +1730,31 @@ export class PitchRollRenderer {
         ctx.save();
         drawRoundedBar(ctx, x, cy - halfPocket, w, pocketHeight, radius);
         ctx.clip();
-        ctx.globalAlpha = theme.isDark ? 0.42 : 0.34;
-        ctx.fillStyle = theme.sage;
+        ctx.globalAlpha = isGolden ? (theme.isDark ? 0.54 : 0.44) : theme.isDark ? 0.42 : 0.34;
+        ctx.fillStyle = isGolden ? goldFill : theme.sage;
         ctx.fillRect(x, cy - halfPocket, fillW, pocketHeight);
         ctx.restore();
       }
 
       drawRoundedBar(ctx, x, cy - halfPocket, w, pocketHeight, radius);
-      ctx.strokeStyle = isCurrent ? (inPocketNow ? theme.sage : theme.brass) : colors.ribbonStroke;
-      ctx.lineWidth = isCurrent ? (inPocketNow ? 2.1 : 1.85) : 1.25;
+      ctx.strokeStyle = isGolden
+        ? goldStroke
+        : isCurrent
+          ? inPocketNow
+            ? theme.sage
+            : theme.brass
+          : colors.ribbonStroke;
+      ctx.lineWidth = isCurrent ? (inPocketNow ? 2.1 : 1.85) : isGolden ? 1.75 : 1.25;
       ctx.stroke();
 
       // Exact target pitch center line inside the ±40¢ pocket
-      ctx.strokeStyle = isCurrent ? (inPocketNow ? theme.sage : theme.brass) : colors.ribbonCenter;
+      ctx.strokeStyle = isGolden
+        ? goldStroke
+        : isCurrent
+          ? inPocketNow
+            ? theme.sage
+            : theme.brass
+          : colors.ribbonCenter;
       ctx.lineWidth = 1.5;
       ctx.beginPath();
       ctx.moveTo(x + 2, cy);
@@ -1701,17 +1842,23 @@ export class PitchRollRenderer {
     minMidi: number,
     maxMidi: number,
     dt: number,
+    inPocketStreakSec: number,
     reducedMotion: boolean,
   ): void {
     const partColor = getPartColors(myPart, scheme).main;
+    const goldSoft = theme.isDark ? GOLD_FILL_DARK : GOLD_FILL_LIGHT;
+    const goldBright = theme.isDark ? GOLD_STROKE_DARK : GOLD_FILL_LIGHT;
+    const streakBoost = Math.min(0.22, Math.max(0, (inPocketStreakSec - 1.5) * 0.065));
 
-    // Gentle celebration motes drifting behind sung in-pocket moments (zero allocation)
+    // Gentle celebration motes drifting behind sung in-pocket moments & Golden Phrases (zero allocation)
     if (!reducedMotion) {
       for (let m = 0; m < PitchRollRenderer.MOTE_CAPACITY; m++) {
         const age = this.moteAge[m] ?? -1;
         if (age < 0) continue;
+        const warm = this.moteWarm[m] ?? 0;
+        const maxAge = warm === 3 ? 1.15 : 0.95;
         const nextAge = age + dt;
-        if (nextAge >= 0.95) {
+        if (nextAge >= maxAge) {
           this.moteAge[m] = -1;
           continue;
         }
@@ -1719,14 +1866,18 @@ export class PitchRollRenderer {
         const mb = this.moteBeat[m] ?? 0;
         const mm = this.moteMidi[m] ?? 60;
         if (mb < leftBeat - 0.5 || mb > beat + 0.1) continue;
-        const progress = nextAge / 0.95;
-        const mx = nowX + (mb - beat) * pxPerBeat;
+        const progress = nextAge / maxAge;
+        const mx =
+          nowX + (mb - beat) * pxPerBeat + (this.moteOffsetX[m] ?? 0) * (1 + progress * 0.9);
         const baseY = this.midiToScreenY(mm, stageTop, stageBottom, minMidi, maxMidi);
+        const rise = warm === 3 ? 24 : 18;
         const my =
-          baseY + (this.moteOffsetY[m] ?? 0) - progress * 18 + Math.sin(progress * 6.2 + m) * 2.5;
-        const mr = (this.moteSize[m] ?? 2.4) * (1 - progress * 0.45);
-        ctx.globalAlpha = 0.65 * (1 - progress);
-        ctx.fillStyle = this.moteWarm[m] === 1 ? theme.sage : partColor;
+          baseY + (this.moteOffsetY[m] ?? 0) - progress * rise + Math.sin(progress * 6.2 + m) * 2.5;
+        const mr =
+          (this.moteSize[m] ?? 2.4) * (warm === 3 ? 1 : 1 + streakBoost) * (1 - progress * 0.45);
+        ctx.globalAlpha = (warm === 3 ? 0.82 : warm === 2 ? 0.72 : 0.65) * (1 - progress);
+        ctx.fillStyle =
+          warm === 3 ? goldBright : warm === 2 ? goldSoft : warm === 1 ? theme.sage : partColor;
         ctx.beginPath();
         ctx.arc(mx, my, mr, 0, Math.PI * 2);
         ctx.fill();

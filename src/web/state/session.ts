@@ -28,12 +28,19 @@ import {
   type ScaffoldMode,
   type TimbreId,
 } from "../../shared/player-contracts.js";
+import {
+  type MasteryRecord,
+  type RunContext,
+  type RunInsights,
+  upgradeMasteryRecord,
+} from "./insights.js";
 
 const STORAGE_KEYS = {
   anonClientId: "choir_dio_anon_client_id",
   preferredPart: "choir_dio_preferred_part",
   anonRuns: "choir_dio_anon_runs",
   personalBests: "choir_dio_personal_bests",
+  mastery: "choir_dio_mastery_v1",
   stagePrefs: "choir_dio_stage_prefs",
   bleedHintDismissed: "choir_dio_bleed_hint_dismissed",
 } as const;
@@ -69,11 +76,16 @@ export interface ClientSessionSnapshot {
   user: UserProfile | null;
   authenticated: boolean;
   personalBests: Record<string, number>;
+  mastery: Record<string, MasteryRecord>;
   historyRuns: PracticeRunRecord[];
   anonRunsCount: number;
   prefs: StagePreferences;
   bleedHintDismissed: boolean;
 }
+
+export type RecapSummaryWithInsights = RecapSummary & {
+  insights?: RunInsights;
+};
 
 const DEFAULT_PREFS: StagePreferences = {
   timbre: "piano",
@@ -202,8 +214,7 @@ export function computeLocalRecap(
       : roundTenths(run.accuracy_pct ?? 0);
 
   const delta = previousBestPct !== null ? roundTenths(accuracy - previousBestPct) : null;
-  const isNewPb =
-    previousBestPct !== null ? accuracy > previousBestPct : totalVoiced > 0 || accuracy > 0;
+  const isNewPb = previousBestPct !== null && accuracy > previousBestPct;
 
   let weakest: PhraseScore | null = null;
   for (const ps of run.phrase_scores) {
@@ -226,7 +237,7 @@ export function computeLocalRecap(
   }
 
   const accInt = Math.round(accuracy);
-  let summaryLine = `${accInt}% (First recorded run)`;
+  let summaryLine = `${accInt}% · First run`;
   if (delta !== null) {
     const rounded = Math.round(delta);
     if (rounded > 0) {
@@ -267,6 +278,70 @@ export function buildEmptyPulse(
   };
 }
 
+function cloneMasteryRecord(record: MasteryRecord): MasteryRecord {
+  return {
+    ...record,
+    bestByRung: { ...record.bestByRung },
+  };
+}
+
+function cloneMasteryMap(map: Record<string, MasteryRecord>): Record<string, MasteryRecord> {
+  const out: Record<string, MasteryRecord> = {};
+  for (const [key, value] of Object.entries(map)) {
+    if (value) {
+      out[key] = cloneMasteryRecord(value);
+    }
+  }
+  return out;
+}
+
+function normalizeServerRecap(
+  serverRecap: RecapSummary,
+  localRecap: RecapSummary,
+  localPrevBest: number | null,
+): RecapSummary {
+  if (!serverRecap.mic_enabled) {
+    return serverRecap;
+  }
+  const serverPrev =
+    typeof serverRecap.previous_best_pct === "number" &&
+    Number.isFinite(serverRecap.previous_best_pct)
+      ? serverRecap.previous_best_pct
+      : null;
+  const effectivePrevBest =
+    localPrevBest !== null && serverPrev !== null
+      ? Math.max(localPrevBest, serverPrev)
+      : (localPrevBest ?? serverPrev);
+
+  const accuracy = roundTenths(serverRecap.accuracy_pct);
+  const accInt = Math.round(accuracy);
+  const delta = effectivePrevBest !== null ? roundTenths(accuracy - effectivePrevBest) : null;
+  const isNewPb = effectivePrevBest !== null && accuracy > effectivePrevBest;
+
+  let summaryLine = `${accInt}% · First run`;
+  if (delta !== null) {
+    const rounded = Math.round(delta);
+    if (rounded > 0) {
+      summaryLine = `${accInt}% (+${rounded}% personal best)`;
+    } else if (rounded < 0) {
+      summaryLine = `${accInt}% (${rounded}% vs best)`;
+    } else {
+      summaryLine = `${accInt}% (matched personal best)`;
+    }
+  }
+
+  return {
+    ...serverRecap,
+    accuracy_pct: accuracy,
+    previous_best_pct: effectivePrevBest,
+    personal_best_delta: delta,
+    is_new_personal_best: isNewPb,
+    phrase_scores:
+      serverRecap.phrase_scores.length > 0 ? serverRecap.phrase_scores : localRecap.phrase_scores,
+    summary_line: summaryLine,
+  };
+}
+
 /**
  * Deep client state & API module owning anonymous localStorage persistence,
  * account session/OTP/OAuth sync, anonymous run claiming, and song/run APIs.
@@ -284,6 +359,7 @@ export class ClientSession {
   private user: UserProfile | null = null;
   private authenticated = false;
   private personalBests: Record<string, number> = {};
+  private mastery: Record<string, MasteryRecord> = {};
   private historyRuns: PracticeRunRecord[] = [];
   private anonRuns: StoredAnonRun[] = [];
   private prefs: StagePreferences;
@@ -311,6 +387,11 @@ export class ClientSession {
 
     this.anonRuns = this.readJson<StoredAnonRun[]>(STORAGE_KEYS.anonRuns, []);
     this.personalBests = this.readJson<Record<string, number>>(STORAGE_KEYS.personalBests, {});
+    const storedMastery = this.readJson<Record<string, MasteryRecord>>(STORAGE_KEYS.mastery, {});
+    this.mastery =
+      storedMastery && typeof storedMastery === "object" && !Array.isArray(storedMastery)
+        ? storedMastery
+        : {};
     this.prefs = {
       ...DEFAULT_PREFS,
       ...this.readJson<Partial<StagePreferences>>(STORAGE_KEYS.stagePrefs, {}),
@@ -332,6 +413,7 @@ export class ClientSession {
       user: this.user,
       authenticated: this.authenticated,
       personalBests: { ...this.personalBests },
+      mastery: cloneMasteryMap(this.mastery),
       historyRuns: [...this.historyRuns],
       anonRunsCount: this.anonRuns.length,
       prefs: { ...this.prefs },
@@ -350,6 +432,36 @@ export class ClientSession {
   getPersonalBest(songSlug: string, part: PartName): number | null {
     const val = this.personalBests[bestKey(songSlug, part)];
     return typeof val === "number" && Number.isFinite(val) ? val : null;
+  }
+
+  getMastery(songSlug: string, part: PartName): MasteryRecord | null {
+    const record = this.mastery[bestKey(songSlug, part)];
+    return record ? cloneMasteryRecord(record) : null;
+  }
+
+  recordRunMastery(
+    songSlug: string,
+    part: PartName,
+    insights: RunInsights,
+    ctx: RunContext,
+    accuracyPct?: number,
+  ): MasteryRecord {
+    const key = bestKey(songSlug, part);
+    const existing = this.mastery[key] ?? null;
+    const updated = upgradeMasteryRecord(existing, insights, ctx, accuracyPct);
+    this.mastery[key] = updated;
+    this.safeSetItem(STORAGE_KEYS.mastery, JSON.stringify(this.mastery));
+
+    if (insights.meetsCoverage) {
+      const currentPb = this.personalBests[key];
+      if (currentPb === undefined || updated.bestPct > currentPb) {
+        this.personalBests[key] = updated.bestPct;
+        this.safeSetItem(STORAGE_KEYS.personalBests, JSON.stringify(this.personalBests));
+      }
+    }
+
+    this.notify();
+    return cloneMasteryRecord(updated);
   }
 
   getPrefs(): StagePreferences {
@@ -468,7 +580,8 @@ export class ClientSession {
     run: PracticeRunInput,
     phrases: readonly Phrase[],
     serviceSlug?: string | null,
-  ): Promise<RecapSummary> {
+    insights?: RunInsights,
+  ): Promise<RecapSummaryWithInsights> {
     const prevBest = this.getPersonalBest(run.song_slug, run.part);
     const localRecap = computeLocalRecap(run, phrases, prevBest);
     const clientRunId = generateClientUuid();
@@ -480,12 +593,13 @@ export class ClientSession {
       client_run_id: clientRunId,
     };
 
+    const key = bestKey(run.song_slug, run.part);
     if (localRecap.mic_enabled && (prevBest === null || localRecap.accuracy_pct > prevBest)) {
-      this.personalBests[bestKey(run.song_slug, run.part)] = localRecap.accuracy_pct;
+      this.personalBests[key] = localRecap.accuracy_pct;
       this.safeSetItem(STORAGE_KEYS.personalBests, JSON.stringify(this.personalBests));
     }
 
-    let finalRecap = localRecap;
+    let finalRecap: RecapSummaryWithInsights = insights ? { ...localRecap, insights } : localRecap;
     let syncedToServer = false;
 
     try {
@@ -501,10 +615,17 @@ export class ClientSession {
         body: JSON.stringify(payload),
       });
       if (serverResp.recap) {
-        finalRecap = serverResp.recap;
-        if (finalRecap.mic_enabled && (prevBest === null || finalRecap.accuracy_pct > prevBest)) {
-          this.personalBests[bestKey(run.song_slug, run.part)] = finalRecap.accuracy_pct;
-          this.safeSetItem(STORAGE_KEYS.personalBests, JSON.stringify(this.personalBests));
+        const normalized = normalizeServerRecap(serverResp.recap, localRecap, prevBest);
+        finalRecap = insights ? { ...normalized, insights } : normalized;
+        if (finalRecap.mic_enabled) {
+          const nextBest =
+            prevBest === null
+              ? finalRecap.accuracy_pct
+              : Math.max(prevBest, finalRecap.accuracy_pct);
+          if (this.personalBests[key] !== nextBest) {
+            this.personalBests[key] = nextBest;
+            this.safeSetItem(STORAGE_KEYS.personalBests, JSON.stringify(this.personalBests));
+          }
         }
       }
       syncedToServer = true;
