@@ -66,7 +66,7 @@ export function RecapSheet(props: RecapSheetProps) {
           <h2 class="sheet-title">Tuning Summary</h2>
           <button
             type="button"
-            class="btn btn-ghost"
+            class="btn btn-ghost btn-icon-round"
             aria-label="Close recap"
             onClick={props.onClose}
           >

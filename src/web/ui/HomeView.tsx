@@ -10,7 +10,6 @@ import {
 import { bestKey, type ClientSession, type ClientSessionSnapshot } from "../state/session.js";
 import { getPartColors } from "../theme/palettes.js";
 import { type DesignStyleSpec, toggleDesignTone } from "../theme/styles.js";
-import { AcousticAura, createInitialAuraReactiveState } from "./AcousticAura.js";
 import { LiquidPartPicker } from "./LiquidPartPicker.js";
 import { SheetMusicThumbnail } from "./SheetMusicView.js";
 import { IconMoon, IconSearch, IconSun, VoiceIcon } from "./VoiceIcons.js";
@@ -30,7 +29,6 @@ export interface HomeViewProps {
 export function HomeView(props: HomeViewProps) {
   const { session, snapshot, designStyle, serviceSet, pulse, initialArchiveSongs } = props;
   const palette = designStyle.palette;
-  const homeAuraRef = useRef(createInitialAuraReactiveState());
   const [query, setQuery] = useState("");
   const [serverMatch, setServerMatch] = useState<{ query: string; songs: SongSummary[] } | null>(
     null,
@@ -164,60 +162,96 @@ export function HomeView(props: HomeViewProps) {
     });
   }, [serverMatch, initialArchiveSongs, query, sundaySlugSet]);
 
-  // Eagerly hydrate visible SongScores once per slug so cards display real SVG notation immediately.
+  // Hydrate Sunday songs immediately (above the fold), then stagger Library scores in small chunks so mobile scrolling stays silky.
   useEffect(() => {
-    const slugs = new Set<string>();
-    for (const entry of orderedSundaySongs) slugs.add(entry.song_slug);
-    for (const song of filteredArchive.slice(0, 12)) slugs.add(song.slug);
-    if (slugs.size === 0) return;
+    const prioritySlugs: string[] = [];
+    const deferredSlugs: string[] = [];
+    const seen = new Set<string>();
+
+    for (const entry of orderedSundaySongs) {
+      if (!seen.has(entry.song_slug)) {
+        seen.add(entry.song_slug);
+        prioritySlugs.push(entry.song_slug);
+      }
+    }
+    for (const song of filteredArchive.slice(0, 12)) {
+      if (!seen.has(song.slug)) {
+        seen.add(song.slug);
+        deferredSlugs.push(song.slug);
+      }
+    }
+    if (prioritySlugs.length === 0 && deferredSlugs.length === 0) return;
 
     let cancelled = false;
     const immediate: Record<string, SongScore> = {};
-    const toFetch: string[] = [];
-
-    for (const slug of slugs) {
-      if (fetchedSlugsRef.current.has(slug)) continue;
-      const cached = session.getCachedSong(slug);
-      if (cached) {
-        fetchedSlugsRef.current.add(slug);
-        immediate[slug] = cached.score;
-      } else {
-        fetchedSlugsRef.current.add(slug);
-        toFetch.push(slug);
+    const collectToFetch = (list: string[]): string[] => {
+      const out: string[] = [];
+      for (const slug of list) {
+        if (fetchedSlugsRef.current.has(slug)) continue;
+        const cached = session.getCachedSong(slug);
+        if (cached) {
+          fetchedSlugsRef.current.add(slug);
+          immediate[slug] = cached.score;
+        } else {
+          fetchedSlugsRef.current.add(slug);
+          out.push(slug);
+        }
       }
-    }
+      return out;
+    };
+
+    const priorityFetch = collectToFetch(prioritySlugs);
+    const deferredFetch = collectToFetch(deferredSlugs);
 
     if (Object.keys(immediate).length > 0) {
       setLoadedScores((prev) => ({ ...immediate, ...prev }));
     }
 
-    if (toFetch.length === 0) return;
-
-    Promise.all(
-      toFetch.map(async (slug) => {
-        try {
-          const detail = await session.loadSong(slug);
-          return [slug, detail.score] as const;
-        } catch {
-          fetchedSlugsRef.current.delete(slug);
-          return null;
-        }
-      }),
-    ).then((pairs) => {
+    const fetchBatch = async (slugs: string[]) => {
+      if (slugs.length === 0 || cancelled) return;
+      const pairs = await Promise.all(
+        slugs.map(async (slug) => {
+          try {
+            const detail = await session.loadSong(slug);
+            return [slug, detail.score] as const;
+          } catch {
+            fetchedSlugsRef.current.delete(slug);
+            return null;
+          }
+        }),
+      );
       if (cancelled) return;
       const updates: Record<string, SongScore> = {};
       for (const item of pairs) {
-        if (item) {
-          updates[item[0]] = item[1];
-        }
+        if (item) updates[item[0]] = item[1];
       }
       if (Object.keys(updates).length > 0) {
         setLoadedScores((prev) => ({ ...prev, ...updates }));
       }
+    };
+
+    let deferredTimer: ReturnType<typeof setTimeout> | null = null;
+    void fetchBatch(priorityFetch).then(() => {
+      if (cancelled || deferredFetch.length === 0) return;
+      const runChunks = async () => {
+        for (let i = 0; i < deferredFetch.length; i += 4) {
+          if (cancelled) return;
+          await fetchBatch(deferredFetch.slice(i, i + 4));
+          if (i + 4 < deferredFetch.length) {
+            await new Promise<void>((resolve) => {
+              deferredTimer = setTimeout(resolve, 60);
+            });
+          }
+        }
+      };
+      deferredTimer = setTimeout(() => {
+        void runChunks();
+      }, 120);
     });
 
     return () => {
       cancelled = true;
+      if (deferredTimer) clearTimeout(deferredTimer);
     };
   }, [orderedSundaySongs, filteredArchive, session]);
 
@@ -246,18 +280,7 @@ export function HomeView(props: HomeViewProps) {
   );
 
   return (
-    <main
-      class="home-shell"
-      onPointerDown={(e) => {
-        const w = typeof window !== "undefined" ? window.innerWidth || 390 : 390;
-        const h = typeof window !== "undefined" ? window.innerHeight || 844 : 844;
-        homeAuraRef.current.touchX = Math.max(0, Math.min(1, e.clientX / w));
-        homeAuraRef.current.touchY = Math.max(0, Math.min(1, 1 - e.clientY / h));
-        homeAuraRef.current.touchPulse = 0.72;
-      }}
-    >
-      <AcousticAura style={designStyle} activePart={selectedPart} reactiveRef={homeAuraRef} />
-
+    <main class="home-shell">
       <header class="home-header">
         <div class="brand-lockup">
           <img

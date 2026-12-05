@@ -300,33 +300,16 @@ export function AcousticAura(props: AcousticAuraProps) {
 
     let bufWidth = 180;
     let bufHeight = 320;
-    const syncSize = () => {
-      const rect = canvas.getBoundingClientRect();
-      const cssW = Math.max(120, rect.width || window.innerWidth || 390);
-      const cssH = Math.max(120, rect.height || window.innerHeight || 844);
-      bufWidth = Math.max(160, Math.min(720, Math.round(cssW * 0.5)));
-      bufHeight = Math.max(160, Math.min(720, Math.round(cssH * 0.5)));
-      if (canvas.width !== bufWidth || canvas.height !== bufHeight) {
-        canvas.width = bufWidth;
-        canvas.height = bufHeight;
-      }
-    };
-    syncSize();
-
-    let ro: ResizeObserver | null = null;
-    if (typeof ResizeObserver !== "undefined") {
-      ro = new ResizeObserver(syncSize);
-      ro.observe(canvas);
-    }
-
     let lastMs = performance.now();
+    let lastDrawMs = 0;
     let rafId = 0;
     let disposed = false;
 
     const drawFrame = (nowMs: number) => {
       if (!gl || disposed || gl.isContextLost()) return;
-      const dt = Math.max(0, Math.min(0.05, (nowMs - lastMs) * 0.001));
+      const dt = Math.max(0, Math.min(0.067, (nowMs - lastMs) * 0.001));
       lastMs = nowMs;
+      lastDrawMs = nowMs;
 
       const { style, part } = targetRef.current;
       const [secPart, tertPart] = getHarmonizingParts(part);
@@ -378,9 +361,40 @@ export function AcousticAura(props: AcousticAuraProps) {
       gl.drawArrays(gl.TRIANGLES, 0, 3);
     };
 
+    const syncSize = (force = false) => {
+      const rect = canvas.getBoundingClientRect();
+      const cssW = Math.max(120, rect.width || window.innerWidth || 390);
+      const cssH = Math.max(120, rect.height || window.innerHeight || 844);
+      const scale = cssW <= 540 ? 0.42 : 0.5;
+      const nextW = Math.max(140, Math.min(640, Math.round(cssW * scale)));
+      const nextH = Math.max(160, Math.min(640, Math.round(cssH * scale)));
+      // Ignore small mobile browser toolbar collapse/expand deltas so the WebGL buffer never wipes mid-scroll.
+      if (!force && Math.abs(nextW - bufWidth) < 16 && Math.abs(nextH - bufHeight) < 72) {
+        return;
+      }
+      bufWidth = nextW;
+      bufHeight = nextH;
+      if (canvas.width !== bufWidth || canvas.height !== bufHeight) {
+        canvas.width = bufWidth;
+        canvas.height = bufHeight;
+        // Redraw synchronously right after buffer reallocation so no blank frame can ever flash.
+        drawFrame(performance.now());
+      }
+    };
+    syncSize(true);
+
+    let ro: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== "undefined") {
+      ro = new ResizeObserver(() => syncSize(false));
+      ro.observe(canvas);
+    }
+
     const tick = (nowMs: number) => {
       if (disposed) return;
-      drawFrame(nowMs);
+      // 30fps cadence for slow ambient caustics halves mobile GPU load without visual change.
+      if (lastDrawMs === 0 || nowMs - lastDrawMs >= 32) {
+        drawFrame(nowMs);
+      }
       if (!reducedMotion && !document.hidden) {
         rafId = window.requestAnimationFrame(tick);
       }

@@ -796,7 +796,11 @@ export function SheetMusicStage(props: SheetMusicStageProps) {
     const scale = svgEl ? svgEl.clientWidth / engraved.width : 1;
     const targetTop = Math.max(0, sys.y * scale - 12);
     if (Math.abs(el.scrollTop - targetTop) > 28) {
-      el.scrollTo({ top: targetTop, behavior: "smooth" });
+      const reduceMotion =
+        typeof window !== "undefined" &&
+        typeof window.matchMedia === "function" &&
+        window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      el.scrollTo({ top: targetTop, behavior: reduceMotion ? "auto" : "smooth" });
     }
   }, [playhead, engraved]);
 

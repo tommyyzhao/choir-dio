@@ -232,6 +232,27 @@ test.describe("choir-dio E2E rehearsal smoke", () => {
     }
     await page.setViewportSize({ width: 390, height: 844 });
 
+    // Mobile scroll stability: single persistent aura layer never resizes on toolbar-sized height jitter,
+    // and search input stays >=16px so iOS Safari never auto-zooms.
+    await expect(page.locator(".acoustic-aura-layer")).toHaveCount(1);
+    const searchFontSizePx = await page
+      .getByTestId("archive-search-input")
+      .evaluate((el) => Number.parseFloat(getComputedStyle(el).fontSize));
+    expect(searchFontSizePx).toBeGreaterThanOrEqual(16);
+    const auraBeforeScroll = await page.locator(".acoustic-aura-layer").evaluate((el) => ({
+      w: el instanceof HTMLCanvasElement ? el.width : 0,
+      h: el instanceof HTMLCanvasElement ? el.height : 0,
+    }));
+    await page.evaluate(() => window.scrollTo(0, 420));
+    await page.setViewportSize({ width: 390, height: 790 });
+    const auraAfterToolbarShift = await page.locator(".acoustic-aura-layer").evaluate((el) => ({
+      w: el instanceof HTMLCanvasElement ? el.width : 0,
+      h: el instanceof HTMLCanvasElement ? el.height : 0,
+    }));
+    expect(auraAfterToolbarShift).toEqual(auraBeforeScroll);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.evaluate(() => window.scrollTo(0, 0));
+
     // Archive deduplicates Sunday songs when unfiltered, and search matches all songs including Sunday
     await expect(page.getByTestId("archive-song-if-ye-love-me")).toHaveCount(0);
     const searchInput = page.getByTestId("archive-search-input");

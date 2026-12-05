@@ -36,7 +36,7 @@ import {
 } from "../state/session.js";
 import { getPartColors } from "../theme/palettes.js";
 import { type DesignStyleSpec, toggleDesignTone } from "../theme/styles.js";
-import { AcousticAura, createInitialAuraReactiveState } from "./AcousticAura.js";
+import { type AuraReactiveState, createInitialAuraReactiveState } from "./AcousticAura.js";
 import { RecapSheet } from "./RecapSheet.js";
 import { SettingsPopover } from "./SettingsPopover.js";
 import { SheetMusicStage } from "./SheetMusicView.js";
@@ -71,6 +71,7 @@ export interface StageViewProps {
   designStyle: DesignStyleSpec;
   serviceSet: ServiceSet | null;
   allSongs: SongSummary[];
+  auraReactiveRef?: { current: AuraReactiveState };
   onBack: () => void;
   onSwitchSong: (slug: string) => void;
 }
@@ -257,9 +258,23 @@ export function StageView(props: StageViewProps) {
     label: string | null;
   }>({ mood: "idle", label: null });
 
-  const auraReactiveRef = useRef(createInitialAuraReactiveState());
+  const fallbackAuraRef = useRef(createInitialAuraReactiveState());
+  const auraReactiveRef = props.auraReactiveRef ?? fallbackAuraRef;
   const pitchCueTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const verseToastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const statusToastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const showStatusToast = useCallback((message: string | null, durationMs = 2400) => {
+    if (statusToastTimerRef.current) {
+      clearTimeout(statusToastTimerRef.current);
+      statusToastTimerRef.current = null;
+    }
+    setStatusToast(message);
+    if (message && durationMs > 0) {
+      statusToastTimerRef.current = setTimeout(() => {
+        statusToastTimerRef.current = null;
+        setStatusToast(null);
+      }, durationMs);
+    }
+  }, []);
   const reducedMotionRef = useRef(
     typeof window !== "undefined" &&
       typeof window.matchMedia === "function" &&
@@ -439,64 +454,66 @@ export function StageView(props: StageViewProps) {
     }
   }, []);
 
-  const requestMicrophoneStart = useCallback(async (fromUserGesture: boolean): Promise<boolean> => {
-    const tracker = pitchTrackerRef.current;
-    const engine = audioEngineRef.current;
-    if (!tracker || !engine) return false;
-    if (tracker.isActive) {
-      if (fromUserGesture) {
-        await tracker.ensureContextRunning();
+  const requestMicrophoneStart = useCallback(
+    async (fromUserGesture: boolean): Promise<boolean> => {
+      const tracker = pitchTrackerRef.current;
+      const engine = audioEngineRef.current;
+      if (!tracker || !engine) return false;
+      if (tracker.isActive) {
+        if (fromUserGesture) {
+          await tracker.ensureContextRunning();
+        }
+        setMicEnabled(true);
+        setMicState("listening");
+        return true;
       }
-      setMicEnabled(true);
-      setMicState("listening");
-      return true;
-    }
 
-    if (typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia) {
-      setMicEnabled(false);
-      setMicState("unavailable");
-      if (fromUserGesture) {
-        setStatusToast("Microphone unavailable.");
-        setTimeout(() => setStatusToast(null), 3000);
-      }
-      return false;
-    }
-
-    setMicState("requesting");
-    try {
-      const ctx = engine.ensureContext();
-      if (!ctx) {
+      if (typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia) {
         setMicEnabled(false);
         setMicState("unavailable");
+        if (fromUserGesture) {
+          showStatusToast("Microphone unavailable.", 3000);
+        }
         return false;
       }
-      await tracker.start(ctx, engine.getLoopbackStream(), {
-        allowSuspended: !fromUserGesture,
-      });
-      micManuallyDisabledRef.current = false;
-      micGestureRetryNeededRef.current = false;
-      setMicBlockedDismissed(false);
-      setMicEnabled(true);
-      setMicState("listening");
-      setStatusToast(null);
-      return true;
-    } catch (err) {
-      const nextState = classifyMicError(err);
-      setMicEnabled(false);
-      setMicState(nextState);
-      if (!fromUserGesture) {
-        micGestureRetryNeededRef.current = true;
-      } else {
-        setStatusToast(
-          nextState === "blocked"
-            ? "Microphone permission declined in browser settings."
-            : "Microphone unavailable.",
-        );
-        setTimeout(() => setStatusToast(null), 3200);
+
+      setMicState("requesting");
+      try {
+        const ctx = engine.ensureContext();
+        if (!ctx) {
+          setMicEnabled(false);
+          setMicState("unavailable");
+          return false;
+        }
+        await tracker.start(ctx, engine.getLoopbackStream(), {
+          allowSuspended: !fromUserGesture,
+        });
+        micManuallyDisabledRef.current = false;
+        micGestureRetryNeededRef.current = false;
+        setMicBlockedDismissed(false);
+        setMicEnabled(true);
+        setMicState("listening");
+        showStatusToast(null);
+        return true;
+      } catch (err) {
+        const nextState = classifyMicError(err);
+        setMicEnabled(false);
+        setMicState(nextState);
+        if (!fromUserGesture) {
+          micGestureRetryNeededRef.current = true;
+        } else {
+          showStatusToast(
+            nextState === "blocked"
+              ? "Microphone permission declined in browser settings."
+              : "Microphone unavailable.",
+            3200,
+          );
+        }
+        return false;
       }
-      return false;
-    }
-  }, []);
+    },
+    [showStatusToast],
+  );
 
   const finishRun = useCallback(
     async (forceMicOn: boolean, overrideSamples?: PitchSample[]): Promise<RecapSummary | null> => {
@@ -627,9 +644,7 @@ export function StageView(props: StageViewProps) {
           (snap.status === "playing" || snap.status === "counting-in") &&
           (scoreRef.current?.verses.length ?? 0) > 1
         ) {
-          setStatusToast(`Verse ${snap.verseNumber}`);
-          if (verseToastTimerRef.current) clearTimeout(verseToastTimerRef.current);
-          verseToastTimerRef.current = setTimeout(() => setStatusToast(null), 1800);
+          showStatusToast(`Verse ${snap.verseNumber}`, 1800);
         }
       }
 
@@ -703,7 +718,7 @@ export function StageView(props: StageViewProps) {
     return () => {
       window.cancelAnimationFrame(rafId);
       if (pitchCueTimerRef.current) clearTimeout(pitchCueTimerRef.current);
-      if (verseToastTimerRef.current) clearTimeout(verseToastTimerRef.current);
+      if (statusToastTimerRef.current) clearTimeout(statusToastTimerRef.current);
       unsubTracker();
       unsubSongEnd();
       unsubState();
@@ -713,7 +728,7 @@ export function StageView(props: StageViewProps) {
       audioEngineRef.current = null;
       pitchTrackerRef.current = null;
     };
-  }, [finishRun, recordLivePitchSample]);
+  }, [auraReactiveRef, finishRun, recordLivePitchSample, showStatusToast]);
 
   // Ask for microphone permission automatically by default on Rehearsal Stage mount.
   useEffect(() => {
@@ -1207,8 +1222,6 @@ export function StageView(props: StageViewProps) {
 
   return (
     <main class="stage-shell" data-testid="stage-view">
-      <AcousticAura style={designStyle} activePart={myPart} reactiveRef={auraReactiveRef} />
-
       <header
         class={`stage-topbar ${status === "playing" ? "stage-topbar-dimmed" : ""}`}
         data-testid="stage-topbar"

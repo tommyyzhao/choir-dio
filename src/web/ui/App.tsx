@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "preact/hooks";
+import { useCallback, useEffect, useMemo, useRef, useState } from "preact/hooks";
 import type { HomePulse, PartName, ServiceSet, SongSummary } from "../../shared/baml.js";
 import { buildEmptyPulse, ClientSession, type ClientSessionSnapshot } from "../state/session.js";
 import {
@@ -6,6 +6,7 @@ import {
   getActiveDesignStyle,
   subscribeDesignStyle,
 } from "../theme/styles.js";
+import { AcousticAura, createInitialAuraReactiveState } from "./AcousticAura.js";
 import { HomeView } from "./HomeView.js";
 import { StageView } from "./StageView.js";
 
@@ -33,6 +34,8 @@ export function App() {
   const [archiveSongs, setArchiveSongs] = useState<SongSummary[]>([]);
   const [homeLoading, setHomeLoading] = useState(true);
   const [homeError, setHomeError] = useState<string | null>(null);
+  const auraReactiveRef = useRef(createInitialAuraReactiveState());
+  const hasLoadedHomeRef = useRef(false);
 
   useEffect(() => {
     return session.subscribe(() => {
@@ -47,13 +50,16 @@ export function App() {
   }, []);
 
   const refreshHomeData = useCallback(async () => {
-    setHomeLoading(true);
+    if (!hasLoadedHomeRef.current) {
+      setHomeLoading(true);
+    }
     setHomeError(null);
     try {
       const [homeRes, songsRes] = await Promise.all([
         session.loadHome(),
         session.searchArchive("").catch(() => ({ songs: [] as SongSummary[], query: "" })),
       ]);
+      hasLoadedHomeRef.current = true;
       setServiceSet(homeRes.service_set);
       setPulse(homeRes.pulse);
       if (songsRes.songs.length > 0) {
@@ -65,7 +71,9 @@ export function App() {
         setArchiveSongs(fromSet);
       }
     } catch (err) {
-      setHomeError(err instanceof Error ? err.message : "Could not load Sunday music.");
+      if (!hasLoadedHomeRef.current) {
+        setHomeError(err instanceof Error ? err.message : "Could not load Sunday music.");
+      }
     } finally {
       setHomeLoading(false);
     }
@@ -82,6 +90,14 @@ export function App() {
     window.addEventListener("popstate", onPopState);
     return () => window.removeEventListener("popstate", onPopState);
   }, []);
+
+  useEffect(() => {
+    if (route.kind === "home") {
+      auraReactiveRef.current.energy = 0.14;
+      auraReactiveRef.current.resonance = 0;
+      auraReactiveRef.current.touchPulse = 0;
+    }
+  }, [route.kind]);
 
   const navigateHome = useCallback(() => {
     if (window.location.pathname !== "/") {
@@ -100,6 +116,7 @@ export function App() {
       if (window.location.pathname !== nextUrl) {
         window.history.pushState(null, "", nextUrl);
       }
+      window.scrollTo(0, 0);
       setRoute({ kind: "stage", slug });
     },
     [session],
@@ -107,36 +124,43 @@ export function App() {
 
   const routeKey = route.kind === "stage" ? `stage:${route.slug}` : route.kind;
 
-  if (route.kind === "stage") {
-    return (
-      <div key={routeKey} class="view-stage-transition">
-        <StageView
-          slug={route.slug}
-          session={session}
-          snapshot={snapshot}
-          designStyle={designStyle}
-          serviceSet={serviceSet}
-          allSongs={archiveSongs}
-          onBack={navigateHome}
-          onSwitchSong={(nextSlug) => navigateSong(nextSlug)}
-        />
-      </div>
-    );
-  }
-
   return (
-    <div key={routeKey} class="view-stage-transition">
-      <HomeView
-        session={session}
-        snapshot={snapshot}
-        designStyle={designStyle}
-        serviceSet={serviceSet}
-        pulse={pulse}
-        initialArchiveSongs={archiveSongs}
-        loading={homeLoading}
-        error={homeError}
-        onSelectSong={navigateSong}
+    <>
+      <AcousticAura
+        style={designStyle}
+        activePart={snapshot.preferredPart}
+        reactiveRef={auraReactiveRef}
       />
-    </div>
+
+      {route.kind === "stage" ? (
+        <div key={routeKey} class="view-stage-transition">
+          <StageView
+            slug={route.slug}
+            session={session}
+            snapshot={snapshot}
+            designStyle={designStyle}
+            serviceSet={serviceSet}
+            allSongs={archiveSongs}
+            auraReactiveRef={auraReactiveRef}
+            onBack={navigateHome}
+            onSwitchSong={(nextSlug) => navigateSong(nextSlug)}
+          />
+        </div>
+      ) : (
+        <div key={routeKey} class="view-stage-transition">
+          <HomeView
+            session={session}
+            snapshot={snapshot}
+            designStyle={designStyle}
+            serviceSet={serviceSet}
+            pulse={pulse}
+            initialArchiveSongs={archiveSongs}
+            loading={homeLoading}
+            error={homeError}
+            onSelectSong={navigateSong}
+          />
+        </div>
+      )}
+    </>
   );
 }
