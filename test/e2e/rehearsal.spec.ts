@@ -171,11 +171,15 @@ test.describe("choir-dio E2E rehearsal smoke", () => {
     const sundayCard = page.getByTestId("sunday-song-o-come-o-come-emmanuel");
     await expect(sundayCard.locator(".part-chips-grid")).toHaveCount(0);
     await expect(
-      sundayCard.locator('[data-testid="sheet-thumb-o-come-o-come-emmanuel-Soprano"] svg'),
+      sundayCard.locator(
+        '[data-testid="sheet-thumb-o-come-o-come-emmanuel-Soprano"] svg.sheet-thumb-svg',
+      ),
     ).toBeVisible();
     await page.getByTestId("home-preferred-part-Bass").click();
     await expect(
-      sundayCard.locator('[data-testid="sheet-thumb-o-come-o-come-emmanuel-Bass"] svg'),
+      sundayCard.locator(
+        '[data-testid="sheet-thumb-o-come-o-come-emmanuel-Bass"] svg.sheet-thumb-svg',
+      ),
     ).toBeVisible();
     await page.getByTestId("home-preferred-part-Soprano").click();
 
@@ -230,9 +234,12 @@ test.describe("choir-dio E2E rehearsal smoke", () => {
     // Verify redesigned Stage layout: split Sheet Music + Pitch Guide, compact 3-row dock, no mic-status-bar prose
     await expect(page.getByTestId("view-mode-split")).toHaveAttribute("aria-pressed", "true");
     await expect(page.getByTestId("sheet-music-stage")).toBeVisible();
-    await expect(page.locator('[data-testid="sheet-music-stage"] svg')).toBeVisible();
+    await expect(
+      page.locator('[data-testid="sheet-music-stage"] svg.sheet-stage-svg'),
+    ).toBeVisible();
     await expect(page.getByTestId("pitch-roll-canvas")).toBeVisible();
     await expect(page.getByTestId("mic-status-bar")).toHaveCount(0);
+    await expect(page.getByTestId("live-voice-companion")).toBeVisible();
     await expect(page.getByTestId("mic-toggle-btn")).toBeVisible();
     await expect(page.getByTestId("restart-btn")).toBeVisible();
     await expect(page.getByTestId("voices-popover-btn")).toBeVisible();
@@ -480,24 +487,41 @@ test.describe("choir-dio E2E rehearsal smoke", () => {
     await page.getByTestId("auth-modal").getByRole("button", { name: "Sign Out" }).click();
     await expect(page.getByTestId("auth-modal").getByLabel("Email address")).toBeVisible();
 
-    // 12. /design-contest route renders all 5 tetradic schemes cleanly and switches active palette
-    await page.goto("/design-contest");
+    // 12. /design-contest Round 2 renders all 5 Vesper Rose & Teal vibe cards (light + dark) cleanly
+    await page
+      .getByTestId("auth-modal")
+      .getByRole("button", { name: "Close account modal" })
+      .click();
+    await page.getByTestId("design-contest-link").click();
+    await expect(page).toHaveURL(/\/design-contest/);
     await expect(page.getByTestId("design-contest-view")).toBeVisible();
     for (const id of [
-      "vesper-rose",
-      "sanctuary-glass",
-      "terracotta-vespers",
-      "illuminated-manuscript",
-      "evensong-plum",
+      "vesper-aura",
+      "dusk-echo",
+      "kawaii-chime",
+      "cathedral-glass",
+      "soft-enamel",
     ]) {
-      await expect(page.getByTestId(`palette-card-${id}`)).toBeVisible();
+      await expect(page.getByTestId(`style-card-${id}`)).toBeVisible();
     }
-    await page.getByTestId("select-palette-sanctuary-glass").click();
-    await expect(page.getByTestId("select-palette-sanctuary-glass")).toHaveAttribute(
+    await page.getByTestId("contest-simulate-singing").click();
+    await expect(page.getByTestId("contest-simulate-singing")).toHaveAttribute(
+      "aria-pressed",
+      "false",
+    );
+    await page.getByTestId("contest-simulate-singing").click();
+    await page.getByTestId("select-style-dusk-echo").click();
+    await expect(page.getByTestId("select-style-dusk-echo")).toHaveAttribute(
       "aria-pressed",
       "true",
     );
-    await assertZeroHorizontalOverflow(page, "Design Contest");
+    const duskState = await page.evaluate(() => ({
+      style: document.documentElement.dataset.style,
+      tone: document.documentElement.dataset.tone,
+    }));
+    expect(duskState).toEqual({ style: "dusk-echo", tone: "dark" });
+    await assertZeroHorizontalOverflow(page, "Design Contest (Dusk)");
+    await page.getByTestId("select-style-vesper-aura").click();
     await page.getByTestId("contest-back-btn").click();
     await expect(page.getByTestId("sunday-song-list")).toBeVisible();
 

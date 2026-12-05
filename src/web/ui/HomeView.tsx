@@ -8,13 +8,17 @@ import {
   type SongSummary,
 } from "../../shared/baml.js";
 import { bestKey, type ClientSession, type ClientSessionSnapshot } from "../state/session.js";
-import { getPartColors, type PartPaletteScheme } from "../theme/palettes.js";
+import { getPartColors } from "../theme/palettes.js";
+import type { DesignStyleSpec } from "../theme/styles.js";
+import { AcousticAura, createInitialAuraReactiveState } from "./AcousticAura.js";
+import { LiquidPartPicker } from "./LiquidPartPicker.js";
 import { SheetMusicThumbnail } from "./SheetMusicView.js";
+import { IconSparkles } from "./VoiceIcons.js";
 
 export interface HomeViewProps {
   session: ClientSession;
   snapshot: ClientSessionSnapshot;
-  palette: PartPaletteScheme;
+  designStyle: DesignStyleSpec;
   serviceSet: ServiceSet | null;
   pulse: HomePulse;
   initialArchiveSongs: SongSummary[];
@@ -22,10 +26,13 @@ export interface HomeViewProps {
   error: string | null;
   onSelectSong: (slug: string, part?: PartName) => void;
   onOpenAuth: () => void;
+  onOpenDesignContest: () => void;
 }
 
 export function HomeView(props: HomeViewProps) {
-  const { session, snapshot, palette, serviceSet, pulse, initialArchiveSongs } = props;
+  const { session, snapshot, designStyle, serviceSet, pulse, initialArchiveSongs } = props;
+  const palette = designStyle.palette;
+  const homeAuraRef = useRef(createInitialAuraReactiveState());
   const [query, setQuery] = useState("");
   const [serverMatch, setServerMatch] = useState<{ query: string; songs: SongSummary[] } | null>(
     null,
@@ -168,7 +175,18 @@ export function HomeView(props: HomeViewProps) {
   }, [pulse.by_part, palette]);
 
   return (
-    <main class="home-shell">
+    <main
+      class="home-shell"
+      onPointerDown={(e) => {
+        const w = typeof window !== "undefined" ? window.innerWidth || 390 : 390;
+        const h = typeof window !== "undefined" ? window.innerHeight || 844 : 844;
+        homeAuraRef.current.touchX = Math.max(0, Math.min(1, e.clientX / w));
+        homeAuraRef.current.touchY = Math.max(0, Math.min(1, 1 - e.clientY / h));
+        homeAuraRef.current.touchPulse = 0.72;
+      }}
+    >
+      <AcousticAura style={designStyle} activePart={selectedPart} reactiveRef={homeAuraRef} />
+
       <header class="home-header">
         <div class="brand-lockup">
           <img
@@ -180,45 +198,37 @@ export function HomeView(props: HomeViewProps) {
           <h1 class="brand-title">Choirdio</h1>
         </div>
 
-        <button
-          type="button"
-          class="btn account-pill"
-          data-testid="auth-trigger"
-          onClick={props.onOpenAuth}
-        >
-          {accountLabel}
-        </button>
+        <div class="home-header-actions">
+          <button
+            type="button"
+            class="btn btn-liquid style-studio-pill"
+            aria-label="Open Vibe Studio"
+            data-testid="design-contest-link"
+            onClick={props.onOpenDesignContest}
+          >
+            <IconSparkles />
+            <span>Vibe</span>
+          </button>
+
+          <button
+            type="button"
+            class="btn btn-liquid account-pill"
+            data-testid="auth-trigger"
+            onClick={props.onOpenAuth}
+          >
+            {accountLabel}
+          </button>
+        </div>
       </header>
 
       <section class="part-picker-bar" aria-label="Voice part">
-        <fieldset class="dock-segmented" aria-label="Voice part">
-          {PART_NAMES.map((part) => {
-            const active = selectedPart === part;
-            const tokens = getPartColors(part, palette);
-            return (
-              <button
-                key={part}
-                type="button"
-                class={`dock-seg-btn part-seg-btn ${active ? "part-seg-btn-active" : ""}`}
-                aria-pressed={active}
-                data-testid={`home-preferred-part-${part}`}
-                style={
-                  active
-                    ? { background: tokens.main, borderColor: tokens.main, color: "#FFFFFF" }
-                    : { color: tokens.main, borderColor: tokens.border }
-                }
-                onClick={() => void session.setPreferredPart(part)}
-              >
-                <span
-                  class="part-color-dot"
-                  style={{ background: active ? "#FFFFFF" : tokens.main }}
-                  aria-hidden="true"
-                />
-                <span>{part}</span>
-              </button>
-            );
-          })}
-        </fieldset>
+        <LiquidPartPicker
+          selectedPart={selectedPart}
+          style={designStyle}
+          onSelect={(part) => void session.setPreferredPart(part)}
+          testIdPrefix="home-preferred-part"
+          ariaLabel="Voice part"
+        />
       </section>
 
       {props.error && (
@@ -291,7 +301,10 @@ export function HomeView(props: HomeViewProps) {
                 <article
                   key={`${entry.sort_order}-${entry.song_slug}`}
                   class="song-card song-card-sunday"
-                  style={{ borderLeftColor: getPartColors(selectedPart, palette).main }}
+                  style={{
+                    borderLeftColor: getPartColors(selectedPart, palette).main,
+                    "--card-glow": getPartColors(selectedPart, palette).glow,
+                  }}
                   data-testid={`sunday-song-${entry.song_slug}`}
                 >
                   <div class="song-card-top">
@@ -322,6 +335,7 @@ export function HomeView(props: HomeViewProps) {
                       part={selectedPart}
                       title={title}
                       palette={palette}
+                      iconFamily={designStyle.iconFamily}
                     />
                   </button>
                 </article>
@@ -391,6 +405,7 @@ export function HomeView(props: HomeViewProps) {
                       part={selectedPart}
                       title={song.title}
                       palette={palette}
+                      iconFamily={designStyle.iconFamily}
                     />
                   </button>
                 </article>

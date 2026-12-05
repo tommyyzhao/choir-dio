@@ -34,10 +34,25 @@ import {
   type ClientSessionSnapshot,
   scoreSamplesLocally,
 } from "../state/session.js";
-import { getPartColors, type PartPaletteScheme } from "../theme/palettes.js";
+import { getPartColors } from "../theme/palettes.js";
+import type { DesignStyleSpec } from "../theme/styles.js";
+import { AcousticAura, createInitialAuraReactiveState } from "./AcousticAura.js";
+import { LiquidPartPicker } from "./LiquidPartPicker.js";
 import { RecapSheet } from "./RecapSheet.js";
 import { SettingsPopover } from "./SettingsPopover.js";
 import { SheetMusicStage } from "./SheetMusicView.js";
+import {
+  IconBack,
+  IconLoop,
+  IconNote,
+  IconPause,
+  IconPlay,
+  IconRestart,
+  IconSettings,
+  IconVoices,
+  VoiceIcon,
+  type VoiceIconMood,
+} from "./VoiceIcons.js";
 
 export type StageViewMode = "split" | "sheet" | "pitch";
 export type MicStatusState = "requesting" | "listening" | "off" | "blocked" | "unavailable";
@@ -46,7 +61,7 @@ export interface StageViewProps {
   slug: string;
   session: ClientSession;
   snapshot: ClientSessionSnapshot;
-  palette: PartPaletteScheme;
+  designStyle: DesignStyleSpec;
   serviceSet: ServiceSet | null;
   onBack: () => void;
   onSwitchSong: (slug: string) => void;
@@ -185,7 +200,8 @@ function defaultSheetLayout(): NotationLayout {
 }
 
 export function StageView(props: StageViewProps) {
-  const { slug, session, snapshot, palette, serviceSet } = props;
+  const { slug, session, snapshot, designStyle, serviceSet } = props;
+  const palette = designStyle.palette;
 
   const [score, setScore] = useState<SongScore | null>(
     () => session.getCachedSong(slug)?.score ?? null,
@@ -220,6 +236,25 @@ export function StageView(props: StageViewProps) {
   const [recap, setRecap] = useState<RecapSummary | null>(null);
   const [scrubLabel, setScrubLabel] = useState<string | null>(null);
   const [statusToast, setStatusToast] = useState<string | null>(null);
+  const [companionState, setCompanionState] = useState<{
+    mood: VoiceIconMood;
+    label: string | null;
+  }>({ mood: "idle", label: null });
+
+  const auraReactiveRef = useRef(createInitialAuraReactiveState());
+  const pitchLiveRef = useRef<{
+    zone: PitchFrame["zone"] | null;
+    lastFrameAtSec: number;
+    streakStartSec: number;
+    mood: VoiceIconMood;
+    label: string | null;
+  }>({
+    zone: null,
+    lastFrameAtSec: 0,
+    streakStartSec: 0,
+    mood: "idle",
+    label: null,
+  });
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const canvasWrapRef = useRef<HTMLDivElement | null>(null);
@@ -257,6 +292,10 @@ export function StageView(props: StageViewProps) {
     isPlaying: false,
     isScrubbing: false,
     palette,
+    canvasTheme: designStyle.canvasTheme,
+    nowTimeSec: 0,
+    livePitchZone: null,
+    inPocketStreakSec: 0,
   });
 
   const liveRefs = useRef({
@@ -276,6 +315,7 @@ export function StageView(props: StageViewProps) {
     viewMode,
     sheetLayout,
     palette,
+    designStyle,
     recapOpen: false,
     bleedHintVisible: false,
     serviceSlug: serviceSet?.slug ?? null,
@@ -298,6 +338,7 @@ export function StageView(props: StageViewProps) {
     viewMode,
     sheetLayout,
     palette,
+    designStyle,
     recapOpen: recap !== null,
     bleedHintVisible: micEnabled && bleedRecommended && !snapshot.bleedHintDismissed,
     serviceSlug: serviceSet?.slug ?? null,
@@ -310,8 +351,44 @@ export function StageView(props: StageViewProps) {
 
   useEffect(() => {
     renderStateRef.current.palette = palette;
+    renderStateRef.current.canvasTheme = designStyle.canvasTheme;
     rendererRef.current?.render(renderStateRef.current);
-  }, [palette]);
+  }, [palette, designStyle]);
+
+  const recordLivePitchSample = useCallback((frame: PitchFrame) => {
+    const nowSec = typeof performance !== "undefined" ? performance.now() * 0.001 : 0;
+    const live = pitchLiveRef.current;
+    const isActiveVoice = frame.zone !== "uncertain" && frame.centsDelta !== null;
+    if (isActiveVoice) {
+      live.zone = frame.zone;
+      live.lastFrameAtSec = nowSec;
+      if (frame.zone === "in-pocket") {
+        if (live.streakStartSec === 0) live.streakStartSec = nowSec;
+      } else {
+        live.streakStartSec = 0;
+      }
+    } else {
+      live.zone = null;
+      live.streakStartSec = 0;
+    }
+
+    let nextMood: VoiceIconMood = "singing";
+    let nextLabel: string | null = null;
+    if (frame.zone === "in-pocket") {
+      nextMood = "in-pocket";
+      nextLabel = "In Tune";
+    } else if (frame.zone === "drift" || frame.zone === "off-pitch") {
+      const sharp = (frame.centsDelta ?? 0) > 0;
+      nextMood = sharp ? "sharp" : "flat";
+      nextLabel = sharp ? "↓" : "↑";
+    }
+
+    if (live.mood !== nextMood || live.label !== nextLabel) {
+      live.mood = nextMood;
+      live.label = nextLabel;
+      setCompanionState({ mood: nextMood, label: nextLabel });
+    }
+  }, []);
 
   const requestMicrophoneStart = useCallback(async (fromUserGesture: boolean): Promise<boolean> => {
     const tracker = pitchTrackerRef.current;
@@ -445,6 +522,7 @@ export function StageView(props: StageViewProps) {
 
     const unsubTracker = tracker.onFrame((frame) => {
       rendererRef.current?.pushPitchFrame(frame);
+      recordLivePitchSample(frame);
       if (tracker.bleedHintRecommended || frame.isBleedUncertain) {
         setBleedRecommended(true);
       }
@@ -490,6 +568,27 @@ export function StageView(props: StageViewProps) {
         tracker.updateTarget(snap.beat, engine.getActiveAccompaniment(snap.beat, accScratch));
       }
 
+      const nowSec = typeof performance !== "undefined" ? performance.now() * 0.001 : 0;
+      const livePitch = pitchLiveRef.current;
+      const playingNow = snap.status === "playing" || snap.status === "counting-in";
+      if (livePitch.zone !== null && nowSec - livePitch.lastFrameAtSec > 0.65) {
+        livePitch.zone = null;
+        livePitch.streakStartSec = 0;
+        const idleMood: VoiceIconMood = playingNow ? "singing" : "idle";
+        if (livePitch.mood !== idleMood || livePitch.label !== null) {
+          livePitch.mood = idleMood;
+          livePitch.label = null;
+          setCompanionState({ mood: idleMood, label: null });
+        }
+      }
+
+      const aura = auraReactiveRef.current;
+      const targetEnergy = playingNow ? (livePitch.zone ? 0.92 : 0.48) : 0.14;
+      const targetResonance = livePitch.zone === "in-pocket" ? 1 : 0;
+      aura.energy += (targetEnergy - aura.energy) * 0.08;
+      aura.resonance += (targetResonance - aura.resonance) * 0.08;
+      aura.tempoPhase = snap.beat;
+
       const rs = renderStateRef.current;
       rs.currentBeat = snap.beat;
       rs.myPart = liveRefs.current.myPart;
@@ -499,8 +598,15 @@ export function StageView(props: StageViewProps) {
       rs.activePhraseIndex = phraseIdx;
       rs.loop = liveRefs.current.loop;
       rs.countInBeatsRemaining = snap.countInBeatsRemaining;
-      rs.isPlaying = snap.status === "playing" || snap.status === "counting-in";
+      rs.isPlaying = playingNow;
       rs.palette = liveRefs.current.palette;
+      rs.canvasTheme = liveRefs.current.designStyle.canvasTheme;
+      rs.nowTimeSec = nowSec;
+      rs.livePitchZone = livePitch.zone;
+      rs.inPocketStreakSec =
+        livePitch.zone === "in-pocket" && livePitch.streakStartSec > 0
+          ? nowSec - livePitch.streakStartSec
+          : 0;
 
       rendererRef.current?.render(rs);
       rafId = window.requestAnimationFrame(tick);
@@ -518,7 +624,7 @@ export function StageView(props: StageViewProps) {
       audioEngineRef.current = null;
       pitchTrackerRef.current = null;
     };
-  }, [finishRun]);
+  }, [finishRun, recordLivePitchSample]);
 
   // Ask for microphone permission automatically by default on Rehearsal Stage mount.
   useEffect(() => {
@@ -694,6 +800,7 @@ export function StageView(props: StageViewProps) {
         };
 
         renderer.pushPitchFrame(fullFrame);
+        recordLivePitchSample(fullFrame);
         if (isBleedUncertain) {
           setBleedRecommended(true);
         }
@@ -710,6 +817,9 @@ export function StageView(props: StageViewProps) {
 
         const rs = renderStateRef.current;
         rs.currentBeat = beat;
+        rs.nowTimeSec = typeof performance !== "undefined" ? performance.now() * 0.001 : 0;
+        rs.livePitchZone = pitchLiveRef.current.zone;
+        rs.canvasTheme = liveRefs.current.designStyle.canvasTheme;
         setDisplayBeat(beat);
         renderer.render(rs);
         return fullFrame;
@@ -1008,20 +1118,28 @@ export function StageView(props: StageViewProps) {
   const audibleCount = PART_NAMES.filter((part) => audibleParts[part]).length;
   const tempoModified = Math.abs(tempoScale - 1) >= 0.01;
 
+  const effectiveCompanionMood: VoiceIconMood =
+    companionState.mood !== "idle"
+      ? companionState.mood
+      : status === "playing" || status === "counting-in"
+        ? "singing"
+        : "idle";
+
   return (
     <main class="stage-shell" data-testid="stage-view">
+      <AcousticAura style={designStyle} activePart={myPart} reactiveRef={auraReactiveRef} />
       <header
         class={`stage-topbar ${status === "playing" ? "stage-topbar-dimmed" : ""}`}
         data-testid="stage-topbar"
       >
         <button
           type="button"
-          class="btn btn-ghost"
+          class="btn btn-ghost btn-icon-round"
           aria-label="Back to songs"
           data-testid="back-home-btn"
           onClick={props.onBack}
         >
-          ←
+          <IconBack />
         </button>
 
         <img
@@ -1068,12 +1186,12 @@ export function StageView(props: StageViewProps) {
 
         <button
           type="button"
-          class="btn btn-ghost"
+          class="btn btn-ghost btn-icon-round"
           aria-label="Settings"
           data-testid="settings-trigger"
           onClick={() => setSettingsOpen(true)}
         >
-          ⚙
+          <IconSettings />
         </button>
       </header>
 
@@ -1176,6 +1294,7 @@ export function StageView(props: StageViewProps) {
             loop={loop}
             layout={sheetLayout}
             palette={palette}
+            iconFamily={designStyle.iconFamily}
             onChangeLayout={setSheetLayout}
             onSeekBeat={handleSeekBeat}
           />
@@ -1193,6 +1312,12 @@ export function StageView(props: StageViewProps) {
             onPointerDown={(e) => {
               const target = e.currentTarget;
               target.setPointerCapture?.(e.pointerId);
+              const rect = target.getBoundingClientRect();
+              if (rect.width > 0 && rect.height > 0) {
+                auraReactiveRef.current.touchX = (e.clientX - rect.left) / rect.width;
+                auraReactiveRef.current.touchY = 1 - (e.clientY - rect.top) / rect.height;
+                auraReactiveRef.current.touchPulse = 0.85;
+              }
               const snap = audioEngineRef.current?.getPlaybackSnapshot();
               rendererRef.current?.handlePointerDown(e.clientX, e.pointerId, snap?.beat ?? 0);
             }}
@@ -1206,6 +1331,26 @@ export function StageView(props: StageViewProps) {
               rendererRef.current?.handlePointerCancel(e.pointerId);
             }}
           />
+
+          <div
+            class={`live-voice-companion live-voice-${effectiveCompanionMood}`}
+            data-testid="live-voice-companion"
+            style={{
+              borderColor:
+                effectiveCompanionMood === "in-pocket" ? "var(--sage)" : myPartTokens.border,
+              color: myPartTokens.main,
+            }}
+          >
+            <VoiceIcon
+              family={designStyle.iconFamily}
+              part={myPart}
+              size={20}
+              mood={effectiveCompanionMood}
+            />
+            {companionState.label && (
+              <span class="live-companion-text">{companionState.label}</span>
+            )}
+          </div>
 
           {loading && (
             <div class="scrub-chip" role="status">
@@ -1283,12 +1428,11 @@ export function StageView(props: StageViewProps) {
                     }
                     onClick={() => handleToggleVoice(part)}
                   >
-                    <span
-                      class="part-color-dot"
-                      style={{
-                        background: audible && !silencedByMix ? "#FFFFFF" : tokens.main,
-                      }}
-                      aria-hidden="true"
+                    <VoiceIcon
+                      family={designStyle.iconFamily}
+                      part={part}
+                      size={16}
+                      mood={audible && !silencedByMix ? "active" : "idle"}
                     />
                     <span>{part}</span>
                   </button>
@@ -1303,40 +1447,42 @@ export function StageView(props: StageViewProps) {
         <div class="dock-row dock-transport">
           <button
             type="button"
-            class="btn btn-compact"
+            class="btn btn-compact btn-liquid"
             aria-label="Restart song"
             title="Restart (R)"
             data-testid="restart-btn"
             onClick={handleRestart}
           >
-            ⏮
+            <IconRestart />
           </button>
 
           <button
             type="button"
-            class="btn btn-compact"
+            class="btn btn-compact btn-liquid"
             aria-label="Play starting note"
             data-testid="starting-pitch-btn"
             onClick={handlePlayPitch}
           >
-            ♩ Note
+            <IconNote />
+            <span>Note</span>
           </button>
 
           <button
             type="button"
-            class={`btn btn-compact ${loop ? "btn-brass-active" : ""}`}
+            class={`btn btn-compact btn-liquid ${loop ? "btn-brass-active" : ""}`}
             aria-pressed={loop !== null}
             aria-label={loop ? "Disable phrase loop" : "Loop current phrase"}
             title="Loop phrase (L)"
             data-testid="phrase-loop-btn"
             onClick={handleTogglePhraseLoop}
           >
-            ↺ Loop
+            <IconLoop />
+            <span>Loop</span>
           </button>
 
           <button
             type="button"
-            class={`btn btn-compact ${micEnabled ? "btn-active" : ""}`}
+            class={`btn btn-compact btn-liquid ${micEnabled ? "btn-active" : ""}`}
             aria-pressed={micEnabled}
             aria-label={micEnabled ? "Turn Off Microphone" : "Turn On Microphone"}
             data-testid="mic-toggle-btn"
@@ -1357,55 +1503,41 @@ export function StageView(props: StageViewProps) {
 
           <button
             type="button"
-            class="btn btn-primary btn-play"
-            style={{ background: myPartTokens.main, borderColor: myPartTokens.main }}
+            class={`btn btn-primary btn-play btn-liquid-play ${status === "playing" || status === "counting-in" ? "btn-play-live" : ""}`}
+            style={{
+              background: myPartTokens.main,
+              borderColor: myPartTokens.main,
+              "--play-glow": myPartTokens.glow,
+            }}
             data-testid="play-pause-btn"
             onClick={handleTogglePlay}
           >
-            {status === "playing" || status === "counting-in" ? "⏸ Pause" : "▶ Play"}
+            {status === "playing" || status === "counting-in" ? <IconPause /> : <IconPlay />}
+            <span>{status === "playing" || status === "counting-in" ? "Pause" : "Play"}</span>
           </button>
         </div>
 
         <div class="dock-row dock-parts-row">
-          <fieldset class="dock-segmented" aria-label="Your Part">
-            {PART_NAMES.map((part) => {
-              const active = myPart === part;
-              const tokens = getPartColors(part, palette);
-              return (
-                <button
-                  key={part}
-                  type="button"
-                  class={`dock-seg-btn part-seg-btn ${active ? "part-seg-btn-active" : ""}`}
-                  aria-pressed={active}
-                  aria-label={`Your Part ${part}`}
-                  data-testid={`my-part-${part}`}
-                  style={
-                    active
-                      ? { background: tokens.main, borderColor: tokens.main, color: "#FFFFFF" }
-                      : { color: tokens.main, borderColor: tokens.border }
-                  }
-                  onClick={() => handleSelectMyPart(part)}
-                >
-                  <span
-                    class="part-color-dot"
-                    style={{ background: active ? "#FFFFFF" : tokens.main }}
-                    aria-hidden="true"
-                  />
-                  <span>{part}</span>
-                </button>
-              );
-            })}
-          </fieldset>
+          <LiquidPartPicker
+            selectedPart={myPart}
+            style={designStyle}
+            onSelect={handleSelectMyPart}
+            testIdPrefix="my-part"
+            ariaLabel="Your Part"
+            ariaLabelPrefix="Your Part "
+            compact
+          />
 
           <button
             type="button"
-            class={`btn btn-compact voices-trigger-btn ${voicesOpen || audibleCount < 4 ? "btn-active" : ""}`}
+            class={`btn btn-compact btn-liquid voices-trigger-btn ${voicesOpen || audibleCount < 4 ? "btn-active" : ""}`}
             aria-expanded={voicesOpen}
             aria-label="Play Voices"
             data-testid="voices-popover-btn"
             onClick={() => setVoicesOpen((prev) => !prev)}
           >
-            Voices{audibleCount < 4 ? ` ${audibleCount}/4` : ""}
+            <IconVoices />
+            <span>Voices{audibleCount < 4 ? ` ${audibleCount}/4` : ""}</span>
           </button>
         </div>
 
@@ -1463,6 +1595,7 @@ export function StageView(props: StageViewProps) {
         recap={recap}
         phrases={score?.phrases ?? []}
         palette={palette}
+        iconFamily={designStyle.iconFamily}
         nextSundaySong={nextSundaySong}
         onPracticeWeakestPhrase={(idx) => handleJumpToPhrase(idx, true)}
         onPracticePhrase={(idx) => handleJumpToPhrase(idx, true)}

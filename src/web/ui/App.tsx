@@ -1,7 +1,11 @@
 import { useCallback, useEffect, useMemo, useState } from "preact/hooks";
 import type { HomePulse, PartName, ServiceSet, SongSummary } from "../../shared/baml.js";
 import { buildEmptyPulse, ClientSession, type ClientSessionSnapshot } from "../state/session.js";
-import { getActivePalette, type PartPaletteScheme, subscribePalette } from "../theme/palettes.js";
+import {
+  type DesignStyleSpec,
+  getActiveDesignStyle,
+  subscribeDesignStyle,
+} from "../theme/styles.js";
 import { AuthModal } from "./AuthModal.js";
 import { DesignContestView } from "./DesignContestView.js";
 import { HomeView } from "./HomeView.js";
@@ -27,7 +31,7 @@ function parseLocationRoute(pathname: string): AppRoute {
 export function App() {
   const session = useMemo(() => new ClientSession(), []);
   const [snapshot, setSnapshot] = useState<ClientSessionSnapshot>(() => session.getSnapshot());
-  const [palette, setPalette] = useState<PartPaletteScheme>(() => getActivePalette());
+  const [designStyle, setDesignStyle] = useState<DesignStyleSpec>(() => getActiveDesignStyle());
   const [route, setRoute] = useState<AppRoute>(() => parseLocationRoute(window.location.pathname));
   const [serviceSet, setServiceSet] = useState<ServiceSet | null>(null);
   const [pulse, setPulse] = useState<HomePulse>(() => buildEmptyPulse());
@@ -43,8 +47,8 @@ export function App() {
   }, [session]);
 
   useEffect(() => {
-    return subscribePalette((next) => {
-      setPalette(next);
+    return subscribeDesignStyle((next) => {
+      setDesignStyle(next);
     });
   }, []);
 
@@ -95,6 +99,13 @@ export function App() {
     void refreshHomeData();
   }, [refreshHomeData]);
 
+  const navigateContest = useCallback(() => {
+    if (window.location.pathname !== "/design-contest") {
+      window.history.pushState(null, "", "/design-contest");
+    }
+    setRoute({ kind: "contest" });
+  }, []);
+
   const navigateSong = useCallback(
     (slug: string, part?: PartName) => {
       if (part) {
@@ -109,22 +120,30 @@ export function App() {
     [session],
   );
 
+  const routeKey = route.kind === "stage" ? `stage:${route.slug}` : route.kind;
+
   if (route.kind === "contest") {
-    return <DesignContestView onBack={navigateHome} />;
+    return (
+      <div key={routeKey} class="view-stage-transition">
+        <DesignContestView onBack={navigateHome} />
+      </div>
+    );
   }
 
   if (route.kind === "stage") {
     return (
       <>
-        <StageView
-          slug={route.slug}
-          session={session}
-          snapshot={snapshot}
-          palette={palette}
-          serviceSet={serviceSet}
-          onBack={navigateHome}
-          onSwitchSong={(nextSlug) => navigateSong(nextSlug)}
-        />
+        <div key={routeKey} class="view-stage-transition">
+          <StageView
+            slug={route.slug}
+            session={session}
+            snapshot={snapshot}
+            designStyle={designStyle}
+            serviceSet={serviceSet}
+            onBack={navigateHome}
+            onSwitchSong={(nextSlug) => navigateSong(nextSlug)}
+          />
+        </div>
         <AuthModal
           open={authOpen}
           session={session}
@@ -137,18 +156,21 @@ export function App() {
 
   return (
     <>
-      <HomeView
-        session={session}
-        snapshot={snapshot}
-        palette={palette}
-        serviceSet={serviceSet}
-        pulse={pulse}
-        initialArchiveSongs={archiveSongs}
-        loading={homeLoading}
-        error={homeError}
-        onSelectSong={navigateSong}
-        onOpenAuth={() => setAuthOpen(true)}
-      />
+      <div key={routeKey} class="view-stage-transition">
+        <HomeView
+          session={session}
+          snapshot={snapshot}
+          designStyle={designStyle}
+          serviceSet={serviceSet}
+          pulse={pulse}
+          initialArchiveSongs={archiveSongs}
+          loading={homeLoading}
+          error={homeError}
+          onSelectSong={navigateSong}
+          onOpenAuth={() => setAuthOpen(true)}
+          onOpenDesignContest={navigateContest}
+        />
+      </div>
       <AuthModal
         open={authOpen}
         session={session}

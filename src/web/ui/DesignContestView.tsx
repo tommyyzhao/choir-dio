@@ -1,14 +1,17 @@
-import { useEffect, useMemo, useState } from "preact/hooks";
+import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { PART_NAMES, type PartName, type SongScore } from "../../shared/baml.js";
+import { getPartColors, VESPER_ROSE_LIGHT } from "../theme/palettes.js";
 import {
-  getActivePalette,
-  getPartColors,
-  PART_PALETTES,
-  type PartPaletteScheme,
-  setActivePalette,
-  subscribePalette,
-} from "../theme/palettes.js";
+  DESIGN_STYLES,
+  type DesignStyleSpec,
+  getActiveDesignStyle,
+  setActiveDesignStyle,
+  subscribeDesignStyle,
+} from "../theme/styles.js";
+import { AcousticAura, createInitialAuraReactiveState } from "./AcousticAura.js";
+import { LiquidPartPicker } from "./LiquidPartPicker.js";
 import { SheetMusicStage } from "./SheetMusicView.js";
+import { IconBack, IconSparkles, VoiceIcon } from "./VoiceIcons.js";
 
 export interface DesignContestViewProps {
   onBack: () => void;
@@ -81,276 +84,340 @@ const CONTEST_SAMPLE_SCORE: SongScore = {
   ],
 };
 
-const PULSE_WEIGHTS: Record<PartName, number> = {
-  Soprano: 42,
-  Alto: 26,
-  Tenor: 18,
-  Bass: 14,
-};
-
-function renderPitchGuidePreview(scheme: PartPaletteScheme, focusPart: PartName) {
-  const rows: { part: PartName; y: number; bars: [number, number, number][] }[] = [
+function renderPitchGuidePreview(
+  style: DesignStyleSpec,
+  focusPart: PartName,
+  liveSinging: boolean,
+) {
+  const ct = style.canvasTheme;
+  const rows: { part: PartName; bars: [number, number, number][] }[] = [
     {
       part: "Soprano",
-      y: 20,
       bars: [
         [14, 52, 22],
-        [72, 62, 18],
-        [142, 74, 24],
-        [222, 66, 20],
+        [72, 66, 18],
+        [144, 72, 23],
+        [222, 64, 20],
       ],
     },
     {
       part: "Alto",
-      y: 38,
       bars: [
         [14, 52, 40],
-        [72, 62, 38],
-        [142, 74, 42],
-        [222, 66, 39],
+        [72, 66, 38],
+        [144, 72, 42],
+        [222, 64, 39],
       ],
     },
     {
       part: "Tenor",
-      y: 58,
       bars: [
         [14, 52, 58],
-        [72, 62, 56],
-        [142, 74, 60],
-        [222, 66, 62],
+        [72, 66, 56],
+        [144, 72, 60],
+        [222, 64, 62],
       ],
     },
     {
       part: "Bass",
-      y: 78,
       bars: [
         [14, 52, 78],
-        [72, 62, 76],
-        [142, 74, 72],
-        [222, 66, 80],
+        [72, 66, 76],
+        [144, 72, 72],
+        [222, 64, 80],
       ],
     },
   ];
   const focusedRow = rows.find((r) => r.part === focusPart) ?? rows[0];
-  const baseY = focusedRow ? (focusedRow.bars[0]?.[2] ?? 22) : 22;
+  const activeBar = focusedRow?.bars[1] ?? [72, 66, 22];
+  const baseY = activeBar[2];
+  const focusTokens = getPartColors(focusPart, style.palette);
 
   return (
-    <svg
-      class="contest-pitch-svg"
-      viewBox="0 0 300 96"
-      role="img"
-      aria-label={`${scheme.name} pitch guide color comparison`}
-    >
-      <rect x="0" y="0" width="300" height="96" rx="8" fill="#F7F8FA" stroke="#DCE2EA" />
-      <line x1="96" y1="6" x2="96" y2="90" stroke="rgba(0, 63, 136, 0.55)" stroke-width="1.5" />
-      {rows.map((row) => {
-        const tc = getPartColors(row.part, scheme);
-        const isFocus = row.part === focusPart;
-        return (
-          <g key={row.part}>
-            {row.bars.map(([x, w, y], i) => (
-              <rect
-                key={`${row.part}-${i}`}
-                x={x}
-                y={y - (isFocus ? 6 : 3.5)}
-                width={w}
-                height={isFocus ? 12 : 7}
-                rx={isFocus ? 6 : 3.5}
-                fill={isFocus ? tc.ribbonActiveFill : tc.otherFill}
-                fill-opacity={isFocus ? 1 : 0.28}
-                stroke={isFocus ? tc.ribbonStroke : "none"}
-                stroke-width={isFocus ? 1.4 : 0}
-              />
-            ))}
-          </g>
-        );
-      })}
-      {/* Sample pitch feedback trace: green in-pocket -> amber drift -> red off-pitch */}
-      <path
-        d={`M 16 ${baseY + 1} C 36 ${baseY - 1}, 52 ${baseY}, 66 ${baseY}`}
-        fill="none"
-        stroke="#1E7A55"
-        stroke-width="3"
-        stroke-linecap="round"
-      />
-      <path
-        d={`M 66 ${baseY} C 76 ${baseY - 5}, 84 ${baseY - 7}, 92 ${baseY - 9}`}
-        fill="none"
-        stroke="#C2801E"
-        stroke-width="3"
-        stroke-linecap="round"
-      />
-      <circle cx="96" cy={baseY - 10} r="3.5" fill="#B84448" stroke="#FFFFFF" stroke-width="1" />
-    </svg>
+    <div class="contest-pitch-frame" style={{ color: focusTokens.main }}>
+      <svg
+        class="contest-pitch-svg"
+        viewBox="0 0 300 98"
+        role="img"
+        aria-label={`${style.name} pitch guide rehearsal preview`}
+      >
+        <rect
+          x="0"
+          y="0"
+          width="300"
+          height="98"
+          rx="10"
+          fill={ct.background}
+          stroke={style.tone === "dark" ? "rgba(255,255,255,0.12)" : "#DCE2EA"}
+        />
+        <line x1="98" y1="6" x2="98" y2="92" stroke={ct.nowLine} stroke-width="1.6" />
+
+        {rows.map((row) => {
+          const tc = getPartColors(row.part, style.palette);
+          const isFocus = row.part === focusPart;
+          return (
+            <g key={row.part}>
+              {row.bars.map(([x, w, y], i) => {
+                const isLit = isFocus && i === 1 && liveSinging;
+                return (
+                  <g key={`${row.part}-${i}`}>
+                    {isLit && (
+                      <rect
+                        x={x - 3}
+                        y={y - 9}
+                        width={w + 6}
+                        height="18"
+                        rx="9"
+                        fill={ct.sage}
+                        fill-opacity="0.24"
+                      />
+                    )}
+                    <rect
+                      x={x}
+                      y={y - (isFocus ? 6 : 3.5)}
+                      width={w}
+                      height={isFocus ? 12 : 7}
+                      rx={isFocus ? 6 : 3.5}
+                      fill={isFocus ? tc.ribbonActiveFill : tc.otherFill}
+                      fill-opacity={isFocus ? 1 : 0.28}
+                      stroke={isLit ? ct.sage : isFocus ? tc.ribbonStroke : "none"}
+                      stroke-width={isLit ? 1.7 : isFocus ? 1.2 : 0}
+                    />
+                  </g>
+                );
+              })}
+            </g>
+          );
+        })}
+
+        {/* In-pocket vocal ribbon + soft fuzzy singing orb & celebration sparkles */}
+        <path
+          d={`M 16 ${baseY + 2} C 36 ${baseY + 1}, 62 ${baseY}, 98 ${baseY}`}
+          fill="none"
+          stroke={ct.sage}
+          stroke-width={liveSinging ? "7.5" : "4"}
+          stroke-opacity={liveSinging ? "0.24" : "0.6"}
+          stroke-linecap="round"
+        />
+        <path
+          d={`M 16 ${baseY + 2} C 36 ${baseY + 1}, 62 ${baseY}, 98 ${baseY}`}
+          fill="none"
+          stroke={ct.sage}
+          stroke-width="3.2"
+          stroke-linecap="round"
+        />
+
+        {liveSinging && (
+          <>
+            <circle cx="80" cy={baseY - 10} r="2.2" fill={ct.sage} opacity="0.6" />
+            <circle cx="89" cy={baseY + 9} r="1.8" fill={focusTokens.main} opacity="0.55" />
+            <circle cx="98" cy={baseY} r="13" fill={ct.sage} opacity="0.18" class="svg-orb-pulse" />
+            <circle cx="98" cy={baseY} r="8" fill={ct.sage} opacity="0.28" class="svg-orb-pulse" />
+          </>
+        )}
+        <circle
+          cx="98"
+          cy={baseY}
+          r="4.2"
+          fill={ct.sage}
+          stroke={ct.background}
+          stroke-width="1.3"
+        />
+      </svg>
+
+      <div
+        class={`contest-mini-companion ${liveSinging ? "contest-mini-companion-live" : ""}`}
+        style={{
+          background:
+            style.tone === "dark" ? "rgba(18, 20, 32, 0.85)" : "rgba(255, 255, 255, 0.88)",
+          borderColor: liveSinging ? ct.sage : focusTokens.border,
+          color: focusTokens.main,
+        }}
+      >
+        <VoiceIcon
+          family={style.iconFamily}
+          part={focusPart}
+          size={17}
+          mood={liveSinging ? "in-pocket" : "active"}
+        />
+        <span>{liveSinging ? "In Tune" : style.partNicknames[focusPart]}</span>
+      </div>
+    </div>
   );
 }
 
 export function DesignContestView(props: DesignContestViewProps) {
-  const [activePalette, setActiveState] = useState<PartPaletteScheme>(() => getActivePalette());
+  const [activeStyle, setActiveStyleState] = useState<DesignStyleSpec>(() =>
+    getActiveDesignStyle(),
+  );
   const [focusPart, setFocusPart] = useState<PartName>("Soprano");
+  const [cardParts, setCardParts] = useState<Record<string, PartName>>({});
+  const [simulateSinging, setSimulateSinging] = useState(true);
+  const auraRef = useRef(createInitialAuraReactiveState());
 
   useEffect(() => {
-    return subscribePalette((next) => setActiveState(next));
+    return subscribeDesignStyle((next) => setActiveStyleState(next));
   }, []);
 
-  const totalWeight = useMemo(
-    () => PART_NAMES.reduce((acc, part) => acc + PULSE_WEIGHTS[part], 0),
+  useEffect(() => {
+    auraRef.current.resonance = simulateSinging ? 0.72 : 0;
+    auraRef.current.energy = simulateSinging ? 0.62 : 0.16;
+  }, [simulateSinging]);
+
+  const beatPosition = simulateSinging ? 2 : 0;
+  const lockedSwatches = useMemo(
+    () =>
+      PART_NAMES.map((part) => ({
+        part,
+        tokens: getPartColors(part, VESPER_ROSE_LIGHT),
+      })),
     [],
   );
 
   return (
     <main class="contest-shell" data-testid="design-contest-view">
+      <AcousticAura style={activeStyle} activePart={focusPart} reactiveRef={auraRef} />
+
       <header class="home-header">
         <div class="brand-lockup">
           <button
             type="button"
-            class="btn btn-ghost"
+            class="btn btn-ghost btn-icon-round"
             aria-label="Back to Choirdio"
             data-testid="contest-back-btn"
             onClick={props.onBack}
           >
-            ←
+            <IconBack />
           </button>
           <img src="/brand/saint-pauls-cross.png" alt="Choirdio" class="brand-logo" />
-          <h1 class="brand-title">Choirdio · Palette Contest</h1>
+          <div>
+            <h1 class="brand-title">Choirdio · Vibe Studio</h1>
+            <p class="contest-subtitle">Round 2 · Locked Vesper Rose &amp; Teal</p>
+          </div>
         </div>
 
-        <div class="contest-semantic-row">
-          <span class="contest-anchor-chip">
-            <span class="contest-dot" style={{ background: "#003F88" }} />
-            #003F88 Anchor
-          </span>
-          <span class="contest-anchor-chip">
-            <span class="contest-dot" style={{ background: "#1E7A55" }} />
-            In-Tune
-          </span>
-          <span class="contest-anchor-chip">
-            <span class="contest-dot" style={{ background: "#C2801E" }} />
-            Drift
-          </span>
-          <span class="contest-anchor-chip">
-            <span class="contest-dot" style={{ background: "#B84448" }} />
-            Off
-          </span>
-        </div>
+        <fieldset class="contest-semantic-row" aria-label="Locked Vesper Rose and Teal voices">
+          {lockedSwatches.map(({ part, tokens }) => (
+            <span key={part} class="contest-anchor-chip">
+              <span class="contest-dot" style={{ background: tokens.main }} />
+              {part}
+            </span>
+          ))}
+        </fieldset>
       </header>
 
-      <section class="contest-focus-bar" aria-label="Highlight voice part">
-        <fieldset class="dock-segmented" aria-label="Highlight voice part">
-          {PART_NAMES.map((part) => {
-            const active = focusPart === part;
-            const tokens = getPartColors(part, activePalette);
-            return (
-              <button
-                key={part}
-                type="button"
-                class={`dock-seg-btn ${active ? "part-pill-selected" : ""}`}
-                aria-pressed={active}
-                data-testid={`contest-focus-${part}`}
-                style={
-                  active
-                    ? { background: tokens.main, borderColor: tokens.main, color: "#FFFFFF" }
-                    : { borderColor: tokens.border, color: tokens.main }
-                }
-                onClick={() => setFocusPart(part)}
-              >
-                {part}
-              </button>
-            );
-          })}
-        </fieldset>
+      <section class="contest-toolbar" aria-label="Studio controls">
+        <div class="contest-focus-picker">
+          <LiquidPartPicker
+            selectedPart={focusPart}
+            style={activeStyle}
+            onSelect={(part) => {
+              setFocusPart(part);
+              setCardParts({});
+            }}
+            testIdPrefix="contest-focus"
+            ariaLabel="Highlight voice part"
+          />
+        </div>
+
+        <button
+          type="button"
+          class={`btn btn-liquid ${simulateSinging ? "btn-primary" : ""}`}
+          aria-pressed={simulateSinging}
+          data-testid="contest-simulate-singing"
+          onClick={() => setSimulateSinging((prev) => !prev)}
+        >
+          <IconSparkles />
+          <span>{simulateSinging ? "Live Singing: On" : "Live Singing: Off"}</span>
+        </button>
       </section>
 
       <section class="contest-grid">
-        {PART_PALETTES.map((scheme) => {
-          const isCurrent = activePalette.id === scheme.id;
+        {DESIGN_STYLES.map((style) => {
+          const isCurrent = activeStyle.id === style.id;
+          const cardFocus = cardParts[style.id] ?? focusPart;
+          const focusTokens = getPartColors(cardFocus, style.palette);
+          const secTokens = getPartColors(
+            cardFocus === "Soprano" ? "Tenor" : "Soprano",
+            style.palette,
+          );
+
           return (
             <article
-              key={scheme.id}
-              class={`contest-card ${isCurrent ? "contest-card-active" : ""}`}
-              data-testid={`palette-card-${scheme.id}`}
+              key={style.id}
+              data-style={style.id}
+              data-tone={style.tone}
+              class={`contest-card contest-vibe-card ${isCurrent ? "contest-card-active" : ""}`}
+              data-testid={`style-card-${style.id}`}
             >
-              <div class="contest-card-header">
-                <div>
-                  <h2 class="contest-card-title">{scheme.name}</h2>
-                  <p class="contest-card-summary">{scheme.summary}</p>
-                </div>
-                <button
-                  type="button"
-                  class={`btn ${isCurrent ? "btn-primary" : "btn-navy-outline"}`}
-                  aria-pressed={isCurrent}
-                  data-testid={`select-palette-${scheme.id}`}
-                  onClick={() => setActivePalette(scheme.id)}
-                >
-                  {isCurrent ? "Active" : "Use Palette"}
-                </button>
-              </div>
+              <div
+                class={`contest-card-aura aura-preview-${style.auraMode}`}
+                aria-hidden="true"
+                style={{
+                  "--preview-color": focusTokens.glow,
+                  "--preview-sec": secTokens.glow,
+                }}
+              />
 
-              <div class="contest-swatches">
-                {PART_NAMES.map((part) => {
-                  const tc = getPartColors(part, scheme);
-                  return (
-                    <div
-                      key={part}
-                      class="contest-swatch"
-                      style={{ background: tc.soft, borderColor: tc.border }}
-                    >
-                      <div class="contest-swatch-top">
-                        <span class="contest-swatch-chip" style={{ background: tc.main }}>
-                          {part}
-                        </span>
-                        <span class="contest-swatch-hex">{tc.main}</span>
-                      </div>
-                      <span class="contest-swatch-meta">
-                        {tc.label} · {tc.hueDeg}°
+              <div class="contest-card-body">
+                <div class="contest-card-header">
+                  <div>
+                    <div class="contest-card-badges">
+                      <span class={`tone-pill tone-pill-${style.tone}`}>
+                        {style.tone === "dark" ? "Dark" : "Light"}
                       </span>
+                      <span class="contest-tagline">{style.tagline}</span>
                     </div>
-                  );
-                })}
-              </div>
+                    <h2 class="contest-card-title">{style.name}</h2>
+                    <p class="contest-card-summary">{style.summary}</p>
+                  </div>
 
-              <div class="contest-pulse-preview">
-                <div class="pulse-bar-track">
-                  {PART_NAMES.map((part) => (
-                    <span
-                      key={part}
-                      class="pulse-bar-seg"
-                      style={{
-                        width: `${(PULSE_WEIGHTS[part] / totalWeight) * 100}%`,
-                        background: getPartColors(part, scheme).main,
-                      }}
+                  <button
+                    type="button"
+                    class={`btn btn-liquid ${isCurrent ? "btn-primary" : "btn-navy-outline"}`}
+                    aria-pressed={isCurrent}
+                    data-testid={`select-style-${style.id}`}
+                    onClick={() => setActiveDesignStyle(style.id)}
+                  >
+                    {isCurrent ? "Active" : "Use Vibe"}
+                  </button>
+                </div>
+
+                <LiquidPartPicker
+                  selectedPart={cardFocus}
+                  style={style}
+                  onSelect={(nextPart) =>
+                    setCardParts((prev) => ({
+                      ...prev,
+                      [style.id]: nextPart,
+                    }))
+                  }
+                  testIdPrefix={`card-${style.id}-part`}
+                  ariaLabel={`${style.name} voice preview`}
+                  compact
+                  showNicknames
+                />
+
+                <div class="contest-previews-row">
+                  <div class="contest-stage-sample">
+                    <SheetMusicStage
+                      score={CONTEST_SAMPLE_SCORE}
+                      myPart={cardFocus}
+                      activeVerseNumber={1}
+                      currentBeat={beatPosition}
+                      loop={null}
+                      layout="grand"
+                      palette={style.palette}
+                      iconFamily={style.iconFamily}
+                      hideToolbar={true}
+                      onChangeLayout={() => undefined}
+                      onSeekBeat={() => undefined}
                     />
-                  ))}
+                  </div>
+                  <div class="contest-pitch-sample">
+                    {renderPitchGuidePreview(style, cardFocus, simulateSinging)}
+                  </div>
                 </div>
-                <div class="pulse-dots-row">
-                  {PART_NAMES.map((part) => (
-                    <span key={part} class="pulse-dot-item">
-                      <span
-                        class="pulse-dot"
-                        style={{ background: getPartColors(part, scheme).main }}
-                      />
-                      <span>{PULSE_WEIGHTS[part]}</span>
-                    </span>
-                  ))}
-                </div>
-              </div>
-
-              <div class="contest-previews-row">
-                <div class="contest-stage-sample">
-                  <SheetMusicStage
-                    score={CONTEST_SAMPLE_SCORE}
-                    myPart={focusPart}
-                    activeVerseNumber={1}
-                    currentBeat={2}
-                    loop={null}
-                    layout="grand"
-                    palette={scheme}
-                    hideToolbar={true}
-                    onChangeLayout={() => undefined}
-                    onSeekBeat={() => undefined}
-                  />
-                </div>
-                <div class="contest-pitch-sample">{renderPitchGuidePreview(scheme, focusPart)}</div>
               </div>
             </article>
           );

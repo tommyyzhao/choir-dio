@@ -4,6 +4,7 @@ export interface PartColorTokens {
   main: string;
   soft: string;
   border: string;
+  glow: string;
   ribbonFill: string;
   ribbonActiveFill: string;
   ribbonStroke: string;
@@ -11,6 +12,7 @@ export interface PartColorTokens {
   otherFill: string;
   label: string;
   hueDeg: number;
+  rgb: readonly [number, number, number];
 }
 
 export interface PartPaletteScheme {
@@ -22,6 +24,12 @@ export interface PartPaletteScheme {
 
 const PALETTE_STORAGE_KEY = "choir_dio_palette_id";
 
+function hexToRgbTuple(hex: string): readonly [number, number, number] {
+  const clean = hex.startsWith("#") ? hex.slice(1) : hex;
+  const num = Number.parseInt(clean, 16);
+  return [((num >> 16) & 255) / 255, ((num >> 8) & 255) / 255, (num & 255) / 255];
+}
+
 function rgba(hex: string, alpha: number): string {
   const clean = hex.startsWith("#") ? hex.slice(1) : hex;
   const num = Number.parseInt(clean, 16);
@@ -31,96 +39,58 @@ function rgba(hex: string, alpha: number): string {
   return `rgba(${r}, ${g}, ${b}, ${alpha})`;
 }
 
-function buildTokens(main: string, label: string, hueDeg: number): PartColorTokens {
+function buildTokens(main: string, label: string, hueDeg: number, isDark = false): PartColorTokens {
   return {
     main,
-    soft: rgba(main, 0.12),
-    border: rgba(main, 0.42),
-    ribbonFill: rgba(main, 0.18),
-    ribbonActiveFill: rgba(main, 0.32),
-    ribbonStroke: rgba(main, 0.85),
+    soft: rgba(main, isDark ? 0.2 : 0.12),
+    border: rgba(main, isDark ? 0.56 : 0.42),
+    glow: rgba(main, isDark ? 0.44 : 0.3),
+    ribbonFill: rgba(main, isDark ? 0.22 : 0.18),
+    ribbonActiveFill: rgba(main, isDark ? 0.38 : 0.32),
+    ribbonStroke: rgba(main, isDark ? 0.92 : 0.85),
     ribbonCenter: main,
     otherFill: main,
     label,
     hueDeg,
+    rgb: hexToRgbTuple(main),
   };
 }
 
-export const PART_PALETTES: readonly PartPaletteScheme[] = [
-  {
-    id: "vesper-rose",
-    name: "Vesper Rose & Teal",
-    summary: "Rose & mulberry warm pair; teal & indigo cool pair.",
-    parts: {
-      Soprano: buildTokens("#BE4668", "Rose Coral", 343),
-      Alto: buildTokens("#883D7E", "Mulberry", 308),
-      Tenor: buildTokens("#0F767B", "Deep Teal", 183),
-      Bass: buildTokens("#494696", "Royal Indigo", 242),
-    },
-  },
-  {
-    id: "sanctuary-glass",
-    name: "Stained Glass Gold & Garnet",
-    summary: "Burnished amber-gold & garnet warm pair; teal & indigo cool pair.",
-    parts: {
-      Soprano: buildTokens("#B86B1A", "Glass Gold", 31),
-      Alto: buildTokens("#A83E56", "Claret Rose", 346),
-      Tenor: buildTokens("#0E7774", "Deep Teal", 178),
-      Bass: buildTokens("#4C4799", "Sanctuary Indigo", 244),
-    },
-  },
-  {
-    id: "terracotta-vespers",
-    name: "Coral & Plum-Sienna",
-    summary: "Warm terracotta & plum-crimson; slate-teal & deep violet.",
-    parts: {
-      Soprano: buildTokens("#C4533D", "Warm Coral", 10),
-      Alto: buildTokens("#9A4352", "Plum Sienna", 350),
-      Tenor: buildTokens("#1B7280", "Slate Teal", 188),
-      Bass: buildTokens("#57418E", "Deep Violet", 257),
-    },
-  },
-  {
-    id: "illuminated-manuscript",
-    name: "Copper & Berry",
-    summary: "Copper-ochre & deep berry warm pair; spruce & dusk cool pair.",
-    parts: {
-      Soprano: buildTokens("#C26528", "Burnished Copper", 24),
-      Alto: buildTokens("#993A68", "Damson Berry", 331),
-      Tenor: buildTokens("#16776D", "Spruce Teal", 174),
-      Bass: buildTokens("#3E5299", "Dusk Blue", 227),
-    },
-  },
-  {
-    id: "evensong-plum",
-    name: "Orchid & Burgundy",
-    summary: "Orchid-rose & burgundy warm pair; cerulean & violet-indigo cool pair.",
-    parts: {
-      Soprano: buildTokens("#B3427C", "Orchid Rose", 329),
-      Alto: buildTokens("#8D3E4F", "Burgundy", 347),
-      Tenor: buildTokens("#0E7188", "Cerulean Teal", 191),
-      Bass: buildTokens("#45428A", "Evensong Violet", 243),
-    },
-  },
-];
-
-const FALLBACK_SCHEME: PartPaletteScheme = PART_PALETTES[0] ?? {
+export const VESPER_ROSE_LIGHT: PartPaletteScheme = {
   id: "vesper-rose",
   name: "Vesper Rose & Teal",
-  summary: "Rose & mulberry warm pair; teal & indigo cool pair.",
+  summary: "Locked canonical palette: rose & mulberry warm pair; teal & indigo cool pair.",
   parts: {
-    Soprano: buildTokens("#BE4668", "Rose Coral", 343),
-    Alto: buildTokens("#883D7E", "Mulberry", 308),
-    Tenor: buildTokens("#0F767B", "Deep Teal", 183),
-    Bass: buildTokens("#494696", "Royal Indigo", 242),
+    Soprano: buildTokens("#BE4668", "Rose Coral", 343, false),
+    Alto: buildTokens("#883D7E", "Mulberry", 308, false),
+    Tenor: buildTokens("#0F767B", "Deep Teal", 183, false),
+    Bass: buildTokens("#494696", "Royal Indigo", 242, false),
   },
 };
 
-export const DEFAULT_PART_PALETTE: PartPaletteScheme = FALLBACK_SCHEME;
+export const VESPER_ROSE_DARK: PartPaletteScheme = {
+  id: "vesper-rose-dark",
+  name: "Vesper Rose & Teal (Dusk)",
+  summary: "Luminous Vesper Rose & Teal tuned for dark velvet acoustics.",
+  parts: {
+    Soprano: buildTokens("#F06E93", "Rose Coral", 343, true),
+    Alto: buildTokens("#CC78C2", "Mulberry", 308, true),
+    Tenor: buildTokens("#3AD0D6", "Deep Teal", 183, true),
+    Bass: buildTokens("#8F8CF0", "Royal Indigo", 242, true),
+  },
+};
+
+export const PART_PALETTES: readonly PartPaletteScheme[] = [VESPER_ROSE_LIGHT, VESPER_ROSE_DARK];
+
+export const DEFAULT_PART_PALETTE: PartPaletteScheme = VESPER_ROSE_LIGHT;
+
+export function getVesperPalette(tone: "light" | "dark"): PartPaletteScheme {
+  return tone === "dark" ? VESPER_ROSE_DARK : VESPER_ROSE_LIGHT;
+}
 
 function findPaletteById(id: string | null | undefined): PartPaletteScheme {
-  if (!id) return DEFAULT_PART_PALETTE;
-  return PART_PALETTES.find((scheme) => scheme.id === id) ?? DEFAULT_PART_PALETTE;
+  if (id === "vesper-rose-dark") return VESPER_ROSE_DARK;
+  return DEFAULT_PART_PALETTE;
 }
 
 function readStoredPaletteId(): string | null {
@@ -153,6 +123,7 @@ export function applyPaletteToDocument(scheme: PartPaletteScheme = activePalette
     style.setProperty(`--part-${key}`, tokens.main);
     style.setProperty(`--part-${key}-soft`, tokens.soft);
     style.setProperty(`--part-${key}-border`, tokens.border);
+    style.setProperty(`--part-${key}-glow`, tokens.glow);
   }
 }
 

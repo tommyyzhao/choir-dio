@@ -1,9 +1,9 @@
 import { render } from "preact";
 import "./styles/app.css";
-import { applyPaletteToDocument } from "./theme/palettes.js";
+import { applyDesignStyleToDocument } from "./theme/styles.js";
 import { App } from "./ui/App.js";
 
-applyPaletteToDocument();
+applyDesignStyleToDocument();
 
 const root = document.getElementById("app");
 if (root) {

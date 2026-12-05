@@ -13,12 +13,15 @@ import {
   type NotationLayout,
 } from "../notation/engraver.js";
 import { getActivePalette, getPartColors, type PartPaletteScheme } from "../theme/palettes.js";
+import type { IconFamily } from "../theme/styles.js";
+import { VoiceIcon } from "./VoiceIcons.js";
 
-const COLOR_INK = "#1B2330";
-const COLOR_HARMONY = "#6E7B8C";
-const COLOR_STAFF = "#8E99A8";
-const COLOR_BARLINE = "#5F6B7A";
-const COLOR_GOLD = "#8E6E33";
+const COLOR_INK = "var(--sheet-ink, #1B2330)";
+const COLOR_HARMONY = "var(--sheet-harmony, #6E7B8C)";
+const COLOR_STAFF = "var(--sheet-staff, #8E99A8)";
+const COLOR_BARLINE = "var(--sheet-barline, #5F6B7A)";
+const COLOR_GOLD = "var(--sheet-gold, #8E6E33)";
+const COLOR_PAPER = "var(--sheet-paper, #FFFFFF)";
 
 function renderClef(clef: ClefKind, x: number, staff: EngravedStaff, stepGap: number) {
   const ls = stepGap * 2;
@@ -245,7 +248,17 @@ function renderNote(
     <g key={note.id} opacity={note.isMyPart || !showAllVoicesHighlight ? 1 : 0.42}>
       {/* Active note halo */}
       {isPlayingNow && (
-        <ellipse cx={note.x} cy={note.y} rx={rx + 4} ry={ry + 4} fill={partTokens.soft} />
+        <>
+          <ellipse
+            cx={note.x}
+            cy={note.y}
+            rx={rx + 6.5}
+            ry={ry + 6.5}
+            fill={partTokens.soft}
+            opacity="0.65"
+          />
+          <ellipse cx={note.x} cy={note.y} rx={rx + 3.8} ry={ry + 3.8} fill={partTokens.soft} />
+        </>
       )}
 
       {/* Ledger lines */}
@@ -272,7 +285,7 @@ function renderNote(
         rx={rx}
         ry={ry}
         transform={`rotate(-18 ${note.x} ${note.y})`}
-        fill={fillHollow ? "#FFFFFF" : baseColor}
+        fill={fillHollow ? COLOR_PAPER : baseColor}
         stroke={baseColor}
         stroke-width={fillHollow ? 1.7 : 0.6}
       />
@@ -572,6 +585,7 @@ export interface SheetMusicThumbnailProps {
   part: PartName;
   title: string;
   palette?: PartPaletteScheme;
+  iconFamily?: IconFamily;
 }
 
 /**
@@ -581,6 +595,7 @@ export function SheetMusicThumbnail(props: SheetMusicThumbnailProps) {
   const { score, part, title } = props;
   const scheme = props.palette ?? getActivePalette();
   const partTokens = getPartColors(part, scheme);
+  const iconFamily = props.iconFamily ?? "critters";
 
   const engraved = useMemo(() => {
     if (!score) return null;
@@ -617,7 +632,8 @@ export function SheetMusicThumbnail(props: SheetMusicThumbnailProps) {
           borderColor: partTokens.border,
         }}
       >
-        {part}
+        <VoiceIcon family={iconFamily} part={part} size={13} />
+        <span>{part}</span>
       </div>
       <svg
         class="sheet-thumb-svg"
@@ -654,6 +670,7 @@ export interface SheetMusicStageProps {
   loop: LoopRange | null;
   layout: NotationLayout;
   palette?: PartPaletteScheme;
+  iconFamily?: IconFamily;
   hideToolbar?: boolean;
   onChangeLayout: (layout: NotationLayout) => void;
   onSeekBeat: (beat: number) => void;
@@ -666,6 +683,7 @@ export function SheetMusicStage(props: SheetMusicStageProps) {
   const { score, myPart, activeVerseNumber, currentBeat, loop, layout } = props;
   const scheme = props.palette ?? getActivePalette();
   const partTokens = getPartColors(myPart, scheme);
+  const iconFamily = props.iconFamily ?? "critters";
   const scrollWrapRef = useRef<HTMLDivElement | null>(null);
   const [containerWidth, setContainerWidth] = useState(560);
   const lastScrolledSystemRef = useRef<number>(-1);
@@ -763,7 +781,10 @@ export function SheetMusicStage(props: SheetMusicStageProps) {
       {!props.hideToolbar && (
         <div class="sheet-stage-toolbar">
           <span class="sheet-stage-title">
-            <strong style={{ color: partTokens.main }}>{myPart}</strong>
+            <span class="sheet-stage-part-pill" style={{ color: partTokens.main }}>
+              <VoiceIcon family={iconFamily} part={myPart} size={15} />
+              <strong>{myPart}</strong>
+            </span>
             {engraved ? ` · ${engraved.beatsPerMeasure}/${engraved.beatUnit}` : ""}
           </span>
           <fieldset class="sheet-layout-switch" aria-label="Score layout">

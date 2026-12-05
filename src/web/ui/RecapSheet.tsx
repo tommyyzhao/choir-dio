@@ -1,10 +1,13 @@
 import type { Phrase, PhraseScore, RecapSummary, ServiceSetSong } from "../../shared/baml.js";
 import { getPartColors, type PartPaletteScheme } from "../theme/palettes.js";
+import type { IconFamily } from "../theme/styles.js";
+import { VoiceIcon } from "./VoiceIcons.js";
 
 export interface RecapSheetProps {
   recap: RecapSummary | null;
   phrases: readonly Phrase[];
   palette?: PartPaletteScheme;
+  iconFamily?: IconFamily;
   nextSundaySong: ServiceSetSong | null;
   onPracticeWeakestPhrase: (phraseIndex: number) => void;
   onPracticePhrase: (phraseIndex: number) => void;
@@ -58,12 +61,29 @@ export function RecapSheet(props: RecapSheetProps) {
         </div>
 
         <div class="recap-score-hero" style={{ borderLeft: `4px solid ${partTokens.main}` }}>
-          <div>
-            <div class="setting-label" style={{ color: partTokens.main }}>
-              {recap.part}
+          <div class="recap-hero-left">
+            <div
+              class="recap-companion-halo"
+              style={{
+                background: partTokens.soft,
+                color: partTokens.main,
+                boxShadow: `0 0 22px ${partTokens.glow}`,
+              }}
+            >
+              <VoiceIcon
+                family={props.iconFamily ?? "critters"}
+                part={recap.part}
+                size={32}
+                mood="in-pocket"
+              />
             </div>
-            <div class="recap-pct" data-testid="recap-accuracy">
-              {Math.round(recap.accuracy_pct)}%
+            <div>
+              <div class="setting-label" style={{ color: partTokens.main }}>
+                {recap.part}
+              </div>
+              <div class="recap-pct" data-testid="recap-accuracy">
+                {Math.round(recap.accuracy_pct)}%
+              </div>
             </div>
           </div>
           <div class="recap-delta" data-testid="recap-summary-line">
