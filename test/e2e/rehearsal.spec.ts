@@ -116,7 +116,7 @@ async function assertCanvasNonEmpty(page: Page): Promise<void> {
 }
 
 test.describe("choir-dio E2E rehearsal smoke", () => {
-  test("Home, Stage rehearsal, custom song picker, BPM slider, multi-verse sheet, system theme, and Email OTP claim", async ({
+  test("Home, Stage rehearsal, custom song picker, BPM slider, multi-verse sheet, system theme, and anonymous persistence", async ({
     page,
   }) => {
     const errors: string[] = [];
@@ -152,6 +152,8 @@ test.describe("choir-dio E2E rehearsal smoke", () => {
     await expect(page).toHaveTitle("Choirdio");
     await expect(page.locator("h1.brand-title")).toHaveText("Choirdio");
     await expect(page.getByTestId("design-contest-link")).toHaveCount(0);
+    await expect(page.getByTestId("auth-trigger")).toHaveCount(0);
+    await expect(page.getByText("Sign In")).toHaveCount(0);
     await expect(page.getByText("Four-Part Harmony")).toHaveCount(0);
     await expect(page.getByText("Los Altos")).toHaveCount(0);
 
@@ -466,68 +468,28 @@ test.describe("choir-dio E2E rehearsal smoke", () => {
       await playPauseBtn.click();
     }
 
-    // 9. Auth: Email OTP + anonymous localStorage run claim
+    // 9. Anonymous localStorage persistence across reload (no Sign In required)
     await page.getByTestId("back-home-btn").click();
     await expect(page.getByTestId("sunday-song-list")).toBeVisible();
+    await expect(page.getByTestId("auth-trigger")).toHaveCount(0);
 
-    const anonStorageBeforeAuth = await page.evaluate(() => ({
+    const anonStorage = await page.evaluate(() => ({
       anonClientId: localStorage.getItem("choir_dio_anon_client_id"),
       anonRuns: localStorage.getItem("choir_dio_anon_runs"),
+      personalBests: localStorage.getItem("choir_dio_personal_bests"),
     }));
-    expect(anonStorageBeforeAuth.anonClientId).toBeTruthy();
-    expect(JSON.parse(anonStorageBeforeAuth.anonRuns ?? "[]").length).toBeGreaterThanOrEqual(1);
+    expect(anonStorage.anonClientId).toBeTruthy();
+    expect(JSON.parse(anonStorage.anonRuns ?? "[]").length).toBeGreaterThanOrEqual(1);
+    expect(
+      Object.keys(JSON.parse(anonStorage.personalBests ?? "{}")).length,
+    ).toBeGreaterThanOrEqual(1);
 
-    await page.getByTestId("auth-trigger").click();
-    const authModal = page.getByTestId("auth-modal");
-    await expect(authModal).toBeVisible();
-
-    const testEmail = `e2e-${Date.now()}@choir.test`;
-    await authModal.getByLabel("Email address").fill(testEmail);
-
-    const otpStartPromise = page.waitForResponse(
-      (res) => res.url().includes("/api/auth/email/start") && res.request().method() === "POST",
-    );
-    await authModal.getByRole("button", { name: "Send 6-digit code" }).click();
-    const otpStartRes = await otpStartPromise;
-    expect(otpStartRes.status()).toBe(200);
-    const otpStartJson = (await otpStartRes.json()) as { ok: boolean; dev_code?: string };
-    expect(otpStartJson.ok).toBe(true);
-    expect(otpStartJson.dev_code).toMatch(/^\d{6}$/);
-
-    await expect(page.getByTestId("dev-otp-hint")).toContainText(otpStartJson.dev_code ?? "");
-    await authModal.getByLabel("6-digit verification code").fill(otpStartJson.dev_code ?? "");
-
-    const verifyPromise = page.waitForResponse(
-      (res) => res.url().includes("/api/auth/email/verify") && res.request().method() === "POST",
-    );
-    const claimPromise = page.waitForResponse(
-      (res) => res.url().includes("/api/me/claim") && res.request().method() === "POST",
-    );
-    await authModal.getByRole("button", { name: "Verify & Sign In" }).click();
-
-    const [verifyRes, claimRes] = await Promise.all([verifyPromise, claimPromise]);
-    expect(verifyRes.status()).toBe(200);
-    expect(claimRes.status()).toBe(200);
-
-    await expect(page.getByTestId("private-history-list")).toBeVisible();
-    await expect(page.getByTestId("private-history-list")).toContainText(
-      "O Come, O Come, Emmanuel",
-    );
-
-    const anonRunsAfterClaim = await page.evaluate(() =>
-      localStorage.getItem("choir_dio_anon_runs"),
-    );
-    expect(JSON.parse(anonRunsAfterClaim ?? "[]")).toEqual([]);
-
-    // Confirm cookie session persists across reload and Sign Out cleans up
     await page.reload();
-    await expect(page.getByTestId("auth-trigger")).not.toHaveText("Sign In");
-    await page.getByTestId("auth-trigger").click();
-    await expect(page.getByTestId("private-history-list")).toContainText(
-      "O Come, O Come, Emmanuel",
-    );
-    await page.getByTestId("auth-modal").getByRole("button", { name: "Sign Out" }).click();
-    await expect(page.getByTestId("auth-modal").getByLabel("Email address")).toBeVisible();
+    await expect(page.getByTestId("sunday-song-list")).toBeVisible();
+    await expect(page.getByTestId("auth-trigger")).toHaveCount(0);
+    await expect(
+      page.getByTestId("sunday-song-o-come-o-come-emmanuel").locator(".best-badge"),
+    ).toBeVisible();
 
     expect(errors, `Unexpected browser errors:\n${errors.join("\n")}`).toEqual([]);
   });

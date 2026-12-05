@@ -6,7 +6,6 @@ import {
   getActiveDesignStyle,
   subscribeDesignStyle,
 } from "../theme/styles.js";
-import { AuthModal } from "./AuthModal.js";
 import { HomeView } from "./HomeView.js";
 import { StageView } from "./StageView.js";
 
@@ -34,7 +33,6 @@ export function App() {
   const [archiveSongs, setArchiveSongs] = useState<SongSummary[]>([]);
   const [homeLoading, setHomeLoading] = useState(true);
   const [homeError, setHomeError] = useState<string | null>(null);
-  const [authOpen, setAuthOpen] = useState(false);
 
   useEffect(() => {
     return session.subscribe(() => {
@@ -75,8 +73,7 @@ export function App() {
 
   useEffect(() => {
     void refreshHomeData();
-    void session.loadMe().catch(() => undefined);
-  }, [refreshHomeData, session]);
+  }, [refreshHomeData]);
 
   useEffect(() => {
     const onPopState = () => {
@@ -112,51 +109,34 @@ export function App() {
 
   if (route.kind === "stage") {
     return (
-      <>
-        <div key={routeKey} class="view-stage-transition">
-          <StageView
-            slug={route.slug}
-            session={session}
-            snapshot={snapshot}
-            designStyle={designStyle}
-            serviceSet={serviceSet}
-            allSongs={archiveSongs}
-            onBack={navigateHome}
-            onSwitchSong={(nextSlug) => navigateSong(nextSlug)}
-          />
-        </div>
-        <AuthModal
-          open={authOpen}
-          session={session}
-          snapshot={snapshot}
-          onClose={() => setAuthOpen(false)}
-        />
-      </>
-    );
-  }
-
-  return (
-    <>
       <div key={routeKey} class="view-stage-transition">
-        <HomeView
+        <StageView
+          slug={route.slug}
           session={session}
           snapshot={snapshot}
           designStyle={designStyle}
           serviceSet={serviceSet}
-          pulse={pulse}
-          initialArchiveSongs={archiveSongs}
-          loading={homeLoading}
-          error={homeError}
-          onSelectSong={navigateSong}
-          onOpenAuth={() => setAuthOpen(true)}
+          allSongs={archiveSongs}
+          onBack={navigateHome}
+          onSwitchSong={(nextSlug) => navigateSong(nextSlug)}
         />
       </div>
-      <AuthModal
-        open={authOpen}
+    );
+  }
+
+  return (
+    <div key={routeKey} class="view-stage-transition">
+      <HomeView
         session={session}
         snapshot={snapshot}
-        onClose={() => setAuthOpen(false)}
+        designStyle={designStyle}
+        serviceSet={serviceSet}
+        pulse={pulse}
+        initialArchiveSongs={archiveSongs}
+        loading={homeLoading}
+        error={homeError}
+        onSelectSong={navigateSong}
       />
-    </>
+    </div>
   );
 }

@@ -656,13 +656,6 @@ a:focus-visible {
   line-height: 1.1;
 }
 
-.account-pill {
-  border-radius: 999px;
-  padding: 0 14px;
-  font-size: 13px;
-  max-width: 100%;
-}
-
 .part-picker-bar {
   border-radius: var(--radius-md);
 }
@@ -1956,32 +1949,6 @@ a:focus-visible {
   color: var(--ink);
 }
 
-/* Account Modal Status Strip & Auth Forms */
-.pulse-strip {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  padding: 12px 14px;
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--border-warm);
-  background: var(--bg-linen);
-}
-
-.pulse-eyebrow {
-  font-size: 11px;
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
-  color: var(--slate);
-}
-
-.pulse-text {
-  font-size: 15px;
-  font-weight: 700;
-  color: var(--ink);
-  font-variant-numeric: tabular-nums;
-}
-
 /* Recap Sheet */
 .recap-score-hero {
   background: var(--bg-linen);
@@ -2084,49 +2051,6 @@ a:focus-visible {
 
 .recap-secondary-row > * {
   flex: 1 1 130px;
-}
-
-.form-stack {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
-.text-input {
-  width: 100%;
-  min-height: 44px;
-  padding: 10px 12px;
-  border-radius: var(--btn-radius);
-  border: 1px solid var(--border-strong);
-  background: var(--bg-parchment);
-  color: var(--ink);
-  font-size: 15px;
-}
-
-.history-list {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  max-height: 220px;
-  overflow-y: auto;
-}
-
-.history-item {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  padding: 10px 12px;
-  border-radius: var(--radius-sm);
-  background: var(--bg-linen);
-  border: 1px solid var(--border-warm);
-  font-size: 13px;
-}
-
-.error-text {
-  font-size: 13px;
-  color: var(--terracotta);
-  font-weight: 600;
 }
 
 .hint-text {

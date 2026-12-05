@@ -25,7 +25,6 @@ export interface HomeViewProps {
   loading: boolean;
   error: string | null;
   onSelectSong: (slug: string, part?: PartName) => void;
-  onOpenAuth: () => void;
 }
 
 export function HomeView(props: HomeViewProps) {
@@ -154,10 +153,6 @@ export function HomeView(props: HomeViewProps) {
     };
   }, [orderedSundaySongs, filteredArchive, session]);
 
-  const accountLabel = snapshot.authenticated
-    ? snapshot.user?.display_name || snapshot.user?.email || "Account"
-    : "Sign In";
-
   const selectedPart = snapshot.preferredPart;
   const totalPulse = Math.max(0, pulse.total_parts_rehearsed);
 
@@ -211,15 +206,6 @@ export function HomeView(props: HomeViewProps) {
             onClick={() => toggleDesignTone()}
           >
             {designStyle.tone === "dark" ? <IconSun size={18} /> : <IconMoon size={18} />}
-          </button>
-
-          <button
-            type="button"
-            class="btn btn-liquid account-pill"
-            data-testid="auth-trigger"
-            onClick={props.onOpenAuth}
-          >
-            {accountLabel}
           </button>
         </div>
       </header>
