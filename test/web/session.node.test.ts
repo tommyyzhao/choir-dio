@@ -90,7 +90,7 @@ describe("ClientSession persistence, offline recap, and account claim", () => {
     expect(session2.getPersonalBest(score.slug, PartName.Tenor)).toBe(70);
     expect(session2.getSnapshot().anonRunsCount).toBe(1);
 
-    // Mic-off run records Practice Logged cleanly
+    // Mic-off run records Completed silently
     const micOffRecap = await session2.submitRun(
       {
         song_slug: score.slug,
@@ -103,7 +103,7 @@ describe("ClientSession persistence, offline recap, and account claim", () => {
       },
       score.phrases,
     );
-    expect(micOffRecap.summary_line).toBe("Practice Logged");
+    expect(micOffRecap.summary_line).toBe("Completed");
     expect(session2.getSnapshot().anonRunsCount).toBe(2);
   });
 

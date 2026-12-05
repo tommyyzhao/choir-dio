@@ -18,9 +18,12 @@ function heatmapToneClass(ps: PhraseScore): string {
   return "heatmap-cell-terracotta";
 }
 
+/**
+ * Shown only after rehearsals with live pitch tracking enabled; mic-off runs finish silently.
+ */
 export function RecapSheet(props: RecapSheetProps) {
   const { recap, nextSundaySong } = props;
-  if (!recap) return null;
+  if (!recap?.mic_enabled) return null;
 
   const weakestIndex = recap.weakest_phrase_idx;
   const weakestTarget = weakestIndex ?? props.phrases[0]?.index ?? 0;
@@ -40,7 +43,7 @@ export function RecapSheet(props: RecapSheetProps) {
         data-testid="recap-sheet"
       >
         <div class="sheet-header">
-          <h2 class="sheet-title">{recap.mic_enabled ? "Run Recap" : "Practice Logged"}</h2>
+          <h2 class="sheet-title">Tuning Summary</h2>
           <button
             type="button"
             class="btn btn-ghost"
@@ -51,107 +54,78 @@ export function RecapSheet(props: RecapSheetProps) {
           </button>
         </div>
 
-        {recap.mic_enabled ? (
-          <>
-            <div class="recap-score-hero">
-              <div>
-                <div class="setting-label">In-Tune · {recap.part}</div>
-                <div class="recap-pct" data-testid="recap-accuracy">
-                  {Math.round(recap.accuracy_pct)}%
-                </div>
-              </div>
-              <div class="recap-delta" data-testid="recap-summary-line">
-                {recap.summary_line}
-              </div>
+        <div class="recap-score-hero">
+          <div>
+            <div class="setting-label">In-Tune · {recap.part}</div>
+            <div class="recap-pct" data-testid="recap-accuracy">
+              {Math.round(recap.accuracy_pct)}%
             </div>
+          </div>
+          <div class="recap-delta" data-testid="recap-summary-line">
+            {recap.summary_line}
+          </div>
+        </div>
 
-            {recap.phrase_scores.length > 0 && (
-              <div class="setting-group">
-                <span class="setting-label">Phrase Heatmap (tap to loop)</span>
-                <div class="phrase-heatmap" data-testid="phrase-heatmap">
-                  {recap.phrase_scores.map((ps) => {
-                    const phrase = props.phrases[ps.phrase_index];
-                    const label =
-                      ps.section_name?.trim() ||
-                      phrase?.section_name?.trim() ||
-                      `P${ps.phrase_index + 1}`;
-                    const isWeakest =
-                      weakestIndex !== null &&
-                      weakestIndex !== undefined &&
-                      ps.phrase_index === weakestIndex;
-                    return (
-                      <button
-                        key={ps.phrase_index}
-                        type="button"
-                        class={`heatmap-cell ${heatmapToneClass(ps)} ${
-                          isWeakest ? "heatmap-cell-weakest" : ""
-                        }`}
-                        aria-label={`Practice ${label}: ${
-                          ps.voiced_frames > 0 ? `${Math.round(ps.accuracy_pct)}%` : "no mic frames"
-                        }`}
-                        onClick={() => props.onPracticePhrase(ps.phrase_index)}
-                      >
-                        <span>{label}</span>
-                        <span>
-                          {ps.voiced_frames > 0 ? `${Math.round(ps.accuracy_pct)}%` : "—"}
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
+        {recap.phrase_scores.length > 0 && (
+          <div class="setting-group">
+            <span class="setting-label">Phrase Heatmap (tap any phrase to loop)</span>
+            <div class="phrase-heatmap" data-testid="phrase-heatmap">
+              {recap.phrase_scores.map((ps) => {
+                const phrase = props.phrases[ps.phrase_index];
+                const label =
+                  ps.section_name?.trim() ||
+                  phrase?.section_name?.trim() ||
+                  `Phrase ${ps.phrase_index + 1}`;
+                const isWeakest =
+                  weakestIndex !== null &&
+                  weakestIndex !== undefined &&
+                  ps.phrase_index === weakestIndex;
+                return (
+                  <button
+                    key={ps.phrase_index}
+                    type="button"
+                    class={`heatmap-cell ${heatmapToneClass(ps)} ${
+                      isWeakest ? "heatmap-cell-weakest" : ""
+                    }`}
+                    aria-label={`Practice ${label}: ${
+                      ps.voiced_frames > 0 ? `${Math.round(ps.accuracy_pct)}%` : "no mic frames"
+                    }`}
+                    onClick={() => props.onPracticePhrase(ps.phrase_index)}
+                  >
+                    <span>{label}</span>
+                    <span>{ps.voiced_frames > 0 ? `${Math.round(ps.accuracy_pct)}%` : "—"}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
 
-            <div class="recap-actions">
+        <div class="recap-actions">
+          <button
+            type="button"
+            class="btn btn-primary"
+            data-testid="practice-weakest-btn"
+            onClick={() => props.onPracticeWeakestPhrase(weakestTarget)}
+          >
+            Practice Weakest Phrase
+            {recap.weakest_phrase_label ? ` · ${recap.weakest_phrase_label}` : ""}
+          </button>
+          <div class="recap-secondary-row">
+            <button type="button" class="btn" onClick={props.onRunAgain}>
+              Sing Again
+            </button>
+            {nextSundaySong && (
               <button
                 type="button"
-                class="btn btn-primary"
-                data-testid="practice-weakest-btn"
-                onClick={() => props.onPracticeWeakestPhrase(weakestTarget)}
+                class="btn btn-brass"
+                onClick={() => props.onNextSundaySong(nextSundaySong.song_slug)}
               >
-                Practice Weakest Phrase
-                {recap.weakest_phrase_label ? ` · ${recap.weakest_phrase_label}` : ""}
+                Next Sunday Hymn
               </button>
-              <div class="recap-secondary-row">
-                <button type="button" class="btn" onClick={props.onRunAgain}>
-                  Run Again
-                </button>
-                {nextSundaySong && (
-                  <button
-                    type="button"
-                    class="btn btn-brass"
-                    onClick={() => props.onNextSundaySong(nextSundaySong.song_slug)}
-                  >
-                    Next Sunday Song
-                  </button>
-                )}
-              </div>
-            </div>
-          </>
-        ) : (
-          <>
-            <p class="hint-text" style={{ margin: 0 }}>
-              {recap.part} rehearsal completed and saved. Turn on the microphone next time for
-              phrase-by-phrase intonation feedback.
-            </p>
-            <div class="recap-actions">
-              <div class="recap-secondary-row">
-                <button type="button" class="btn btn-primary" onClick={props.onRunAgain}>
-                  Run Again
-                </button>
-                {nextSundaySong && (
-                  <button
-                    type="button"
-                    class="btn btn-brass"
-                    onClick={() => props.onNextSundaySong(nextSundaySong.song_slug)}
-                  >
-                    Next Sunday Song
-                  </button>
-                )}
-              </div>
-            </div>
-          </>
-        )}
+            )}
+          </div>
+        </div>
       </section>
     </div>
   );

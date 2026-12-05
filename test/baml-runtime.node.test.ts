@@ -43,6 +43,8 @@ describe("BAML Node N-API runtime (src/gen/baml-node)", () => {
       { part: PartName.Tenor, count: 13 },
       { part: PartName.Bass, count: 8 },
     ]);
-    expect(pulse.display_text).toBe("47 parts rehearsed for Advent 2 · S 14 · A 12 · T 13 · B 8");
+    expect(pulse.display_text).toBe(
+      "47 parts rehearsed for Advent 2 · Soprano 14 · Alto 12 · Tenor 13 · Bass 8",
+    );
   });
 });

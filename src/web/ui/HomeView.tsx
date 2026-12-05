@@ -3,11 +3,12 @@ import {
   type HomePulse,
   PART_NAMES,
   type PartName,
-  partShortLabel,
   type ServiceSet,
+  type SongScore,
   type SongSummary,
 } from "../../shared/baml.js";
 import { bestKey, type ClientSession, type ClientSessionSnapshot } from "../state/session.js";
+import { SheetMusicThumbnail } from "./SheetMusicView.js";
 
 export interface HomeViewProps {
   session: ClientSession;
@@ -28,6 +29,7 @@ export function HomeView(props: HomeViewProps) {
     null,
   );
   const [searching, setSearching] = useState(false);
+  const [loadedScores, setLoadedScores] = useState<Record<string, SongScore>>({});
   const searchRequestSeq = useRef(0);
 
   useEffect(() => {
@@ -77,16 +79,79 @@ export function HomeView(props: HomeViewProps) {
     });
   }, [serverMatch, initialArchiveSongs, query]);
 
+  // Eagerly hydrate cached + edge-cached SongScores so every song card displays its real sheet music preview.
+  useEffect(() => {
+    const slugs = new Set<string>();
+    for (const entry of orderedSundaySongs) slugs.add(entry.song_slug);
+    for (const song of filteredArchive.slice(0, 12)) slugs.add(song.slug);
+    if (slugs.size === 0) return;
+
+    let cancelled = false;
+    const immediate: Record<string, SongScore> = {};
+    const toFetch: string[] = [];
+
+    for (const slug of slugs) {
+      const cached = session.getCachedSong(slug);
+      if (cached) {
+        immediate[slug] = cached.score;
+      } else if (!loadedScores[slug]) {
+        toFetch.push(slug);
+      }
+    }
+
+    if (Object.keys(immediate).length > 0) {
+      setLoadedScores((prev) => ({ ...immediate, ...prev }));
+    }
+
+    if (toFetch.length === 0) return;
+
+    Promise.all(
+      toFetch.map(async (slug) => {
+        try {
+          const detail = await session.loadSong(slug);
+          return [slug, detail.score] as const;
+        } catch {
+          return null;
+        }
+      }),
+    ).then((pairs) => {
+      if (cancelled) return;
+      const updates: Record<string, SongScore> = {};
+      for (const item of pairs) {
+        if (item) {
+          updates[item[0]] = item[1];
+        }
+      }
+      if (Object.keys(updates).length > 0) {
+        setLoadedScores((prev) => ({ ...prev, ...updates }));
+      }
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [orderedSundaySongs, filteredArchive, session, loadedScores]);
+
   const accountLabel = snapshot.authenticated
     ? snapshot.user?.display_name || snapshot.user?.email || "Account"
     : "Sign In";
+
+  const selectedPart = snapshot.preferredPart;
 
   return (
     <main class="home-shell">
       <header class="home-header">
         <div class="brand-lockup">
-          <h1 class="brand-title">choir-dio</h1>
-          <span class="brand-subtitle">Calm Rehearsal Room · SATB</span>
+          <img
+            src="/brand/saint-pauls-logo.png"
+            alt="Saint Paul's Anglican Church"
+            class="brand-logo"
+            data-testid="brand-logo"
+          />
+          <div class="brand-copy">
+            <span class="brand-kicker">Choir Rehearsal</span>
+            <span class="brand-subtitle">Los Altos · Four-Part Harmony</span>
+          </div>
         </div>
 
         <button
@@ -99,8 +164,32 @@ export function HomeView(props: HomeViewProps) {
         </button>
       </header>
 
+      <section class="part-picker-banner" aria-label="Your voice part">
+        <div class="part-picker-header">
+          <span class="pulse-eyebrow">Your Voice Part</span>
+          <span class="hint-text">Score previews below update to your part</span>
+        </div>
+        <fieldset class="dock-segmented" aria-label="Default voice part">
+          {PART_NAMES.map((part) => {
+            const active = selectedPart === part;
+            return (
+              <button
+                key={part}
+                type="button"
+                class={`dock-seg-btn ${active ? "dock-seg-btn-active" : ""}`}
+                aria-pressed={active}
+                data-testid={`home-preferred-part-${part}`}
+                onClick={() => void session.setPreferredPart(part)}
+              >
+                {part}
+              </button>
+            );
+          })}
+        </fieldset>
+      </section>
+
       <section class="pulse-strip" aria-label="Community Pulse" data-testid="community-pulse">
-        <span class="pulse-eyebrow">Community Pulse</span>
+        <span class="pulse-eyebrow">Choir Rehearsal Activity</span>
         <span class="pulse-text">{pulse.display_text}</span>
       </section>
 
@@ -130,7 +219,8 @@ export function HomeView(props: HomeViewProps) {
               const summary = entry.song;
               const title = summary?.title ?? entry.song_slug;
               const subtitle = [summary?.tune_name, summary?.composer].filter(Boolean).join(" · ");
-              const best = snapshot.personalBests[bestKey(entry.song_slug, snapshot.preferredPart)];
+              const best = snapshot.personalBests[bestKey(entry.song_slug, selectedPart)];
+              const previewScore = loadedScores[entry.song_slug] ?? null;
 
               return (
                 <article
@@ -155,10 +245,18 @@ export function HomeView(props: HomeViewProps) {
                     )}
                   </div>
 
-                  <div class="part-chips-row">
-                    <span class="part-chips-label">Part:</span>
+                  <button
+                    type="button"
+                    class="sheet-thumb-trigger"
+                    aria-label={`Open ${title} sheet music in ${selectedPart}`}
+                    onClick={() => props.onSelectSong(entry.song_slug, selectedPart)}
+                  >
+                    <SheetMusicThumbnail score={previewScore} part={selectedPart} title={title} />
+                  </button>
+
+                  <fieldset class="part-chips-grid" aria-label={`Choose voice part for ${title}`}>
                     {PART_NAMES.map((part) => {
-                      const isPref = part === snapshot.preferredPart;
+                      const isPref = part === selectedPart;
                       return (
                         <button
                           key={part}
@@ -167,11 +265,11 @@ export function HomeView(props: HomeViewProps) {
                           aria-label={`Rehearse ${title} as ${part}`}
                           onClick={() => props.onSelectSong(entry.song_slug, part)}
                         >
-                          {partShortLabel(part)}
+                          {part}
                         </button>
                       );
                     })}
-                  </div>
+                  </fieldset>
                 </article>
               );
             })}
@@ -182,7 +280,7 @@ export function HomeView(props: HomeViewProps) {
       <section aria-labelledby="archive-heading">
         <div class="section-heading-row" style={{ marginBottom: "10px" }}>
           <h2 id="archive-heading" class="section-heading">
-            Permanent Archive
+            Hymn Library
           </h2>
           <span class="section-meta">
             {searching
@@ -213,7 +311,9 @@ export function HomeView(props: HomeViewProps) {
           <div class="song-list" data-testid="archive-song-list">
             {filteredArchive.map((song) => {
               const subtitle = [song.tune_name, song.composer].filter(Boolean).join(" · ");
-              const best = snapshot.personalBests[bestKey(song.slug, snapshot.preferredPart)];
+              const best = snapshot.personalBests[bestKey(song.slug, selectedPart)];
+              const previewScore = loadedScores[song.slug] ?? null;
+
               return (
                 <article
                   key={song.slug}
@@ -231,22 +331,36 @@ export function HomeView(props: HomeViewProps) {
                     </button>
                     {best !== undefined && <span class="best-badge">Best {Math.round(best)}%</span>}
                   </div>
-                  <div class="part-chips-row">
-                    <span class="part-chips-label">Part:</span>
+
+                  <button
+                    type="button"
+                    class="sheet-thumb-trigger"
+                    aria-label={`Open ${song.title} sheet music in ${selectedPart}`}
+                    onClick={() => props.onSelectSong(song.slug, selectedPart)}
+                  >
+                    <SheetMusicThumbnail
+                      score={previewScore}
+                      part={selectedPart}
+                      title={song.title}
+                    />
+                  </button>
+
+                  <fieldset
+                    class="part-chips-grid"
+                    aria-label={`Choose voice part for ${song.title}`}
+                  >
                     {PART_NAMES.map((part) => (
                       <button
                         key={part}
                         type="button"
-                        class={`part-chip ${
-                          part === snapshot.preferredPart ? "part-chip-preferred" : ""
-                        }`}
+                        class={`part-chip ${part === selectedPart ? "part-chip-preferred" : ""}`}
                         aria-label={`Rehearse ${song.title} as ${part}`}
                         onClick={() => props.onSelectSong(song.slug, part)}
                       >
-                        {partShortLabel(part)}
+                        {part}
                       </button>
                     ))}
-                  </div>
+                  </fieldset>
                 </article>
               );
             })}

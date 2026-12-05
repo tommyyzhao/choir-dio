@@ -28,7 +28,7 @@ import {
 } from "./contracts.js";
 
 const R2_CACHE_ORIGIN = "https://cache.choir-dio.internal";
-const HOME_CACHE_URL = `${R2_CACHE_ORIGIN}/api/home/v1`;
+const HOME_CACHE_URL = `${R2_CACHE_ORIGIN}/api/home/v2`;
 const SONG_SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const IMMUTABLE_CACHE_CONTROL = "public, max-age=31536000, immutable";

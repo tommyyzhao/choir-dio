@@ -1,19 +1,19 @@
 {
-  "name": "choir-dio — Calm Rehearsal Room",
-  "short_name": "choir-dio",
-  "description": "Portrait-first SATB church rehearsal companion with calm real-time pitch feedback.",
+  "name": "Saint Paul's Choir — Harmony Rehearsal",
+  "short_name": "Saint Paul's Choir",
+  "description": "SATB church harmony rehearsal companion for Saint Paul's Anglican Church.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
   "orientation": "any",
-  "background_color": "#F9F7F2",
-  "theme_color": "#F9F7F2",
+  "background_color": "#F7F8FA",
+  "theme_color": "#003F88",
   "icons": [
     {
-      "src": "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 512 512'%3E%3Crect width='512' height='512' rx='112' fill='%23F9F7F2' stroke='%236D5A3E' stroke-width='20'/%3E%3Cpath d='M180 348V160l172-40v176' fill='none' stroke='%231D2228' stroke-width='28' stroke-linecap='round' stroke-linejoin='round'/%3E%3Ccircle cx='148' cy='356' r='40' fill='%232F7D57'/%3E%3Ccircle cx='320' cy='300' r='40' fill='%236D5A3E'/%3E%3C/svg%3E",
-      "sizes": "any",
-      "type": "image/svg+xml",
-      "purpose": "any maskable"
+      "src": "/brand/saint-pauls-logo.png",
+      "sizes": "500x400",
+      "type": "image/png",
+      "purpose": "any"
     }
   ]
 }

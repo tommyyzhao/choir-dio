@@ -29,35 +29,35 @@ const MIN_FULL_SATB_SPAN_SEMITONES = 16;
 const DEFAULT_SNAP_THRESHOLD_BEATS = 0.45;
 const DRAG_ACTIVATION_PX = 4;
 
-// Calm Rehearsal Room palette (DESIGN.md)
+// Saint Paul's Calm Sanctuary palette
 export const PALETTE = {
-  parchment: "#F9F7F2",
-  linen: "#F1EDE4",
-  linenBorder: "#DED7C8",
-  ink: "#1D2228",
-  inkMuted: "#555B63",
-  brass: "#6D5A3E",
-  slate: "#3B5B78",
-  sage: "#2F7D57",
-  amber: "#C68B2C",
-  terracotta: "#C05D4D",
-  neutralDot: "#8A8D93",
-  gridScale: "rgba(29, 34, 40, 0.08)",
-  gridFifth: "rgba(109, 90, 62, 0.22)",
-  gridTonic: "rgba(59, 91, 120, 0.32)",
-  measureLine: "rgba(29, 34, 40, 0.14)",
-  beatTick: "rgba(29, 34, 40, 0.055)",
-  loopWash: "rgba(109, 90, 62, 0.10)",
-  loopBorder: "rgba(109, 90, 62, 0.45)",
-  nowLine: "rgba(29, 34, 40, 0.68)",
-  myPartFill: "rgba(59, 91, 120, 0.22)",
-  myPartActiveFill: "rgba(59, 91, 120, 0.34)",
-  myPartStroke: "rgba(59, 91, 120, 0.78)",
-  myPartCenter: "rgba(59, 91, 120, 0.92)",
-  otherVoiceColor: "#3B5B78",
-  lyricHighlightBg: "rgba(109, 90, 62, 0.14)",
-  labelHaloFill: "rgba(249, 247, 242, 0.90)",
-  labelHaloBorder: "rgba(222, 215, 200, 0.72)",
+  parchment: "#F7F8FA",
+  linen: "#EEF1F5",
+  linenBorder: "#DCE2EA",
+  ink: "#1B2330",
+  inkMuted: "#556070",
+  brass: "#8E6E33",
+  slate: "#003F88",
+  sage: "#1E7A55",
+  amber: "#C2801E",
+  terracotta: "#B84448",
+  neutralDot: "#828B97",
+  gridScale: "rgba(27, 35, 48, 0.08)",
+  gridFifth: "rgba(142, 110, 51, 0.22)",
+  gridTonic: "rgba(0, 63, 136, 0.30)",
+  measureLine: "rgba(27, 35, 48, 0.14)",
+  beatTick: "rgba(27, 35, 48, 0.055)",
+  loopWash: "rgba(142, 110, 51, 0.10)",
+  loopBorder: "rgba(142, 110, 51, 0.45)",
+  nowLine: "rgba(0, 63, 136, 0.68)",
+  myPartFill: "rgba(0, 63, 136, 0.18)",
+  myPartActiveFill: "rgba(0, 63, 136, 0.30)",
+  myPartStroke: "rgba(0, 63, 136, 0.80)",
+  myPartCenter: "rgba(0, 63, 136, 0.94)",
+  otherVoiceColor: "#486588",
+  lyricHighlightBg: "rgba(0, 63, 136, 0.13)",
+  labelHaloFill: "rgba(255, 255, 255, 0.92)",
+  labelHaloBorder: "rgba(220, 226, 234, 0.85)",
 } as const;
 
 export interface VerticalRange {
@@ -204,11 +204,11 @@ function interpolateHex(hexA: string, hexB: string, t: number): string {
 const CENTS_COLOR_LUT: readonly string[] = Array.from({ length: 121 }, (_, absCents) => {
   if (absCents <= 22) return PALETTE.sage;
   if (absCents <= CHORAL_POCKET_CENTS) {
-    return interpolateHex(PALETTE.sage, "#52834B", (absCents - 22) / (CHORAL_POCKET_CENTS - 22));
+    return interpolateHex(PALETTE.sage, "#3E7D4A", (absCents - 22) / (CHORAL_POCKET_CENTS - 22));
   }
   if (absCents <= DRIFT_CENTS) {
     return interpolateHex(
-      "#52834B",
+      "#3E7D4A",
       PALETTE.amber,
       (absCents - CHORAL_POCKET_CENTS) / (DRIFT_CENTS - CHORAL_POCKET_CENTS),
     );

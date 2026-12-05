@@ -154,7 +154,7 @@ function compute_recap(
             weakest_phrase_idx: null,
             weakest_phrase_label: null,
             total_voiced_frames: 0,
-            summary_line: "Practice Logged",
+            summary_line: "Completed",
         };
     }
 
@@ -262,7 +262,7 @@ function aggregate_home_pulse(
     let t_count = ordered[2].count;
     let b_count = ordered[3].count;
     let noun = if (total == 1) { "part" } else { "parts" };
-    let display = `${total} ${noun} rehearsed for ${service_label} · S ${s_count} · A ${a_count} · T ${t_count} · B ${b_count}`;
+    let display = `${total} ${noun} rehearsed for ${service_label} · Soprano ${s_count} · Alto ${a_count} · Tenor ${t_count} · Bass ${b_count}`;
 
     HomePulse {
         service_slug: service_slug,

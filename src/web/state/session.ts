@@ -185,7 +185,7 @@ export function computeLocalRecap(
       weakest_phrase_idx: null,
       weakest_phrase_label: null,
       total_voiced_frames: 0,
-      summary_line: "Practice Logged",
+      summary_line: "Completed",
     };
   }
 
@@ -258,7 +258,7 @@ export function buildEmptyPulse(
     service_label: serviceLabel,
     total_parts_rehearsed: 0,
     by_part: PART_NAMES.map((part) => ({ part, count: 0 })),
-    display_text: `0 parts rehearsed for ${serviceLabel} · S 0 · A 0 · T 0 · B 0`,
+    display_text: `0 parts rehearsed for ${serviceLabel} · Soprano 0 · Alto 0 · Tenor 0 · Bass 0`,
   };
 }
 
@@ -271,6 +271,8 @@ export class ClientSession {
   private readonly fetchFn: typeof fetch;
   private readonly baseUrl: string;
   private readonly listeners = new Set<() => void>();
+  private readonly songDetailCache = new Map<string, SongDetailResponse>();
+  private readonly songDetailPending = new Map<string, Promise<SongDetailResponse>>();
 
   private anonClientId: string;
   private preferredPart: PartName;
@@ -394,8 +396,28 @@ export class ClientSession {
     return this.requestJson<SongSearchResponse>(`/api/songs${qs}`);
   }
 
+  getCachedSong(slug: string): SongDetailResponse | null {
+    return this.songDetailCache.get(slug) ?? null;
+  }
+
   async loadSong(slug: string): Promise<SongDetailResponse> {
-    return this.requestJson<SongDetailResponse>(`/api/songs/${encodeURIComponent(slug)}`);
+    const cached = this.songDetailCache.get(slug);
+    if (cached) return cached;
+
+    const inflight = this.songDetailPending.get(slug);
+    if (inflight) return inflight;
+
+    const promise = this.requestJson<SongDetailResponse>(`/api/songs/${encodeURIComponent(slug)}`)
+      .then((detail) => {
+        this.songDetailCache.set(slug, detail);
+        return detail;
+      })
+      .finally(() => {
+        this.songDetailPending.delete(slug);
+      });
+
+    this.songDetailPending.set(slug, promise);
+    return promise;
   }
 
   async loadMe(): Promise<MeResponse> {

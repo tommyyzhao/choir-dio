@@ -11,12 +11,12 @@ const OFFLINE_HTML = `<!doctype html>
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1" />
-  <title>Choir Dio · Offline</title>
+  <title>Saint Paul's Choir · Offline</title>
   <style>
-    body { margin: 0; font-family: Georgia, serif; background: #FBF9F5; color: #1E1C1A; display: grid; place-items: center; min-height: 100vh; padding: 24px; }
-    main { max-width: 28rem; border: 1px solid #DED7C8; border-radius: 12px; padding: 24px; background: #F5F1E8; }
-    h1 { margin: 0 0 8px; font-size: 1.25rem; }
-    p { margin: 0; line-height: 1.5; color: #6F6A61; }
+    body { margin: 0; font-family: Georgia, serif; background: #F7F8FA; color: #1B2330; display: grid; place-items: center; min-height: 100vh; padding: 24px; }
+    main { max-width: 28rem; border: 1px solid #DCE2EA; border-radius: 12px; padding: 24px; background: #FFFFFF; }
+    h1 { margin: 0 0 8px; font-size: 1.25rem; color: #003F88; }
+    p { margin: 0; line-height: 1.5; color: #556070; }
   </style>
 </head>
 <body>

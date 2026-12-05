@@ -161,7 +161,9 @@ describe("Choir-Dio Worker Backend (D1 + R2 + Cache API + BAML WASM)", () => {
     expect(health.baml_workerd).toBe(true);
     expect(health.db_ok).toBe(true);
     expect(health.r2_ok).toBe(true);
-    expect(health.pulse_text).toBe("4 parts rehearsed for Health Check · S 1 · A 1 · T 1 · B 1");
+    expect(health.pulse_text).toBe(
+      "4 parts rehearsed for Health Check · Soprano 1 · Alto 1 · Tenor 1 · Bass 1",
+    );
 
     const homeRes = await SELF.fetch("https://choir-dio.test/api/home");
     expect(homeRes.status).toBe(200);
@@ -169,7 +171,7 @@ describe("Choir-Dio Worker Backend (D1 + R2 + Cache API + BAML WASM)", () => {
     expect(home.service_set).toBeNull();
     expect(home.pulse.total_parts_rehearsed).toBe(0);
     expect(home.pulse.display_text).toBe(
-      "0 parts rehearsed for This Sunday · S 0 · A 0 · T 0 · B 0",
+      "0 parts rehearsed for This Sunday · Soprano 0 · Alto 0 · Tenor 0 · Bass 0",
     );
 
     const notFoundRes = await SELF.fetch("https://choir-dio.test/api/does-not-exist");
@@ -312,7 +314,7 @@ describe("Choir-Dio Worker Backend (D1 + R2 + Cache API + BAML WASM)", () => {
     // Confirm /api/home populated edge Cache API shortcut
     const cacheStorage = (globalThis as { caches?: { default?: Cache } }).caches;
     const cachedHome = await cacheStorage?.default?.match(
-      new Request("https://cache.choir-dio.internal/api/home/v1"),
+      new Request("https://cache.choir-dio.internal/api/home/v2"),
     );
     expect(cachedHome).toBeDefined();
 
@@ -533,12 +535,14 @@ describe("Choir-Dio Worker Backend (D1 + R2 + Cache API + BAML WASM)", () => {
     );
     expect(micOffRes.status).toBe(201);
     const micOff = (await micOffRes.json()) as RecordRunResponse;
-    expect(micOff.recap.summary_line).toBe("Practice Logged");
+    expect(micOff.recap.summary_line).toBe("Completed");
 
     // Verify background waitUntil pulse updates landed cleanly on Home
     const homeRes = await dispatch(app, new Request("https://choir-dio.test/api/home"));
     const home = (await homeRes.json()) as HomeResponse;
-    expect(home.pulse.display_text).toBe("3 parts rehearsed for Advent 2 · S 1 · A 0 · T 2 · B 0");
+    expect(home.pulse.display_text).toBe(
+      "3 parts rehearsed for Advent 2 · Soprano 1 · Alto 0 · Tenor 2 · Bass 0",
+    );
   });
 
   it("handles Email OTP salted SHA-256 auth, attempt cap, rate limits, /api/me, and idempotent claim merge", async () => {

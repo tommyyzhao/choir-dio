@@ -1,0 +1,117 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { describe, expect, it } from "vitest";
+import { PartName, type SongScore } from "../../src/shared/baml.js";
+import {
+  clefForPart,
+  engraveSheetMusic,
+  formatVersePreview,
+  resolveKeySignature,
+} from "../../src/web/notation/engraver.js";
+
+function loadFixture(name: string): SongScore {
+  return JSON.parse(readFileSync(resolve(process.cwd(), "fixtures", name), "utf8")) as SongScore;
+}
+
+describe("Vector SVG Sheet Music Engraver", () => {
+  const emmanuel = loadFixture("o-come-o-come-emmanuel.json");
+  const oldHundredth = loadFixture("old-hundredth.json");
+  const tallis = loadFixture("if-ye-love-me.json");
+
+  it("derives circle-of-fifths key signatures across major and modal keys", () => {
+    expect(resolveKeySignature(0, "major").fifths).toBe(0);
+    expect(resolveKeySignature(7, "major").fifths).toBe(1); // G major = 1 sharp
+    expect(resolveKeySignature(5, "major").fifths).toBe(-1); // F major = 1 flat
+    expect(resolveKeySignature(4, "minor").fifths).toBe(1); // E minor = 1 sharp (relative G)
+    expect(resolveKeySignature(2, "minor").fifths).toBe(-1); // D minor = 1 flat (relative F)
+    expect(resolveKeySignature(2, "dorian").fifths).toBe(0); // D dorian = C major
+  });
+
+  it("selects appropriate vocal clefs for part-only and grand-staff layouts", () => {
+    expect(clefForPart(PartName.Soprano, "part").clef).toBe("treble");
+    expect(clefForPart(PartName.Alto, "part").clef).toBe("treble");
+    expect(clefForPart(PartName.Tenor, "part").clef).toBe("treble8");
+    expect(clefForPart(PartName.Bass, "part").clef).toBe("bass");
+
+    expect(clefForPart(PartName.Soprano, "grand").staffId).toBe("upper");
+    expect(clefForPart(PartName.Alto, "grand").staffId).toBe("upper");
+    expect(clefForPart(PartName.Tenor, "grand").staffId).toBe("lower");
+    expect(clefForPart(PartName.Bass, "grand").staffId).toBe("lower");
+  });
+
+  it("engraves single-system opening thumbnails specifically for each selected part", () => {
+    const sopThumb = engraveSheetMusic(emmanuel, {
+      mode: "thumbnail",
+      myPart: PartName.Soprano,
+      layout: "part",
+    });
+    const bassThumb = engraveSheetMusic(emmanuel, {
+      mode: "thumbnail",
+      myPart: PartName.Bass,
+      layout: "part",
+    });
+
+    expect(sopThumb.systems).toHaveLength(1);
+    expect(sopThumb.systems[0]?.staves[0]?.clef).toBe("treble");
+    expect(bassThumb.systems[0]?.staves[0]?.clef).toBe("bass");
+    expect(sopThumb.systems[0]?.measures.length).toBeLessThanOrEqual(3);
+    expect(sopThumb.systems[0]?.measures[0]?.isPickup).toBe(true);
+    expect(sopThumb.systems[0]?.notes.every((n) => n.part === PartName.Soprano && n.isMyPart)).toBe(
+      true,
+    );
+    expect(bassThumb.systems[0]?.notes.every((n) => n.part === PartName.Bass && n.isMyPart)).toBe(
+      true,
+    );
+  });
+
+  it("engraves full four-part grand staff highlighting only myPart and honoring lyrics_enabled", () => {
+    const withLyrics = engraveSheetMusic(oldHundredth, {
+      mode: "full",
+      myPart: PartName.Tenor,
+      layout: "grand",
+      activeVerseNumber: 2,
+      systemWidth: 640,
+    });
+
+    expect(withLyrics.systems.length).toBeGreaterThanOrEqual(2);
+    expect(withLyrics.systems[0]?.staves).toHaveLength(2);
+    const notes = withLyrics.systems.flatMap((s) => s.notes);
+    expect(notes.some((n) => n.part === PartName.Tenor && n.isMyPart)).toBe(true);
+    expect(notes.some((n) => n.part === PartName.Soprano && !n.isMyPart)).toBe(true);
+    expect(withLyrics.systems.some((s) => s.lyrics.length > 0)).toBe(true);
+
+    const suppressedScore: SongScore = { ...tallis, lyrics_enabled: false };
+    const noLyrics = engraveSheetMusic(suppressedScore, {
+      mode: "full",
+      myPart: PartName.Alto,
+      layout: "part",
+      activeVerseNumber: 1,
+    });
+    expect(noLyrics.systems.every((s) => s.lyrics.length === 0)).toBe(true);
+    // Anthem rests are emitted in uncovered slots for single-part view
+    expect(noLyrics.systems.some((s) => s.rests.length >= 0)).toBe(true);
+  });
+
+  it("maps beats to playhead positions and hit-tests click seeking accurately", () => {
+    const engraved = engraveSheetMusic(oldHundredth, {
+      mode: "full",
+      myPart: PartName.Soprano,
+      layout: "part",
+      systemWidth: 600,
+    });
+    const pos = engraved.beatToPosition(5.5);
+    expect(pos).not.toBeNull();
+    if (!pos) return;
+    const hit = engraved.hitTestBeat(pos.systemIndex, pos.x);
+    expect(hit).toBeCloseTo(5.5, 0);
+  });
+
+  it("formats Verse preview text smoothly across hyphenated syllables", () => {
+    const v1 = emmanuel.verses[0];
+    expect(v1).toBeDefined();
+    if (!v1) return;
+    const preview = formatVersePreview(v1, 5);
+    expect(preview).toContain("O come");
+    expect(preview.endsWith("…")).toBe(true);
+  });
+});

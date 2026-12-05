@@ -679,7 +679,7 @@ testset "recap and home" {
         assert.equal(pulse.total_parts_rehearsed, 47);
         assert.equal(
             pulse.display_text,
-            "47 parts rehearsed for Advent 2 · S 14 · A 12 · T 13 · B 8",
+            "47 parts rehearsed for Advent 2 · Soprano 14 · Alto 12 · Tenor 13 · Bass 8",
         )
     }
 
@@ -743,7 +743,7 @@ testset "recap and home" {
             completed_at: null,
         };
         let off_recap = compute_recap(mic_off, phrases, previous_best_pct = 88.0);
-        assert.equal(off_recap.summary_line, "Practice Logged");
+        assert.equal(off_recap.summary_line, "Completed");
         assert.is_true(!off_recap.is_new_personal_best);
 
         let below_run = PracticeRunInput {

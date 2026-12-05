@@ -69,6 +69,8 @@ describe("BAML workerd WASM runtime (src/gen/baml-web)", () => {
     const body = (await res.json()) as { ok: boolean; baml_workerd: boolean; pulse_text: string };
     expect(body.ok).toBe(true);
     expect(body.baml_workerd).toBe(true);
-    expect(body.pulse_text).toBe("4 parts rehearsed for Health Check · S 1 · A 1 · T 1 · B 1");
+    expect(body.pulse_text).toBe(
+      "4 parts rehearsed for Health Check · Soprano 1 · Alto 1 · Tenor 1 · Bass 1",
+    );
   });
 });

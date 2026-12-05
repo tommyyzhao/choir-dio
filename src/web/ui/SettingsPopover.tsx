@@ -146,7 +146,7 @@ export function SettingsPopover(props: SettingsPopoverProps) {
               aria-pressed={props.zoomMode === "full-satb"}
               onClick={() => props.onChangeZoom("full-satb")}
             >
-              Full SATB
+              All Four Parts
             </button>
           </fieldset>
         </div>

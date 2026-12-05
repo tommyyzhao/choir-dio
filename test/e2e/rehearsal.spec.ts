@@ -141,8 +141,37 @@ test.describe("choir-dio E2E rehearsal smoke", () => {
     await expect(page.locator("#this-sunday-heading")).toContainText("This Sunday");
     await expect(page.getByTestId("sunday-song-list")).toBeVisible();
     await expect(page.getByTestId("sunday-song-o-come-o-come-emmanuel")).toBeVisible();
+    await expect(page.getByTestId("brand-logo")).toBeVisible();
+    const logoLoaded = await page
+      .getByTestId("brand-logo")
+      .evaluate((img) => img instanceof HTMLImageElement && img.complete && img.naturalWidth > 0);
+    expect(logoLoaded).toBe(true);
     await expect(page.getByTestId("community-pulse")).toBeVisible();
     await expect(page.getByTestId("community-pulse")).toContainText(/parts? rehearsed/);
+    await expect(page.getByTestId("community-pulse")).toContainText("Soprano");
+    await expect(page.getByTestId("community-pulse")).toContainText("Alto");
+    await expect(page.getByTestId("community-pulse")).toContainText("Tenor");
+    await expect(page.getByTestId("community-pulse")).toContainText("Bass");
+
+    // Verify full voice names and dynamic SVG sheet previews on Home
+    const sundayCard = page.getByTestId("sunday-song-o-come-o-come-emmanuel");
+    for (const part of ["Soprano", "Alto", "Tenor", "Bass"] as const) {
+      await expect(
+        sundayCard.getByRole("button", {
+          name: `Rehearse O Come, O Come, Emmanuel as ${part}`,
+          exact: true,
+        }),
+      ).toHaveText(part);
+    }
+    await expect(sundayCard.getByRole("button", { name: /^[SATB]$/ })).toHaveCount(0);
+    await expect(
+      sundayCard.locator('[data-testid="sheet-thumb-o-come-o-come-emmanuel-Soprano"] svg'),
+    ).toBeVisible();
+    await page.getByTestId("home-preferred-part-Bass").click();
+    await expect(
+      sundayCard.locator('[data-testid="sheet-thumb-o-come-o-come-emmanuel-Bass"] svg'),
+    ).toBeVisible();
+    await page.getByTestId("home-preferred-part-Soprano").click();
 
     for (const vp of VIEWPORTS) {
       await page.setViewportSize({ width: vp.width, height: vp.height });
@@ -191,7 +220,36 @@ test.describe("choir-dio E2E rehearsal smoke", () => {
     await page.getByTestId("my-part-Soprano").click();
     await expect(page.getByTestId("my-part-Soprano")).toHaveAttribute("aria-pressed", "true");
 
-    // 4. Scaffold ladder: Solo -> Lead -> Blend -> Off -> Lead
+    // Verify redesigned Stage layout: split Sheet Music + Pitch Guide, full verse names, clear Mic & Audio Mix labels
+    await expect(page.getByTestId("view-mode-split")).toHaveAttribute("aria-pressed", "true");
+    await expect(page.getByTestId("sheet-music-stage")).toBeVisible();
+    await expect(page.locator('[data-testid="sheet-music-stage"] svg')).toBeVisible();
+    await expect(page.getByTestId("pitch-roll-canvas")).toBeVisible();
+    await expect(page.getByTestId("mic-status-bar")).toBeVisible();
+    await expect(page.getByTestId("mic-toggle-btn")).toBeVisible();
+    await expect(page.getByTestId("verse-btn-1")).toContainText("Verse 1");
+    await expect(page.getByText("Practice Logged")).toHaveCount(0);
+
+    await page.getByTestId("sheet-layout-grand").click();
+    await expect(page.getByTestId("sheet-layout-grand")).toHaveAttribute("aria-pressed", "true");
+    await page.getByTestId("sheet-layout-part").click();
+
+    await page.getByTestId("view-mode-sheet").click();
+    await expect(page.getByTestId("sheet-music-stage")).toBeVisible();
+    await expect(page.getByTestId("pitch-roll-canvas")).toBeHidden();
+    await page.getByTestId("view-mode-pitch").click();
+    await expect(page.getByTestId("pitch-roll-canvas")).toBeVisible();
+    await expect(page.getByTestId("sheet-music-stage")).toHaveCount(0);
+    await page.getByTestId("view-mode-split").click();
+    await expect(page.getByTestId("sheet-music-stage")).toBeVisible();
+    await expect(page.getByTestId("pitch-roll-canvas")).toBeVisible();
+
+    await expect(page.getByTestId("scaffold-solo")).toContainText("Only My Part");
+    await expect(page.getByTestId("scaffold-lead")).toContainText("Mostly My Part");
+    await expect(page.getByTestId("scaffold-blend")).toContainText("All Parts Equal");
+    await expect(page.getByTestId("scaffold-off")).toContainText("Other Parts Only");
+
+    // 4. Scaffold ladder: Only My Part -> Mostly My Part -> All Parts Equal -> Other Parts Only -> Mostly My Part
     for (const mode of ["solo", "lead", "blend", "off", "lead"] as const) {
       await page.getByTestId(`scaffold-${mode}`).click();
       await expect(page.getByTestId(`scaffold-${mode}`)).toHaveAttribute("aria-pressed", "true");
@@ -219,7 +277,7 @@ test.describe("choir-dio E2E rehearsal smoke", () => {
       .getByRole("group", { name: "Count-in" })
       .getByRole("button", { name: "Off" })
       .click();
-    await popover.getByRole("button", { name: "Full SATB" }).click();
+    await popover.getByRole("button", { name: "All Four Parts" }).click();
     await popover.getByRole("button", { name: "Close settings" }).click();
     await expect(popover).toHaveCount(0);
 
