@@ -267,7 +267,7 @@ describe("PitchRollRenderer math & rendering", () => {
     expect(renderer.getMetrics("Alto", "my-part", 1).hasLyricRail).toBe(false);
   });
 
-  it("renders Yousician live tuner while paused, octave badges, tap-to-seek, and non-final Amen veil", () => {
+  it("omits non-final Amen bar, loops upcoming next-verse lyrics/notes seamlessly, removes tuning text, and stabilizes marker", () => {
     const { canvas, getCounts } = createMockCanvas();
     const seeks: number[] = [];
     const renderer = new PitchRollRenderer(canvas, {
@@ -334,8 +334,79 @@ describe("PitchRollRenderer math & rendering", () => {
 
     const textsV1 = getCounts().fillTexts;
     expect(textsV1).toContain("8vb");
-    expect(textsV1.some((t) => t.includes("↑ higher"))).toBe(true);
-    expect(textsV1).toContain("Amen · Final verse");
+    // No tuning text telling the singer if they're in tune or higher/lower
+    expect(textsV1.some((t) => t.includes("↑ higher") || t.includes("↓ lower"))).toBe(false);
+    expect(textsV1.some((t) => t.includes("In Tune"))).toBe(false);
+    // On non-final Verse 1, Amen is NOT shown; instead Verse 2 marker & opening lyric loop seamlessly in
+    expect(textsV1.some((t) => /amen/i.test(t))).toBe(false);
+    expect(textsV1).toContain("Verse 2");
+    const v2FirstWord = withAmen.verses[1]?.syllables[0]?.text ?? "";
+    expect(v2FirstWord.length).toBeGreaterThan(0);
+    expect(textsV1.some((t) => t.startsWith(v2FirstWord))).toBe(true);
+
+    // On the final verse (Verse 4), Amen phrase marker and Amen lyrics DO appear
+    const beforeV4Count = textsV1.length;
+    renderer.render({
+      currentBeat: 47,
+      myPart: "Soprano",
+      zoomMode: "my-part",
+      audibleParts: { Soprano: true, Alto: true, Tenor: true, Bass: true },
+      activeVerseNumber: 4,
+      activePhraseIndex: 3,
+      loop: null,
+      countInBeatsRemaining: 0,
+      isPlaying: false,
+      nowTimeSec: 1.15,
+      micActive: true,
+    });
+    const textsV4 = getCounts().fillTexts.slice(beforeV4Count);
+    expect(textsV4).toContain("Amen");
+    expect(textsV4).toContain("men.");
+
+    // Pitch marker stability: rejects a 1-frame spike and damps ±35¢ jitter smoothly
+    renderer.clearTrace();
+    const stableState = {
+      currentBeat: 4,
+      myPart: "Soprano" as const,
+      zoomMode: "my-part" as const,
+      audibleParts: { Soprano: true, Alto: true, Tenor: true, Bass: true },
+      activeVerseNumber: 1,
+      activePhraseIndex: 0,
+      loop: null,
+      countInBeatsRemaining: 0,
+      isPlaying: true,
+      micActive: true,
+    };
+    const visualTrack: number[] = [];
+    for (let step = 0; step < 18; step++) {
+      const t = 2.0 + step * 0.016;
+      // Alternating ±35¢ jitter + a single-frame +3 semitone harmonic glitch at step 6
+      const cents = step === 6 ? 300 : step % 2 === 0 ? 35 : -35;
+      renderer.pushPitchFrame(
+        {
+          timestampSec: t,
+          beat: 4 + step * 0.04,
+          detectedHz: 440,
+          midiFloat: 67 + cents / 100,
+          confidence: 0.94,
+          rms: 0.09,
+          targetMidi: 67,
+          centsDelta: cents,
+          zone: Math.abs(cents) <= 40 ? "in-pocket" : "off-pitch",
+          isOnsetGrace: false,
+          isBleedUncertain: false,
+          phraseIndex: 0,
+        },
+        true,
+        t,
+      );
+      renderer.render({ ...stableState, nowTimeSec: t });
+      if (step >= 4) {
+        visualTrack.push(renderer.getVisualDisplayMidi());
+      }
+    }
+    const maxVisualDeviationSemitones = Math.max(...visualTrack.map((m) => Math.abs(m - 67)));
+    expect(maxVisualDeviationSemitones).toBeLessThan(0.25);
 
     // Tap-to-seek on canvas (no drag, localX passed) jumps cleanly to tapped beat
     const metrics = renderer.getMetrics("Soprano", "my-part", 1);

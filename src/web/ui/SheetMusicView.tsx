@@ -2,6 +2,7 @@ import type { ComponentChildren } from "preact";
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import type { PartName, SongScore } from "../../shared/baml.js";
 import type { LoopRange } from "../../shared/player-contracts.js";
+import { findAmenCodaStartBeat } from "../audio/engine.js";
 import {
   type ClefKind,
   type EngravedNote,
@@ -342,7 +343,6 @@ function renderSystemSvgContent(
   isThumbnail: boolean,
   activeBeat: number | null,
   loop: LoopRange | null,
-  annotateFinalAmen = false,
 ) {
   const firstStaff = sys.staves[0];
   const lastStaff = sys.staves[sys.staves.length - 1];
@@ -354,25 +354,19 @@ function renderSystemSvgContent(
   return (
     <g key={`sys-${sys.index}`}>
       {/* Phrase / section markings */}
-      {sys.phraseLabels.map((pl) => {
-        const displayLabel =
-          annotateFinalAmen && /^amen\b/i.test(pl.label.trim())
-            ? `${pl.label.toUpperCase()} · FINAL VERSE`
-            : pl.label.toUpperCase();
-        return (
-          <text
-            key={`${sys.index}-ph-${pl.x}-${pl.label}`}
-            x={pl.x}
-            y={pl.y}
-            font-size="10.5"
-            font-weight="700"
-            fill={COLOR_GOLD}
-            letter-spacing="0.03em"
-          >
-            {displayLabel}
-          </text>
-        );
-      })}
+      {sys.phraseLabels.map((pl) => (
+        <text
+          key={`${sys.index}-ph-${pl.x}-${pl.label}`}
+          x={pl.x}
+          y={pl.y}
+          font-size="9.5"
+          font-weight="700"
+          fill={COLOR_GOLD}
+          letter-spacing="0.03em"
+        >
+          {pl.label.toUpperCase()}
+        </text>
+      ))}
 
       {/* Active phrase loop shading in this system */}
       {loop &&
@@ -461,17 +455,24 @@ function renderSystemSvgContent(
           {!isThumbnail && !m.isPickup && m.measureNumber > 1 && (
             <text
               x={m.x0}
-              y={topStaffY - 4}
+              y={topStaffY - 3}
               text-anchor="middle"
-              font-size="9"
+              font-size="8.5"
               font-weight="600"
               fill={COLOR_HARMONY}
             >
               {m.measureNumber}
             </text>
           )}
-          {m.isFinal ? (
+          {m.isFinal || m.isRepeatEnd ? (
             <>
+              {m.isRepeatEnd &&
+                sys.staves.map((staff) => (
+                  <g key={`${sys.index}-rep-${m.measureNumber}-${staff.id}`} fill={COLOR_INK}>
+                    <circle cx={m.x1 - 8.5} cy={staff.lineYs[2] - stepGap} r="1.55" />
+                    <circle cx={m.x1 - 8.5} cy={staff.lineYs[2] + stepGap} r="1.55" />
+                  </g>
+                ))}
               <line
                 x1={m.x1 - 4}
                 y1={topStaffY}
@@ -576,7 +577,7 @@ function renderSystemSvgContent(
             x={lyr.x}
             y={lyr.y}
             text-anchor={lyr.isVerseNumber ? "end" : "middle"}
-            font-size={lyr.isVerseNumber ? "8.5" : "9.5"}
+            font-size={lyr.isVerseNumber ? "9.5" : "10.8"}
             font-weight={lyr.isActiveVerse ? "700" : "400"}
             opacity={lyr.isActiveVerse ? "1" : "0.72"}
             fill={isCurrent ? myColors.main : lyr.isActiveVerse ? COLOR_INK : COLOR_HARMONY}
@@ -679,7 +680,7 @@ export function SheetMusicStage(props: SheetMusicStageProps) {
   const scheme = props.palette ?? getActivePalette();
   const partTokens = getPartColors(myPart, scheme);
   const scrollWrapRef = useRef<HTMLDivElement | null>(null);
-  const [containerWidth, setContainerWidth] = useState(560);
+  const [containerWidth, setContainerWidth] = useState(520);
   const lastScrolledSystemRef = useRef<number>(-1);
 
   useEffect(() => {
@@ -687,8 +688,10 @@ export function SheetMusicStage(props: SheetMusicStageProps) {
     if (!el || typeof ResizeObserver === "undefined") return;
     const measure = () => {
       const w = el.clientWidth;
-      if (w >= 260) {
-        setContainerWidth(Math.min(720, Math.max(330, Math.round(w - 16))));
+      if (w >= 180) {
+        // Keep a >=480 logical engraving width so every system shows >=2 full bars with crisp spacing
+        // and two systems fit simultaneously on mobile even in split mode.
+        setContainerWidth(Math.min(720, Math.max(480, Math.round(w - 12))));
       }
     };
     measure();
@@ -697,23 +700,39 @@ export function SheetMusicStage(props: SheetMusicStageProps) {
     return () => ro.disconnect();
   }, []);
 
+  const verseMeta = useMemo(() => {
+    if (!score?.is_strophic || score.verses.length <= 1) {
+      return { isNonFinalVerse: false, amenCodaStartBeat: score?.total_beats ?? 0 };
+    }
+    let lastVerseNumber = 1;
+    for (const v of score.verses) {
+      if (v.verse_number > lastVerseNumber) lastVerseNumber = v.verse_number;
+    }
+    return {
+      isNonFinalVerse: activeVerseNumber < lastVerseNumber,
+      amenCodaStartBeat: findAmenCodaStartBeat(score),
+    };
+  }, [score, activeVerseNumber]);
+
   const engraved = useMemo(() => {
     if (!score) return null;
+    const hideNonFinalAmen =
+      verseMeta.isNonFinalVerse && verseMeta.amenCodaStartBeat < score.total_beats - 0.1;
     return engraveSheetMusic(score, {
       mode: "full",
       myPart,
       layout: "grand",
       activeVerseNumber,
       systemWidth: containerWidth,
+      maxBeats: hideNonFinalAmen ? verseMeta.amenCodaStartBeat : undefined,
+      repeatEnd: verseMeta.isNonFinalVerse,
     });
-  }, [score, myPart, activeVerseNumber, containerWidth]);
+  }, [score, myPart, activeVerseNumber, containerWidth, verseMeta]);
 
   const playhead = useMemo(() => {
     if (!engraved) return null;
     return engraved.beatToPosition(currentBeat);
   }, [engraved, currentBeat]);
-
-  const isMultiVerseStrophic = Boolean(score?.is_strophic && (score.verses.length ?? 0) > 1);
 
   // Memoize the static engraved SVG tree so 30Hz playback only updates the lightweight playhead & active-note halo.
   const staticSystemsSvg = useMemo(() => {
@@ -731,10 +750,9 @@ export function SheetMusicStage(props: SheetMusicStageProps) {
         false,
         null,
         loop,
-        isMultiVerseStrophic,
       ),
     );
-  }, [engraved, myPart, scheme, loop, isMultiVerseStrophic]);
+  }, [engraved, myPart, scheme, loop]);
 
   const activeNoteHalo = useMemo(() => {
     if (!engraved || !playhead) return null;
@@ -769,24 +787,29 @@ export function SheetMusicStage(props: SheetMusicStageProps) {
     );
   }, [engraved, playhead, currentBeat, partTokens.soft]);
 
-  // Gently scroll when playback moves onto a new musical system
+  // Scroll smoothly on natural 1-system advance; snap cleanly on multi-system jumps or verse wraps
   useEffect(() => {
     const el = scrollWrapRef.current;
     if (!el || !playhead || !engraved) return;
-    if (lastScrolledSystemRef.current === playhead.systemIndex) return;
+    const prevSys = lastScrolledSystemRef.current;
+    if (prevSys === playhead.systemIndex) return;
     lastScrolledSystemRef.current = playhead.systemIndex;
 
     const sys = engraved.systems[playhead.systemIndex];
     if (!sys) return;
     const svgEl = el.querySelector("svg");
     const scale = svgEl ? svgEl.clientWidth / engraved.width : 1;
-    const targetTop = Math.max(0, sys.y * scale - 12);
-    if (Math.abs(el.scrollTop - targetTop) > 28) {
+    const targetTop = Math.max(0, sys.y * scale - 6);
+    if (Math.abs(el.scrollTop - targetTop) > 16) {
       const reduceMotion =
         typeof window !== "undefined" &&
         typeof window.matchMedia === "function" &&
         window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-      el.scrollTo({ top: targetTop, behavior: reduceMotion ? "auto" : "smooth" });
+      const isNaturalSingleStep = prevSys >= 0 && playhead.systemIndex === prevSys + 1;
+      el.scrollTo({
+        top: targetTop,
+        behavior: reduceMotion || !isNaturalSingleStep ? "auto" : "smooth",
+      });
     }
   }, [playhead, engraved]);
 

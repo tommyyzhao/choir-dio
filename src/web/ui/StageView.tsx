@@ -256,10 +256,7 @@ export function StageView(props: StageViewProps) {
   const [recap, setRecap] = useState<RecapSummaryWithInsights | null>(null);
   const [scrubLabel, setScrubLabel] = useState<string | null>(null);
   const [statusToast, setStatusToast] = useState<string | null>(null);
-  const [companionState, setCompanionState] = useState<{
-    mood: VoiceIconMood;
-    label: string | null;
-  }>({ mood: "idle", label: null });
+  const [companionMood, setCompanionMood] = useState<VoiceIconMood>("idle");
 
   const fallbackAuraRef = useRef(createInitialAuraReactiveState());
   const auraReactiveRef = props.auraReactiveRef ?? fallbackAuraRef;
@@ -291,9 +288,7 @@ export function StageView(props: StageViewProps) {
     inPocketHoldUntilSec: number;
     radiantUntilSec: number;
     mood: VoiceIconMood;
-    label: string | null;
     pendingMood: VoiceIconMood;
-    pendingLabel: string | null;
     pendingSinceSec: number;
   }>({
     zone: null,
@@ -303,9 +298,7 @@ export function StageView(props: StageViewProps) {
     inPocketHoldUntilSec: 0,
     radiantUntilSec: 0,
     mood: "idle",
-    label: null,
     pendingMood: "idle",
-    pendingLabel: null,
     pendingSinceSec: 0,
   });
 
@@ -342,6 +335,7 @@ export function StageView(props: StageViewProps) {
     activeVerseNumber,
     activePhraseIndex,
     loop,
+    loopSong,
     countInBeatsRemaining: 0,
     isPlaying: false,
     isScrubbing: false,
@@ -445,20 +439,12 @@ export function StageView(props: StageViewProps) {
       return;
     }
 
-    const noteName =
-      frame.midiFloat !== null && Number.isFinite(frame.midiFloat)
-        ? midiToNoteName(Math.round(frame.midiFloat))
-        : null;
-
     let nextMood: VoiceIconMood = "singing";
-    let nextLabel: string | null = noteName;
     if (frame.zone === "in-pocket") {
       nextMood = "in-pocket";
-      nextLabel = noteName ? `${noteName} · In Tune` : "In Tune";
     } else if (frame.zone === "drift" || frame.zone === "off-pitch") {
       const sharp = (frame.centsDelta ?? 0) > 0;
       nextMood = sharp ? "sharp" : "flat";
-      nextLabel = noteName ? `${noteName} ${sharp ? "↓" : "↑"}` : sharp ? "↓" : "↑";
     }
 
     // Hold "in-pocket" calmly for ~450ms instead of twitching on brief drift or vibrato edges.
@@ -470,24 +456,21 @@ export function StageView(props: StageViewProps) {
       return;
     }
 
-    // 110ms companion HUD hysteresis keeps feedback calm instead of flickering on vibrato edges.
-    if (nextMood === live.mood && nextLabel === live.label) {
+    // 130ms companion mood hysteresis keeps visual feedback calm instead of flickering on vibrato edges.
+    if (nextMood === live.mood) {
       live.pendingMood = nextMood;
-      live.pendingLabel = nextLabel;
       live.pendingSinceSec = 0;
       return;
     }
-    if (nextMood !== live.pendingMood || nextLabel !== live.pendingLabel) {
+    if (nextMood !== live.pendingMood) {
       live.pendingMood = nextMood;
-      live.pendingLabel = nextLabel;
       live.pendingSinceSec = nowSec;
       return;
     }
-    if (nowSec - live.pendingSinceSec >= 0.11 || live.mood === "idle" || live.mood === "radiant") {
+    if (nowSec - live.pendingSinceSec >= 0.13 || live.mood === "idle" || live.mood === "radiant") {
       live.mood = nextMood;
-      live.label = nextLabel;
       live.pendingSinceSec = 0;
-      setCompanionState({ mood: nextMood, label: nextLabel });
+      setCompanionMood(nextMood);
     }
   }, []);
 
@@ -510,11 +493,9 @@ export function StageView(props: StageViewProps) {
       const live = pitchLiveRef.current;
       live.radiantUntilSec = nowSec + 1.4;
       live.mood = "radiant";
-      live.label = "Gold Phrase!";
       live.pendingMood = "radiant";
-      live.pendingLabel = "Gold Phrase!";
       live.pendingSinceSec = 0;
-      setCompanionState({ mood: "radiant", label: "Gold Phrase!" });
+      setCompanionMood("radiant");
     },
     [auraReactiveRef],
   );
@@ -823,17 +804,15 @@ export function StageView(props: StageViewProps) {
         livePitch.streakStartSec = 0;
         if (!inRadiantWindow) {
           const idleMood: VoiceIconMood = playingNow ? "singing" : "idle";
-          if (livePitch.mood !== idleMood || livePitch.label !== null) {
+          if (livePitch.mood !== idleMood) {
             livePitch.mood = idleMood;
-            livePitch.label = null;
-            setCompanionState({ mood: idleMood, label: null });
+            setCompanionMood(idleMood);
           }
         }
       } else if (!inRadiantWindow && livePitch.mood === "radiant") {
         const fallbackMood: VoiceIconMood = playingNow ? "singing" : "idle";
         livePitch.mood = fallbackMood;
-        livePitch.label = null;
-        setCompanionState({ mood: fallbackMood, label: null });
+        setCompanionMood(fallbackMood);
       }
 
       const inPocketStreakSec =
@@ -856,6 +835,7 @@ export function StageView(props: StageViewProps) {
       rs.activeVerseNumber = snap.verseNumber ?? liveRefs.current.activeVerseNumber;
       rs.activePhraseIndex = phraseIdx;
       rs.loop = liveRefs.current.loop;
+      rs.loopSong = liveRefs.current.loopSong;
       rs.countInBeatsRemaining = snap.countInBeatsRemaining;
       rs.isPlaying = playingNow;
       rs.palette = liveRefs.current.palette;
@@ -1447,7 +1427,7 @@ export function StageView(props: StageViewProps) {
     slug;
 
   const effectiveCompanionMood: VoiceIconMood =
-    companionState.mood !== "idle" ? companionState.mood : isPlayingOrCounting ? "singing" : "idle";
+    companionMood !== "idle" ? companionMood : isPlayingOrCounting ? "singing" : "idle";
 
   return (
     <main class="stage-shell" data-testid="stage-view">
@@ -1671,9 +1651,6 @@ export function StageView(props: StageViewProps) {
                 size={24}
                 mood={effectiveCompanionMood}
               />
-              {companionState.label && (
-                <span class="live-companion-text">{companionState.label}</span>
-              )}
             </div>
 
             {loading && (

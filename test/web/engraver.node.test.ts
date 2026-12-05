@@ -118,4 +118,44 @@ describe("Vector SVG Sheet Music Engraver", () => {
     expect(preview).toContain("O come");
     expect(preview.endsWith("…")).toBe(true);
   });
+
+  it("fits at least two full measures per system on mobile widths and hides non-final Amen with repeat barline", () => {
+    const mobileEmmanuel = engraveSheetMusic(emmanuel, {
+      mode: "full",
+      myPart: PartName.Soprano,
+      layout: "grand",
+      systemWidth: 480,
+      repeatEnd: true,
+    });
+    for (const sys of mobileEmmanuel.systems) {
+      const fullMeasures = sys.measures.filter((m) => !m.isPickup);
+      expect(fullMeasures.length).toBeGreaterThanOrEqual(2);
+    }
+    const lastSys = mobileEmmanuel.systems[mobileEmmanuel.systems.length - 1];
+    const lastMeasure = lastSys?.measures[lastSys.measures.length - 1];
+    expect(lastMeasure?.isRepeatEnd).toBe(true);
+    expect(lastMeasure?.isFinal).toBe(false);
+
+    // Truncating before Amen on a non-final verse omits Amen phrase & measures completely
+    const withAmen: SongScore = {
+      ...oldHundredth,
+      total_beats: 52,
+      phrases: [
+        ...oldHundredth.phrases,
+        { index: 4, start_beat: 48, end_beat: 52, section_name: "Amen", caption: "A-men." },
+      ],
+    };
+    const nonFinalSheet = engraveSheetMusic(withAmen, {
+      mode: "full",
+      myPart: PartName.Soprano,
+      layout: "grand",
+      systemWidth: 480,
+      maxBeats: 48,
+      repeatEnd: true,
+    });
+    expect(
+      nonFinalSheet.systems.flatMap((s) => s.phraseLabels).some((p) => /amen/i.test(p.label)),
+    ).toBe(false);
+    expect(nonFinalSheet.systems[nonFinalSheet.systems.length - 1]?.endBeat).toBe(48);
+  });
 });

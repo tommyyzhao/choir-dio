@@ -21,6 +21,7 @@ export interface EngraveOptions {
   activeVerseNumber?: number;
   maxBeats?: number;
   systemWidth?: number;
+  repeatEnd?: boolean;
 }
 
 export interface KeySignatureSpec {
@@ -47,6 +48,7 @@ export interface EngravedMeasure {
   x1: number;
   showBarlineAfter: boolean;
   isFinal: boolean;
+  isRepeatEnd: boolean;
 }
 
 export interface EngravedStaff {
@@ -481,7 +483,7 @@ export function engraveSheetMusic(score: SongScore, options: EngraveOptions): En
   const myPart = options.myPart;
   const stepGap = mode === "thumbnail" ? STEP_GAP_THUMB : STEP_GAP_FULL;
   const staffHeight = stepGap * 8;
-  const staffSpanGap = stepGap * 13.5;
+  const staffSpanGap = stepGap * 9.8;
   const keySig = resolveKeySignature(score.key_tonic_pc, score.mode);
   const allVerses = mode === "full" ? buildAllVersesLyrics(score) : [];
   const resolvedActiveVerse =
@@ -513,17 +515,34 @@ export function engraveSheetMusic(score: SongScore, options: EngraveOptions): En
   } else {
     let idx = 0;
     while (idx < visibleMeasures.length) {
-      const chunk = visibleMeasures.slice(idx, idx + targetMeasuresPerSystem);
+      // Never let a short anacrusis/pickup steal one of the full measure slots on System 0.
+      const extraForPickup = idx === 0 && visibleMeasures[0]?.isPickup ? 1 : 0;
+      const chunk = visibleMeasures.slice(idx, idx + targetMeasuresPerSystem + extraForPickup);
       systemGroups.push(chunk);
       idx += chunk.length;
+    }
+    // Avoid lonely 1-measure orphan lines at the end of the score so every system shows >=2 bars.
+    if (systemGroups.length >= 2) {
+      const lastGroup = systemGroups[systemGroups.length - 1];
+      const prevGroup = systemGroups[systemGroups.length - 2];
+      if (lastGroup && prevGroup && lastGroup.length === 1) {
+        if (prevGroup.length >= 3 && !prevGroup[0]?.isPickup) {
+          const moved = prevGroup.pop();
+          if (moved) lastGroup.unshift(moved);
+        } else {
+          prevGroup.push(...lastGroup);
+          systemGroups.pop();
+        }
+      }
     }
   }
 
   const systems: EngravedSystem[] = [];
-  let yCursor = mode === "thumbnail" ? 18 : 14;
-  const systemSpacing = mode === "thumbnail" ? 10 : 22;
-  const lyricLineGap = 12.5;
+  let yCursor = mode === "thumbnail" ? 18 : 12;
+  const systemSpacing = mode === "thumbnail" ? 10 : 14;
+  const lyricLineGap = 11.8;
   const lastMeasureNum = visibleMeasures[visibleMeasures.length - 1]?.measureNumber ?? 0;
+  const repeatEnd = Boolean(options.repeatEnd);
 
   // Prepare per-measure accidental state across the whole score cleanly per staff+step
   const activePartsToRender: readonly PartName[] = layout === "grand" ? PART_NAMES : [myPart];
@@ -547,7 +566,7 @@ export function engraveSheetMusic(score: SongScore, options: EngraveOptions): En
 
     const topPadding = mode === "thumbnail" ? 14 : 18;
     const lyricSpace =
-      allVerses.length > 0 ? 8 + allVerses.length * lyricLineGap : mode === "full" ? 10 : 10;
+      allVerses.length > 0 ? 6 + allVerses.length * lyricLineGap : mode === "full" ? 8 : 10;
     const upperBottomY = yCursor + topPadding + staffHeight;
     const lowerBottomY = upperBottomY + staffSpanGap + staffHeight;
 
@@ -600,12 +619,12 @@ export function engraveSheetMusic(score: SongScore, options: EngraveOptions): En
     }
 
     const lowestStaffBottomY = staves[staves.length - 1]?.bottomY ?? upperBottomY;
-    const systemHeight = lowestStaffBottomY - yCursor + (layout === "grand" ? 20 : 16) + lyricSpace;
+    const systemHeight = lowestStaffBottomY - yCursor + (layout === "grand" ? 12 : 12) + lyricSpace;
 
     // Distribute measure widths proportionally to beat durations (giving pickups breathing room)
     const availableMeasureWidth = Math.max(80, rightX - firstContentStartX);
     const measureWeight = (m: MeasureWindow) =>
-      m.isPickup ? Math.max(1.5, m.endBeat - m.startBeat) : Math.max(0.5, m.endBeat - m.startBeat);
+      m.isPickup ? Math.max(1.35, m.endBeat - m.startBeat) : Math.max(0.5, m.endBeat - m.startBeat);
     const totalGroupWeight = group.reduce((acc, m) => acc + measureWeight(m), 0);
 
     const engravedMeasures: EngravedMeasure[] = [];
@@ -616,8 +635,9 @@ export function engraveSheetMusic(score: SongScore, options: EngraveOptions): En
       const mWidth = (measureWeight(m) / totalGroupWeight) * availableMeasureWidth;
       const x0 = measureX;
       const x1 = mi === group.length - 1 ? rightX : measureX + mWidth;
-      const padL = mi === 0 ? 10 : 14;
-      const padR = m.measureNumber === lastMeasureNum ? 12 : 10;
+      const padL = mi === 0 ? (allVerses.length > 1 ? 18 : 12) : 14;
+      const isLastOverall = mode === "full" && m.measureNumber === lastMeasureNum;
+      const padR = isLastOverall ? (repeatEnd ? 18 : 12) : 10;
       engravedMeasures.push({
         measureNumber: m.measureNumber,
         isPickup: m.isPickup,
@@ -628,7 +648,8 @@ export function engraveSheetMusic(score: SongScore, options: EngraveOptions): En
         contentX1: Math.max(x0 + padL + 8, x1 - padR),
         x1,
         showBarlineAfter: true,
-        isFinal: mode === "full" && m.measureNumber === lastMeasureNum,
+        isFinal: isLastOverall && !repeatEnd,
+        isRepeatEnd: isLastOverall && repeatEnd,
       });
       measureX = x1;
     }
@@ -935,7 +956,7 @@ export function engraveSheetMusic(score: SongScore, options: EngraveOptions): En
     if (allVerses.length > 0) {
       const sysStartBeat = engravedMeasures[0]?.startBeat ?? 0;
       const sysEndBeat = engravedMeasures[engravedMeasures.length - 1]?.endBeat ?? 0;
-      const baseLyricY = lowestStaffBottomY + (layout === "grand" ? 18 : 17);
+      const baseLyricY = lowestStaffBottomY + 15;
       const showVerseNumbers = allVerses.length > 1;
 
       for (let vi = 0; vi < allVerses.length; vi++) {
@@ -981,7 +1002,7 @@ export function engraveSheetMusic(score: SongScore, options: EngraveOptions): En
       }
     }
 
-    // Phrase / Section headers in full view (placed above measure bar numbers)
+    // Phrase / Section headers in full view (placed clearly above measure bar numbers)
     const phraseLabels: { label: string; x: number; y: number }[] = [];
     if (mode === "full") {
       const sysStart = engravedMeasures[0]?.startBeat ?? 0;
@@ -993,7 +1014,7 @@ export function engraveSheetMusic(score: SongScore, options: EngraveOptions): En
             phraseLabels.push({
               label: text,
               x: beatToXInSystem(ph.start_beat),
-              y: yCursor + 9,
+              y: yCursor + 7,
             });
           }
         }
