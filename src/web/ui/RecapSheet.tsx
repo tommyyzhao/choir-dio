@@ -1,8 +1,10 @@
 import type { Phrase, PhraseScore, RecapSummary, ServiceSetSong } from "../../shared/baml.js";
+import { getPartColors, type PartPaletteScheme } from "../theme/palettes.js";
 
 export interface RecapSheetProps {
   recap: RecapSummary | null;
   phrases: readonly Phrase[];
+  palette?: PartPaletteScheme;
   nextSundaySong: ServiceSetSong | null;
   onPracticeWeakestPhrase: (phraseIndex: number) => void;
   onPracticePhrase: (phraseIndex: number) => void;
@@ -27,6 +29,7 @@ export function RecapSheet(props: RecapSheetProps) {
 
   const weakestIndex = recap.weakest_phrase_idx;
   const weakestTarget = weakestIndex ?? props.phrases[0]?.index ?? 0;
+  const partTokens = getPartColors(recap.part, props.palette);
 
   return (
     <div class="modal-backdrop">
@@ -54,9 +57,11 @@ export function RecapSheet(props: RecapSheetProps) {
           </button>
         </div>
 
-        <div class="recap-score-hero">
+        <div class="recap-score-hero" style={{ borderLeft: `4px solid ${partTokens.main}` }}>
           <div>
-            <div class="setting-label">In-Tune · {recap.part}</div>
+            <div class="setting-label" style={{ color: partTokens.main }}>
+              {recap.part}
+            </div>
             <div class="recap-pct" data-testid="recap-accuracy">
               {Math.round(recap.accuracy_pct)}%
             </div>
@@ -68,7 +73,7 @@ export function RecapSheet(props: RecapSheetProps) {
 
         {recap.phrase_scores.length > 0 && (
           <div class="setting-group">
-            <span class="setting-label">Phrase Heatmap (tap any phrase to loop)</span>
+            <span class="setting-label">Phrases</span>
             <div class="phrase-heatmap" data-testid="phrase-heatmap">
               {recap.phrase_scores.map((ps) => {
                 const phrase = props.phrases[ps.phrase_index];
@@ -108,7 +113,7 @@ export function RecapSheet(props: RecapSheetProps) {
             data-testid="practice-weakest-btn"
             onClick={() => props.onPracticeWeakestPhrase(weakestTarget)}
           >
-            Practice Weakest Phrase
+            Loop Weakest
             {recap.weakest_phrase_label ? ` · ${recap.weakest_phrase_label}` : ""}
           </button>
           <div class="recap-secondary-row">
@@ -121,7 +126,7 @@ export function RecapSheet(props: RecapSheetProps) {
                 class="btn btn-brass"
                 onClick={() => props.onNextSundaySong(nextSundaySong.song_slug)}
               >
-                Next Sunday Hymn
+                Next Hymn
               </button>
             )}
           </div>

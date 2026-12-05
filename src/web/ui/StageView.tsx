@@ -34,6 +34,7 @@ import {
   type ClientSessionSnapshot,
   scoreSamplesLocally,
 } from "../state/session.js";
+import { getPartColors, type PartPaletteScheme } from "../theme/palettes.js";
 import { RecapSheet } from "./RecapSheet.js";
 import { SettingsPopover } from "./SettingsPopover.js";
 import { SheetMusicStage } from "./SheetMusicView.js";
@@ -45,6 +46,7 @@ export interface StageViewProps {
   slug: string;
   session: ClientSession;
   snapshot: ClientSessionSnapshot;
+  palette: PartPaletteScheme;
   serviceSet: ServiceSet | null;
   onBack: () => void;
   onSwitchSong: (slug: string) => void;
@@ -183,7 +185,7 @@ function defaultSheetLayout(): NotationLayout {
 }
 
 export function StageView(props: StageViewProps) {
-  const { slug, session, snapshot, serviceSet } = props;
+  const { slug, session, snapshot, palette, serviceSet } = props;
 
   const [score, setScore] = useState<SongScore | null>(
     () => session.getCachedSong(slug)?.score ?? null,
@@ -211,8 +213,10 @@ export function StageView(props: StageViewProps) {
   const [loop, setLoop] = useState<LoopRange | null>(null);
   const [micEnabled, setMicEnabled] = useState(false);
   const [micState, setMicState] = useState<MicStatusState>("requesting");
+  const [micBlockedDismissed, setMicBlockedDismissed] = useState(false);
   const [bleedRecommended, setBleedRecommended] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [voicesOpen, setVoicesOpen] = useState(false);
   const [recap, setRecap] = useState<RecapSummary | null>(null);
   const [scrubLabel, setScrubLabel] = useState<string | null>(null);
   const [statusToast, setStatusToast] = useState<string | null>(null);
@@ -252,6 +256,7 @@ export function StageView(props: StageViewProps) {
     countInBeatsRemaining: 0,
     isPlaying: false,
     isScrubbing: false,
+    palette,
   });
 
   const liveRefs = useRef({
@@ -270,6 +275,7 @@ export function StageView(props: StageViewProps) {
     micState,
     viewMode,
     sheetLayout,
+    palette,
     recapOpen: false,
     bleedHintVisible: false,
     serviceSlug: serviceSet?.slug ?? null,
@@ -291,6 +297,7 @@ export function StageView(props: StageViewProps) {
     micState,
     viewMode,
     sheetLayout,
+    palette,
     recapOpen: recap !== null,
     bleedHintVisible: micEnabled && bleedRecommended && !snapshot.bleedHintDismissed,
     serviceSlug: serviceSet?.slug ?? null,
@@ -300,6 +307,11 @@ export function StageView(props: StageViewProps) {
     setMyPart(snapshot.preferredPart);
     audioEngineRef.current?.updateConfig({ myPart: snapshot.preferredPart });
   }, [snapshot.preferredPart]);
+
+  useEffect(() => {
+    renderStateRef.current.palette = palette;
+    rendererRef.current?.render(renderStateRef.current);
+  }, [palette]);
 
   const requestMicrophoneStart = useCallback(async (fromUserGesture: boolean): Promise<boolean> => {
     const tracker = pitchTrackerRef.current;
@@ -315,26 +327,26 @@ export function StageView(props: StageViewProps) {
       setMicEnabled(false);
       setMicState("unavailable");
       if (fromUserGesture) {
-        setStatusToast("No microphone access in this browser — continuing with audio rehearsal.");
-        setTimeout(() => setStatusToast(null), 3500);
+        setStatusToast("Microphone unavailable.");
+        setTimeout(() => setStatusToast(null), 3000);
       }
       return false;
     }
 
     setMicState("requesting");
     try {
-      const AudioCtx =
-        window.AudioContext ||
-        (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-      const ctx = engine.context ?? (AudioCtx ? new AudioCtx() : null);
+      const ctx = engine.ensureContext();
       if (!ctx) {
         setMicEnabled(false);
         setMicState("unavailable");
         return false;
       }
-      await tracker.start(ctx, engine.getLoopbackStream());
+      await tracker.start(ctx, engine.getLoopbackStream(), {
+        allowSuspended: !fromUserGesture,
+      });
       micManuallyDisabledRef.current = false;
       micGestureRetryNeededRef.current = false;
+      setMicBlockedDismissed(false);
       setMicEnabled(true);
       setMicState("listening");
       setStatusToast(null);
@@ -348,10 +360,10 @@ export function StageView(props: StageViewProps) {
       } else {
         setStatusToast(
           nextState === "blocked"
-            ? "Microphone permission was declined. Allow mic access in browser settings to see live pitch tuning."
-            : "Microphone unavailable — audio rehearsal continues normally.",
+            ? "Microphone permission declined in browser settings."
+            : "Microphone unavailable.",
         );
-        setTimeout(() => setStatusToast(null), 3500);
+        setTimeout(() => setStatusToast(null), 3200);
       }
       return false;
     }
@@ -386,7 +398,7 @@ export function StageView(props: StageViewProps) {
         liveRefs.current.serviceSlug,
       );
 
-      // Show end-of-run recap ONLY when live pitch feedback was actually active (never show a "Practice Logged" popup).
+      // Show end-of-run recap ONLY when live pitch feedback was active; mic-off runs complete silently.
       if (summary.mic_enabled && (summary.total_voiced_frames > 0 || forceMicOn)) {
         setRecap(summary);
       }
@@ -488,6 +500,7 @@ export function StageView(props: StageViewProps) {
       rs.loop = liveRefs.current.loop;
       rs.countInBeatsRemaining = snap.countInBeatsRemaining;
       rs.isPlaying = snap.status === "playing" || snap.status === "counting-in";
+      rs.palette = liveRefs.current.palette;
 
       rendererRef.current?.render(rs);
       rafId = window.requestAnimationFrame(tick);
@@ -507,12 +520,54 @@ export function StageView(props: StageViewProps) {
     };
   }, [finishRun]);
 
-  // Ask for microphone permission automatically by default when entering Rehearsal Stage.
+  // Ask for microphone permission automatically by default on Rehearsal Stage mount.
   useEffect(() => {
     if (micAutoAttemptedRef.current || micManuallyDisabledRef.current) return;
     micAutoAttemptedRef.current = true;
     void requestMicrophoneStart(false);
   }, [requestMicrophoneStart]);
+
+  // Keep mobile screens awake during active rehearsal playback.
+  useEffect(() => {
+    const active = status === "playing" || status === "counting-in";
+    if (!active) return;
+    if (typeof navigator === "undefined" || !("wakeLock" in navigator)) return;
+
+    let released = false;
+    let sentinel: WakeLockSentinel | null = null;
+    const acquire = () => {
+      const api = (
+        navigator as Navigator & {
+          wakeLock?: { request(type: "screen"): Promise<WakeLockSentinel> };
+        }
+      ).wakeLock;
+      if (!api || document.visibilityState !== "visible") return;
+      void api
+        .request("screen")
+        .then((next) => {
+          if (released) {
+            void next.release().catch(() => undefined);
+          } else {
+            sentinel = next;
+          }
+        })
+        .catch(() => undefined);
+    };
+
+    acquire();
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") acquire();
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+
+    return () => {
+      released = true;
+      document.removeEventListener("visibilitychange", onVisibility);
+      if (sentinel) {
+        void sentinel.release().catch(() => undefined);
+      }
+    };
+  }, [status]);
 
   // Resize canvas crisply whenever container size, DPR, or split/pitch view mode changes.
   useEffect(() => {
@@ -577,7 +632,7 @@ export function StageView(props: StageViewProps) {
       .then((detail) => applyScore(detail.score))
       .catch((err) => {
         if (!cancelled) {
-          setError(err instanceof Error ? err.message : "Could not load song score.");
+          setError(err instanceof Error ? err.message : "Could not load score.");
         }
       })
       .finally(() => {
@@ -589,7 +644,7 @@ export function StageView(props: StageViewProps) {
     };
   }, [slug, session]);
 
-  // Expose Playwright / manual test hook cleanly on window.__choirDioTest
+  // Expose Playwright test hook on window.__choirDioTest
   useEffect(() => {
     window.__choirDioTest = {
       emitPitchFrame: (partial) => {
@@ -722,7 +777,7 @@ export function StageView(props: StageViewProps) {
         {
           song_slug: score.slug,
           sort_order: entries.length + 1,
-          liturgical_role: "Archive",
+          liturgical_role: "Library",
           song: {
             slug: score.slug,
             title: score.title,
@@ -765,18 +820,24 @@ export function StageView(props: StageViewProps) {
     return pills;
   }, [score]);
 
-  const handleTogglePlay = async () => {
+  const handleTogglePlay = useCallback(async () => {
     const engine = audioEngineRef.current;
-    if (!engine || !score) return;
-    if (status === "playing" || status === "counting-in") {
+    const currentScore = scoreRef.current;
+    if (!engine || !currentScore) return;
+    const snap = engine.getPlaybackSnapshot();
+    if (snap.status === "playing" || snap.status === "counting-in") {
       engine.pause();
       return;
     }
     await engine.play();
-    if (!micManuallyDisabledRef.current && micGestureRetryNeededRef.current && !micEnabled) {
+    if (
+      !micManuallyDisabledRef.current &&
+      micGestureRetryNeededRef.current &&
+      !liveRefs.current.micEnabled
+    ) {
       void requestMicrophoneStart(false);
     }
-  };
+  }, [requestMicrophoneStart]);
 
   const handlePlayPitch = async () => {
     const engine = audioEngineRef.current;
@@ -785,22 +846,36 @@ export function StageView(props: StageViewProps) {
     await engine.playStartingPitch(myPart, snap.beat);
   };
 
-  const handleSeekBeat = (beat: number) => {
-    audioEngineRef.current?.seek(beat);
-    renderStateRef.current.currentBeat = beat;
-    setDisplayBeat(beat);
-    setActivePhraseIndex(resolveStagePhraseIndex(scoreRef.current, beat));
+  const handleSeekBeat = useCallback((beat: number) => {
+    const currentScore = scoreRef.current;
+    const clamped = currentScore
+      ? Math.max(0, Math.min(currentScore.total_beats, beat))
+      : Math.max(0, beat);
+    audioEngineRef.current?.seek(clamped);
+    renderStateRef.current.currentBeat = clamped;
+    setDisplayBeat(clamped);
+    setActivePhraseIndex(resolveStagePhraseIndex(currentScore, clamped));
     rendererRef.current?.render(renderStateRef.current);
-  };
+  }, []);
 
-  const handleTogglePhraseLoop = () => {
-    if (!score || score.phrases.length === 0) return;
+  const handleRestart = useCallback(() => {
+    const targetBeat = loop ? loop.startBeat : 0;
+    simulatedSamplesRef.current = [];
+    pitchTrackerRef.current?.clearSamples();
+    rendererRef.current?.clearTrace();
+    handleSeekBeat(targetBeat);
+  }, [handleSeekBeat, loop]);
+
+  const handleTogglePhraseLoop = useCallback(() => {
+    const currentScore = scoreRef.current;
+    if (!currentScore || currentScore.phrases.length === 0) return;
     if (loop !== null) {
       setLoop(null);
       audioEngineRef.current?.updateConfig({ loop: null });
       return;
     }
-    const phrase = score.phrases[activePhraseIndex] ?? score.phrases[0];
+    const phrase =
+      currentScore.phrases[liveRefs.current.activePhraseIndex] ?? currentScore.phrases[0];
     if (!phrase) return;
     const nextLoop: LoopRange = {
       startBeat: phrase.start_beat,
@@ -811,7 +886,48 @@ export function StageView(props: StageViewProps) {
     audioEngineRef.current?.updateConfig({ loop: nextLoop });
     handleSeekBeat(phrase.start_beat);
     rendererRef.current?.clearTrace();
-  };
+  }, [handleSeekBeat, loop]);
+
+  // Desktop keyboard shortcuts for rehearsal flow.
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.metaKey || event.ctrlKey || event.altKey) return;
+      if (settingsOpen || voicesOpen || recap !== null) {
+        if (event.key === "Escape") setVoicesOpen(false);
+        return;
+      }
+      const tag = (event.target as HTMLElement | null)?.tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+
+      if (event.code === "Space") {
+        event.preventDefault();
+        void handleTogglePlay();
+      } else if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+        const currentScore = scoreRef.current;
+        if (!currentScore) return;
+        event.preventDefault();
+        const step = event.shiftKey ? 4 : 1;
+        const current = audioEngineRef.current?.getPlaybackSnapshot().beat ?? 0;
+        handleSeekBeat(current + (event.key === "ArrowLeft" ? -step : step));
+      } else if (event.code === "KeyR") {
+        event.preventDefault();
+        handleRestart();
+      } else if (event.code === "KeyL") {
+        event.preventDefault();
+        handleTogglePhraseLoop();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [
+    handleRestart,
+    handleSeekBeat,
+    handleTogglePhraseLoop,
+    handleTogglePlay,
+    recap,
+    settingsOpen,
+    voicesOpen,
+  ]);
 
   const handleJumpToPhrase = (phraseIdx: number, startLoopAndPlay = false) => {
     if (!score) return;
@@ -887,41 +1003,10 @@ export function StageView(props: StageViewProps) {
   };
 
   const bleedBannerVisible = micEnabled && bleedRecommended && !snapshot.bleedHintDismissed;
-
-  const micCopy = (() => {
-    switch (micState) {
-      case "listening":
-        return {
-          title: "Microphone On",
-          subtitle: "Live pitch feedback as you sing",
-          btnLabel: "Turn Off Mic",
-        };
-      case "requesting":
-        return {
-          title: "Waiting for Microphone Permission",
-          subtitle: "Allow access to see live pitch tuning while you sing",
-          btnLabel: "Turn On Microphone",
-        };
-      case "blocked":
-        return {
-          title: "Microphone Permission Needed",
-          subtitle: "Blocked in browser settings — allow mic to see live tuning feedback",
-          btnLabel: "Turn On Microphone",
-        };
-      case "unavailable":
-        return {
-          title: "Audio Rehearsal Only",
-          subtitle: "No microphone detected — tap to retry or sing along with your part",
-          btnLabel: "Turn On Microphone",
-        };
-      case "off":
-        return {
-          title: "Microphone Off",
-          subtitle: "Turn on to compare your singing pitch against the score",
-          btnLabel: "Turn On Microphone",
-        };
-    }
-  })();
+  const blockedBannerVisible = micState === "blocked" && !micBlockedDismissed;
+  const myPartTokens = getPartColors(myPart, palette);
+  const audibleCount = PART_NAMES.filter((part) => audibleParts[part]).length;
+  const tempoModified = Math.abs(tempoScale - 1) >= 0.01;
 
   return (
     <main class="stage-shell" data-testid="stage-view">
@@ -932,18 +1017,23 @@ export function StageView(props: StageViewProps) {
         <button
           type="button"
           class="btn btn-ghost"
-          aria-label="Back to Sunday songs"
+          aria-label="Back to songs"
           data-testid="back-home-btn"
           onClick={props.onBack}
         >
           ←
         </button>
 
-        <img src="/brand/saint-pauls-logo.png" alt="" class="stage-brand-mark" aria-hidden="true" />
+        <img
+          src="/brand/saint-pauls-cross.png"
+          alt=""
+          class="stage-brand-mark"
+          aria-hidden="true"
+        />
 
         <select
           class="stage-song-select"
-          aria-label="Switch Sunday song"
+          aria-label="Switch song"
           data-testid="song-switcher"
           value={slug}
           onChange={(e) => {
@@ -954,11 +1044,8 @@ export function StageView(props: StageViewProps) {
           }}
         >
           {sundaySwitcherOptions.length > 0 ? (
-            sundaySwitcherOptions.map((entry, index) => (
+            sundaySwitcherOptions.map((entry) => (
               <option key={entry.song_slug} value={entry.song_slug}>
-                {serviceSet
-                  ? `${serviceSet.label} (${index + 1}/${sundaySwitcherOptions.length}): `
-                  : ""}
                 {entry.song?.title ?? entry.song_slug}
               </option>
             ))
@@ -967,10 +1054,22 @@ export function StageView(props: StageViewProps) {
           )}
         </select>
 
+        {tempoModified && (
+          <button
+            type="button"
+            class="btn tempo-badge"
+            data-testid="tempo-badge"
+            aria-label={`Tempo ${Math.round(tempoScale * 100)} percent — open settings`}
+            onClick={() => setSettingsOpen(true)}
+          >
+            {Math.round(tempoScale * 100)}%
+          </button>
+        )}
+
         <button
           type="button"
           class="btn btn-ghost"
-          aria-label="Rehearsal Settings"
+          aria-label="Settings"
           data-testid="settings-trigger"
           onClick={() => setSettingsOpen(true)}
         >
@@ -979,7 +1078,7 @@ export function StageView(props: StageViewProps) {
       </header>
 
       <div class="stage-subbar-wrap">
-        <fieldset class="view-mode-switch" aria-label="Rehearsal view mode">
+        <fieldset class="view-mode-switch" aria-label="View">
           {VIEW_MODE_OPTIONS.map((opt) => (
             <button
               key={opt.id}
@@ -1036,11 +1135,25 @@ export function StageView(props: StageViewProps) {
         )}
       </div>
 
+      {blockedBannerVisible && (
+        <div class="bleed-banner" role="status" data-testid="mic-blocked-banner">
+          <span>Microphone blocked in browser settings — allow access for live pitch tuning.</span>
+          <button
+            type="button"
+            class="btn btn-ghost"
+            aria-label="Dismiss microphone permission notice"
+            onClick={() => setMicBlockedDismissed(true)}
+          >
+            ✕
+          </button>
+        </div>
+      )}
+
       {bleedBannerVisible && (
         <div class="bleed-banner" role="status" data-testid="bleed-hint-banner">
           <span>
-            Using speakers? Switch Audio Mix to <strong>Mostly My Part</strong> or{" "}
-            <strong>Other Parts Only</strong>, or use headphones for sharper tracking.
+            Speaker echo detected — try <strong>Mostly My Part</strong>,{" "}
+            <strong>Other Parts Only</strong>, or headphones.
           </span>
           <button
             type="button"
@@ -1062,6 +1175,7 @@ export function StageView(props: StageViewProps) {
             currentBeat={displayBeat}
             loop={loop}
             layout={sheetLayout}
+            palette={palette}
             onChangeLayout={setSheetLayout}
             onSeekBeat={handleSeekBeat}
           />
@@ -1116,9 +1230,118 @@ export function StageView(props: StageViewProps) {
         </div>
       </div>
 
+      {voicesOpen && (
+        <div class="voices-popover-backdrop">
+          <button
+            type="button"
+            class="modal-backdrop-dismiss"
+            aria-label="Close voice mute menu"
+            onClick={() => setVoicesOpen(false)}
+          />
+          <div
+            class="voices-popover"
+            role="dialog"
+            aria-label="Play Voices"
+            data-testid="voices-popover"
+          >
+            <div class="voices-popover-header">
+              <span class="setting-label">Play Voices</span>
+              <button
+                type="button"
+                class="btn btn-ghost"
+                aria-label="Close Play Voices"
+                onClick={() => setVoicesOpen(false)}
+              >
+                ✕
+              </button>
+            </div>
+            <div class="voices-popover-grid">
+              {PART_NAMES.map((part) => {
+                const audible = audibleParts[part];
+                const tokens = getPartColors(part, palette);
+                const silencedByMix =
+                  (scaffoldMode === "solo" && part !== myPart) ||
+                  (scaffoldMode === "off" && part === myPart);
+                return (
+                  <button
+                    key={part}
+                    type="button"
+                    class={`dock-seg-btn part-seg-btn ${audible ? "part-seg-btn-active" : "dock-seg-btn-muted"}`}
+                    aria-pressed={audible}
+                    aria-label={`Play ${part} voice`}
+                    title={silencedByMix ? `${part} (silenced by Audio Mix)` : part}
+                    data-testid={`voice-toggle-${part}`}
+                    style={
+                      audible
+                        ? {
+                            background: silencedByMix ? tokens.soft : tokens.main,
+                            borderColor: tokens.main,
+                            color: silencedByMix ? tokens.main : "#FFFFFF",
+                            opacity: silencedByMix ? 0.65 : 1,
+                          }
+                        : { color: tokens.main, borderColor: tokens.border }
+                    }
+                    onClick={() => handleToggleVoice(part)}
+                  >
+                    <span
+                      class="part-color-dot"
+                      style={{
+                        background: audible && !silencedByMix ? "#FFFFFF" : tokens.main,
+                      }}
+                      aria-hidden="true"
+                    />
+                    <span>{part}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
+
       <section class="stage-dock" aria-label="Rehearsal Controls">
-        <div class="mic-status-bar" data-testid="mic-status-bar">
-          <div class="mic-status-copy">
+        <div class="dock-row dock-transport">
+          <button
+            type="button"
+            class="btn btn-compact"
+            aria-label="Restart song"
+            title="Restart (R)"
+            data-testid="restart-btn"
+            onClick={handleRestart}
+          >
+            ⏮
+          </button>
+
+          <button
+            type="button"
+            class="btn btn-compact"
+            aria-label="Play starting note"
+            data-testid="starting-pitch-btn"
+            onClick={handlePlayPitch}
+          >
+            ♩ Note
+          </button>
+
+          <button
+            type="button"
+            class={`btn btn-compact ${loop ? "btn-brass-active" : ""}`}
+            aria-pressed={loop !== null}
+            aria-label={loop ? "Disable phrase loop" : "Loop current phrase"}
+            title="Loop phrase (L)"
+            data-testid="phrase-loop-btn"
+            onClick={handleTogglePhraseLoop}
+          >
+            ↺ Loop
+          </button>
+
+          <button
+            type="button"
+            class={`btn btn-compact ${micEnabled ? "btn-active" : ""}`}
+            aria-pressed={micEnabled}
+            aria-label={micEnabled ? "Turn Off Microphone" : "Turn On Microphone"}
+            data-testid="mic-toggle-btn"
+            onClick={handleToggleMic}
+          >
             <span
               class={`mic-dot ${
                 micEnabled
@@ -1129,79 +1352,64 @@ export function StageView(props: StageViewProps) {
               }`}
               aria-hidden="true"
             />
-            <div class="mic-status-text">
-              <strong>{micCopy.title}</strong>
-              <span>{micCopy.subtitle}</span>
-            </div>
-          </div>
-
-          <button
-            type="button"
-            class={`btn ${micEnabled ? "btn-active" : "btn-navy-outline"}`}
-            aria-pressed={micEnabled}
-            data-testid="mic-toggle-btn"
-            onClick={handleToggleMic}
-          >
-            {micCopy.btnLabel}
-          </button>
-        </div>
-
-        <div class="dock-row dock-transport">
-          <button
-            type="button"
-            class="btn"
-            aria-label="Play starting note"
-            data-testid="starting-pitch-btn"
-            onClick={handlePlayPitch}
-          >
-            ♩ Starting Note
-          </button>
-
-          <button
-            type="button"
-            class={`btn ${loop ? "btn-brass-active" : ""}`}
-            aria-pressed={loop !== null}
-            aria-label={loop ? "Disable phrase loop" : "Loop current phrase"}
-            data-testid="phrase-loop-btn"
-            onClick={handleTogglePhraseLoop}
-          >
-            ↺ Loop Phrase
+            <span>{micEnabled ? "Mic On" : "Mic"}</span>
           </button>
 
           <button
             type="button"
             class="btn btn-primary btn-play"
+            style={{ background: myPartTokens.main, borderColor: myPartTokens.main }}
             data-testid="play-pause-btn"
             onClick={handleTogglePlay}
           >
-            {status === "playing" || status === "counting-in" ? "⏸ PAUSE" : "▶ PLAY"}
+            {status === "playing" || status === "counting-in" ? "⏸ Pause" : "▶ Play"}
           </button>
         </div>
 
-        <div class="dock-row">
-          <span class="dock-row-label">Your Part</span>
+        <div class="dock-row dock-parts-row">
           <fieldset class="dock-segmented" aria-label="Your Part">
             {PART_NAMES.map((part) => {
               const active = myPart === part;
+              const tokens = getPartColors(part, palette);
               return (
                 <button
                   key={part}
                   type="button"
-                  class={`dock-seg-btn ${active ? "dock-seg-btn-active" : ""}`}
+                  class={`dock-seg-btn part-seg-btn ${active ? "part-seg-btn-active" : ""}`}
                   aria-pressed={active}
                   aria-label={`Your Part ${part}`}
                   data-testid={`my-part-${part}`}
+                  style={
+                    active
+                      ? { background: tokens.main, borderColor: tokens.main, color: "#FFFFFF" }
+                      : { color: tokens.main, borderColor: tokens.border }
+                  }
                   onClick={() => handleSelectMyPart(part)}
                 >
-                  {part}
+                  <span
+                    class="part-color-dot"
+                    style={{ background: active ? "#FFFFFF" : tokens.main }}
+                    aria-hidden="true"
+                  />
+                  <span>{part}</span>
                 </button>
               );
             })}
           </fieldset>
+
+          <button
+            type="button"
+            class={`btn btn-compact voices-trigger-btn ${voicesOpen || audibleCount < 4 ? "btn-active" : ""}`}
+            aria-expanded={voicesOpen}
+            aria-label="Play Voices"
+            data-testid="voices-popover-btn"
+            onClick={() => setVoicesOpen((prev) => !prev)}
+          >
+            Voices{audibleCount < 4 ? ` ${audibleCount}/4` : ""}
+          </button>
         </div>
 
-        <div class="dock-row">
-          <span class="dock-row-label">Audio Mix</span>
+        <div class="dock-row dock-mix-row">
           <fieldset class="dock-segmented dock-segmented-mix" aria-label="Audio Mix">
             {AUDIO_MIX_OPTIONS.map((opt) => {
               const active = scaffoldMode === opt.id;
@@ -1215,28 +1423,6 @@ export function StageView(props: StageViewProps) {
                   onClick={() => handleSelectScaffold(opt.id)}
                 >
                   {opt.label}
-                </button>
-              );
-            })}
-          </fieldset>
-        </div>
-
-        <div class="dock-row">
-          <span class="dock-row-label">Play Voices</span>
-          <fieldset class="dock-segmented" aria-label="Play Voices">
-            {PART_NAMES.map((part) => {
-              const audible = audibleParts[part];
-              return (
-                <button
-                  key={part}
-                  type="button"
-                  class={`dock-seg-btn ${audible ? "btn-active" : "dock-seg-btn-muted"}`}
-                  aria-pressed={audible}
-                  aria-label={`Play ${part} voice`}
-                  data-testid={`voice-toggle-${part}`}
-                  onClick={() => handleToggleVoice(part)}
-                >
-                  {part}
                 </button>
               );
             })}
@@ -1276,6 +1462,7 @@ export function StageView(props: StageViewProps) {
       <RecapSheet
         recap={recap}
         phrases={score?.phrases ?? []}
+        palette={palette}
         nextSundaySong={nextSundaySong}
         onPracticeWeakestPhrase={(idx) => handleJumpToPhrase(idx, true)}
         onPracticePhrase={(idx) => handleJumpToPhrase(idx, true)}

@@ -1,13 +1,18 @@
 import { useCallback, useEffect, useMemo, useState } from "preact/hooks";
 import type { HomePulse, PartName, ServiceSet, SongSummary } from "../../shared/baml.js";
 import { buildEmptyPulse, ClientSession, type ClientSessionSnapshot } from "../state/session.js";
+import { getActivePalette, type PartPaletteScheme, subscribePalette } from "../theme/palettes.js";
 import { AuthModal } from "./AuthModal.js";
+import { DesignContestView } from "./DesignContestView.js";
 import { HomeView } from "./HomeView.js";
 import { StageView } from "./StageView.js";
 
-type AppRoute = { kind: "home" } | { kind: "stage"; slug: string };
+type AppRoute = { kind: "home" } | { kind: "stage"; slug: string } | { kind: "contest" };
 
 function parseLocationRoute(pathname: string): AppRoute {
+  if (/^\/design-contest\/?$/.test(pathname)) {
+    return { kind: "contest" };
+  }
   const match = /^\/song\/([^/]+)\/?$/.exec(pathname);
   if (match?.[1]) {
     try {
@@ -22,6 +27,7 @@ function parseLocationRoute(pathname: string): AppRoute {
 export function App() {
   const session = useMemo(() => new ClientSession(), []);
   const [snapshot, setSnapshot] = useState<ClientSessionSnapshot>(() => session.getSnapshot());
+  const [palette, setPalette] = useState<PartPaletteScheme>(() => getActivePalette());
   const [route, setRoute] = useState<AppRoute>(() => parseLocationRoute(window.location.pathname));
   const [serviceSet, setServiceSet] = useState<ServiceSet | null>(null);
   const [pulse, setPulse] = useState<HomePulse>(() => buildEmptyPulse());
@@ -35,6 +41,12 @@ export function App() {
       setSnapshot(session.getSnapshot());
     });
   }, [session]);
+
+  useEffect(() => {
+    return subscribePalette((next) => {
+      setPalette(next);
+    });
+  }, []);
 
   const refreshHomeData = useCallback(async () => {
     setHomeLoading(true);
@@ -55,16 +67,17 @@ export function App() {
         setArchiveSongs(fromSet);
       }
     } catch (err) {
-      setHomeError(err instanceof Error ? err.message : "Could not load Sunday service data.");
+      setHomeError(err instanceof Error ? err.message : "Could not load Sunday music.");
     } finally {
       setHomeLoading(false);
     }
   }, [session]);
 
   useEffect(() => {
+    if (route.kind === "contest") return;
     void refreshHomeData();
     void session.loadMe().catch(() => undefined);
-  }, [refreshHomeData, session]);
+  }, [refreshHomeData, route.kind, session]);
 
   useEffect(() => {
     const onPopState = () => {
@@ -96,6 +109,10 @@ export function App() {
     [session],
   );
 
+  if (route.kind === "contest") {
+    return <DesignContestView onBack={navigateHome} />;
+  }
+
   if (route.kind === "stage") {
     return (
       <>
@@ -103,6 +120,7 @@ export function App() {
           slug={route.slug}
           session={session}
           snapshot={snapshot}
+          palette={palette}
           serviceSet={serviceSet}
           onBack={navigateHome}
           onSwitchSong={(nextSlug) => navigateSong(nextSlug)}
@@ -122,6 +140,7 @@ export function App() {
       <HomeView
         session={session}
         snapshot={snapshot}
+        palette={palette}
         serviceSet={serviceSet}
         pulse={pulse}
         initialArchiveSongs={archiveSongs}

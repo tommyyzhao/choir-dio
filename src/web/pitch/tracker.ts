@@ -88,7 +88,11 @@ export class WorkletPitchTracker implements PitchTracker {
     return this.processor.bleedHintRecommended;
   }
 
-  async start(audioContext: AudioContext, loopbackStream?: MediaStream | null): Promise<void> {
+  async start(
+    audioContext: AudioContext,
+    loopbackStream?: MediaStream | null,
+    options?: { allowSuspended?: boolean },
+  ): Promise<void> {
     if (this._isActive) {
       this._usingLoopbackAec = Boolean(
         loopbackStream && (loopbackStream.getAudioTracks?.().length ?? 0) > 0,
@@ -114,7 +118,7 @@ export class WorkletPitchTracker implements PitchTracker {
     });
 
     try {
-      if (audioContext.state === "suspended") {
+      if (audioContext.state === "suspended" && !options?.allowSuspended) {
         await audioContext.resume();
       }
 

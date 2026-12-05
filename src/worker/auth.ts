@@ -44,7 +44,7 @@ export class ResendEmailSender implements EmailSender {
 
   constructor(options: { apiKey: string; from?: string; fetchImpl?: typeof fetch }) {
     this.apiKey = options.apiKey;
-    this.from = options.from?.trim() || "Saint Paul's Choir <noreply@send.surreal.so>";
+    this.from = options.from?.trim() || "Choirdio <noreply@send.surreal.so>";
     this.fetchImpl = options.fetchImpl ?? ((input, init) => globalThis.fetch(input, init));
   }
 
@@ -690,8 +690,8 @@ export class ChoirAuth {
     const sender = this.getEmailSender(env);
     await sender.send({
       to: email,
-      subject: "Your Saint Paul's Choir sign-in code",
-      text: `Your Saint Paul's Choir verification code is ${code}. It expires in 10 minutes.`,
+      subject: "Your Choirdio sign-in code",
+      text: `Your Choirdio verification code is ${code}. It expires in 10 minutes.`,
     });
 
     const hostname = new URL(requestUrl).hostname;

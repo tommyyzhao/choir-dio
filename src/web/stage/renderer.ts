@@ -17,6 +17,7 @@ import {
   type PitchZoomMode,
   type VoiceToggleMap,
 } from "../../shared/player-contracts.js";
+import { DEFAULT_PART_PALETTE, getPartColors, type PartPaletteScheme } from "../theme/palettes.js";
 
 export const NOW_LINE_RATIO = 0.28;
 const LYRIC_RAIL_HEIGHT = 44;
@@ -29,7 +30,7 @@ const MIN_FULL_SATB_SPAN_SEMITONES = 16;
 const DEFAULT_SNAP_THRESHOLD_BEATS = 0.45;
 const DRAG_ACTIVATION_PX = 4;
 
-// Saint Paul's Calm Sanctuary palette
+// Choirdio sanctuary palette
 export const PALETTE = {
   parchment: "#F7F8FA",
   linen: "#EEF1F5",
@@ -89,6 +90,7 @@ export interface PitchRollRenderState {
   countInBeatsRemaining: number;
   isPlaying: boolean;
   isScrubbing?: boolean;
+  palette?: PartPaletteScheme;
 }
 
 export interface PitchRollMetrics {
@@ -779,6 +781,7 @@ export class PitchRollRenderer {
     }
 
     const score = prepared.score;
+    const scheme = state.palette ?? DEFAULT_PART_PALETTE;
     const beat = this.isDragging ? this.scrubPreviewBeat : state.currentBeat;
     this.lastRenderedBeat = beat;
 
@@ -849,12 +852,13 @@ export class PitchRollRenderer {
     ctx.rect(0, stageTop, width, stageHeight);
     ctx.clip();
 
-    // 5. Other SATB voices softly faded (~18% opacity, edge-fade when outside zoom)
+    // 5. Other SATB voices softly tinted by voice part (edge-fade when outside zoom)
     this.renderOtherVoices(
       ctx,
       score,
       state.myPart,
       state.audibleParts,
+      scheme,
       beat,
       nowX,
       pxPerBeat,
@@ -871,6 +875,8 @@ export class PitchRollRenderer {
     this.renderMyPart(
       ctx,
       getPartNotes(score, state.myPart),
+      state.myPart,
+      scheme,
       beat,
       nowX,
       pxPerBeat,
@@ -1207,6 +1213,7 @@ export class PitchRollRenderer {
     score: SongScore,
     myPart: PartName,
     audibleParts: VoiceToggleMap,
+    scheme: PartPaletteScheme,
     beat: number,
     nowX: number,
     pxPerBeat: number,
@@ -1226,7 +1233,8 @@ export class PitchRollRenderer {
       if (!part || part === myPart) continue;
       const notes = getPartNotes(score, part);
       const isAudible = audibleParts[part];
-      const baseAlpha = isAudible ? 0.18 : 0.1;
+      const baseAlpha = isAudible ? 0.28 : 0.1;
+      const partColor = getPartColors(part, scheme).otherFill;
 
       for (let i = 0; i < notes.length; i++) {
         const note = notes[i];
@@ -1243,12 +1251,12 @@ export class PitchRollRenderer {
           // Soft edge-fade when outside current zoom window
           const edgeY = outHigh ? stageTop + 3 : stageBottom - 6;
           ctx.globalAlpha = baseAlpha * 0.5;
-          ctx.fillStyle = PALETTE.otherVoiceColor;
+          ctx.fillStyle = partColor;
           ctx.fillRect(x, edgeY, w, 3);
         } else {
           const cy = this.midiToScreenY(note.midi, stageTop, stageBottom, minMidi, maxMidi);
           ctx.globalAlpha = baseAlpha;
-          ctx.fillStyle = PALETTE.otherVoiceColor;
+          ctx.fillStyle = partColor;
           drawRoundedBar(ctx, x, cy - halfH, w, ribbonHeight, halfH);
           ctx.fill();
         }
@@ -1260,6 +1268,8 @@ export class PitchRollRenderer {
   private renderMyPart(
     ctx: Canvas2DContextLike,
     notes: readonly NoteEvent[],
+    myPart: PartName,
+    scheme: PartPaletteScheme,
     beat: number,
     nowX: number,
     pxPerBeat: number,
@@ -1275,6 +1285,7 @@ export class PitchRollRenderer {
     const pocketHeight = Math.max(12, pxPerSemitone * ((CHORAL_POCKET_CENTS * 2) / 100));
     const halfPocket = pocketHeight * 0.5;
     const radius = Math.min(8, halfPocket * 0.7);
+    const colors = getPartColors(myPart, scheme);
 
     for (let i = 0; i < notes.length; i++) {
       const note = notes[i];
@@ -1289,14 +1300,14 @@ export class PitchRollRenderer {
       const isCurrent = beat >= note.start_beat && beat <= noteEnd;
 
       drawRoundedBar(ctx, x, cy - halfPocket, w, pocketHeight, radius);
-      ctx.fillStyle = isCurrent ? PALETTE.myPartActiveFill : PALETTE.myPartFill;
+      ctx.fillStyle = isCurrent ? colors.ribbonActiveFill : colors.ribbonFill;
       ctx.fill();
-      ctx.strokeStyle = isCurrent ? PALETTE.brass : PALETTE.myPartStroke;
-      ctx.lineWidth = isCurrent ? 1.75 : 1.25;
+      ctx.strokeStyle = isCurrent ? PALETTE.brass : colors.ribbonStroke;
+      ctx.lineWidth = isCurrent ? 1.85 : 1.25;
       ctx.stroke();
 
       // Exact target pitch center line inside the ±40¢ pocket
-      ctx.strokeStyle = isCurrent ? PALETTE.brass : PALETTE.myPartCenter;
+      ctx.strokeStyle = isCurrent ? PALETTE.brass : colors.ribbonCenter;
       ctx.lineWidth = 1.5;
       ctx.beginPath();
       ctx.moveTo(x + 2, cy);

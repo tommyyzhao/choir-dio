@@ -20,7 +20,7 @@ function swBuildStampPlugin(): Plugin {
       const hashedInputs = [
         "index.html",
         "manifest.webmanifest",
-        "brand/saint-pauls-logo.png",
+        "brand/saint-pauls-cross.png",
         ...assetFiles.map((f) => `assets/${f}`),
       ];
       for (const rel of hashedInputs) {

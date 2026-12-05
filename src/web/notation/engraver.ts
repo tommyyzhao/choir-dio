@@ -104,6 +104,7 @@ export interface EngravedBeam {
 }
 
 export interface EngravedTie {
+  part: PartName;
   isMyPart: boolean;
   x1: number;
   y1: number;
@@ -888,6 +889,7 @@ export function engraveSheetMusic(score: SongScore, options: EngraveOptions): En
         if (!prev || !curr || curr.articulated || prev.midi !== curr.midi) continue;
         if (Math.abs(curr.startBeat - prev.endBeat) > 0.05) continue;
         ties.push({
+          part,
           isMyPart: prev.isMyPart,
           x1: prev.x + 4,
           y1: prev.y + (prev.stemUp ? 5 : -5),

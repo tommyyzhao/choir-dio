@@ -226,6 +226,9 @@ describe("Pure score timing, gain matrix, loop seams, and accompaniment math", (
       computePartGain("Bass", { ...base, scaffoldMode: "blend" }),
     );
     expect(computePartGain("Tenor", { ...base, scaffoldMode: "off" })).toBe(0);
+    expect(computePartGain("Soprano", { ...base, scaffoldMode: "off" })).toBe(0.65);
+    expect(computePartGain("Alto", { ...base, scaffoldMode: "off" })).toBe(0.65);
+    expect(computePartGain("Bass", { ...base, scaffoldMode: "off" })).toBe(0.65);
 
     // Muting Alto isolates Tenor + Bass cleanly; muting My Part silences it without changing identity
     const muted: AudioEngineConfig = {
@@ -269,11 +272,11 @@ describe("Pure score timing, gain matrix, loop seams, and accompaniment math", (
     const expectedMs = 1.5 * (60_000 / (emanuel.default_bpm * 0.75));
     expect(acc.msSinceNoteOnset).toBeCloseTo(expectedMs, 3);
 
-    // In Off (acapella) mode, myPartMidi remains tracked visually/for pitch while accompanimentGain is 0
+    // In Other Parts Only ("off") mode, myPartMidi remains tracked while the 3 companion parts play
     const accOff = computeAccompanimentAtBeat(prepared, 0.5, { ...cfg, scaffoldMode: "off" });
     expect(accOff.myPartMidi).toBe(64);
-    expect(accOff.activeMidis).toEqual([]);
-    expect(accOff.accompanimentGain).toBe(0);
+    expect(accOff.activeMidis).toEqual([52, 55, 59]);
+    expect(accOff.accompanimentGain).toBeCloseTo(0.65, 5);
 
     // Pickup count-in: emanuel has pickup_beats=1, beats_per_measure=4 (barlines at 1, 5, ...)
     const pickupCues = computeCountInCues(0, 4, 1);

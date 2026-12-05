@@ -88,9 +88,7 @@ export function AuthModal(props: AuthModalProps) {
         data-testid="auth-modal"
       >
         <div class="sheet-header">
-          <h2 class="sheet-title">
-            {snapshot.authenticated ? "Your Rehearsal History" : "Sign In (Optional)"}
-          </h2>
+          <h2 class="sheet-title">{snapshot.authenticated ? "History" : "Sign In"}</h2>
           <button
             type="button"
             class="btn btn-ghost"
@@ -111,9 +109,9 @@ export function AuthModal(props: AuthModalProps) {
             </div>
 
             <div class="setting-group">
-              <span class="setting-label">Private Practice Runs</span>
+              <span class="setting-label">Runs</span>
               {snapshot.historyRuns.length === 0 ? (
-                <div class="empty-card">No synced runs yet. Complete a song to log one.</div>
+                <div class="empty-card">No runs yet.</div>
               ) : (
                 <div class="history-list" data-testid="private-history-list">
                   {snapshot.historyRuns.slice(0, 20).map((run) => (
@@ -142,12 +140,12 @@ export function AuthModal(props: AuthModalProps) {
           </>
         ) : (
           <>
-            <p class="hint-text" style={{ margin: 0 }}>
-              Sync your preferred part and personal bests across devices.{" "}
-              {snapshot.anonRunsCount > 0
-                ? `${snapshot.anonRunsCount} local run(s) on this device will merge automatically.`
-                : "Anonymous local stats stay private to your browser until you sign in."}
-            </p>
+            {snapshot.anonRunsCount > 0 && (
+              <p class="hint-text" style={{ margin: 0 }}>
+                {snapshot.anonRunsCount} local run{snapshot.anonRunsCount === 1 ? "" : "s"} will
+                sync after sign-in.
+              </p>
+            )}
 
             <a class="btn" href={session.getGoogleAuthUrl(redirectPath)}>
               Continue with Google
@@ -157,7 +155,7 @@ export function AuthModal(props: AuthModalProps) {
               class="setting-group"
               style={{ borderTop: "1px solid var(--border-warm)", paddingTop: "12px" }}
             >
-              <span class="setting-label">Or sign in with 6-digit email code</span>
+              <span class="setting-label">Email code</span>
               {step === "email" ? (
                 <form class="form-stack" onSubmit={handleStartOtp}>
                   <input

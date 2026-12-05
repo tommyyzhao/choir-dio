@@ -1,7 +1,7 @@
 {
-  "name": "Saint Paul's Choir — Harmony Rehearsal",
-  "short_name": "Saint Paul's Choir",
-  "description": "SATB church harmony rehearsal companion for Saint Paul's Anglican Church.",
+  "name": "Choirdio",
+  "short_name": "Choirdio",
+  "description": "SATB choir rehearsal with synchronized sheet music and live pitch feedback.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
@@ -10,8 +10,8 @@
   "theme_color": "#003F88",
   "icons": [
     {
-      "src": "/brand/saint-pauls-logo.png",
-      "sizes": "500x400",
+      "src": "/brand/saint-pauls-cross.png",
+      "sizes": "512x512",
       "type": "image/png",
       "purpose": "any"
     }

@@ -11,7 +11,7 @@ const OFFLINE_HTML = `<!doctype html>
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1" />
-  <title>Saint Paul's Choir · Offline</title>
+  <title>Choirdio · Offline</title>
   <style>
     body { margin: 0; font-family: Georgia, serif; background: #F7F8FA; color: #1B2330; display: grid; place-items: center; min-height: 100vh; padding: 24px; }
     main { max-width: 28rem; border: 1px solid #DCE2EA; border-radius: 12px; padding: 24px; background: #FFFFFF; }
@@ -21,8 +21,8 @@ const OFFLINE_HTML = `<!doctype html>
 </head>
 <body>
   <main>
-    <h1>You're offline</h1>
-    <p>Reconnect briefly to open uncached hymns. Previously opened scores and voice samples stay ready offline.</p>
+    <h1>Offline</h1>
+    <p>Cached hymns and samples remain available.</p>
   </main>
 </body>
 </html>`;

@@ -53,7 +53,7 @@ export function SettingsPopover(props: SettingsPopoverProps) {
       >
         <div class="sheet-header">
           <h2 class="sheet-title" style={{ fontSize: "17px" }}>
-            Rehearsal Settings
+            Settings
           </h2>
           <button
             type="button"
@@ -66,7 +66,7 @@ export function SettingsPopover(props: SettingsPopoverProps) {
         </div>
 
         <div class="setting-group">
-          <span class="setting-label">Timbre</span>
+          <span class="setting-label">Sound</span>
           <fieldset class="dock-segmented" aria-label="Timbre">
             <button
               type="button"
@@ -108,7 +108,7 @@ export function SettingsPopover(props: SettingsPopoverProps) {
         </div>
 
         <div class="setting-group">
-          <span class="setting-label">Count-in (2-beat breath)</span>
+          <span class="setting-label">Count-in</span>
           <fieldset class="dock-segmented" aria-label="Count-in">
             <button
               type="button"
@@ -130,7 +130,7 @@ export function SettingsPopover(props: SettingsPopoverProps) {
         </div>
 
         <div class="setting-group">
-          <span class="setting-label">Zoom</span>
+          <span class="setting-label">Pitch Range</span>
           <fieldset class="dock-segmented" aria-label="Zoom">
             <button
               type="button"

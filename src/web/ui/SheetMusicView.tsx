@@ -12,14 +12,13 @@ import {
   type KeySignatureSpec,
   type NotationLayout,
 } from "../notation/engraver.js";
+import { getActivePalette, getPartColors, type PartPaletteScheme } from "../theme/palettes.js";
 
-const COLOR_ROYAL = "#003F88";
 const COLOR_INK = "#1B2330";
 const COLOR_HARMONY = "#6E7B8C";
 const COLOR_STAFF = "#8E99A8";
 const COLOR_BARLINE = "#5F6B7A";
 const COLOR_GOLD = "#8E6E33";
-const COLOR_LYRIC_ACTIVE = "#003F88";
 
 function renderClef(clef: ClefKind, x: number, staff: EngravedStaff, stepGap: number) {
   const ls = stepGap * 2;
@@ -76,7 +75,7 @@ function renderClef(clef: ClefKind, x: number, staff: EngravedStaff, stepGap: nu
           font-size="9.5"
           font-weight="700"
           font-family="Georgia, serif"
-          fill={COLOR_ROYAL}
+          fill={COLOR_INK}
           stroke="none"
         >
           8
@@ -227,6 +226,7 @@ function renderNote(
   stepGap: number,
   activeBeat: number | null,
   showAllVoicesHighlight: boolean,
+  scheme: PartPaletteScheme,
 ) {
   const rx = stepGap * 1.18;
   const ry = stepGap * 0.88;
@@ -236,15 +236,16 @@ function renderNote(
     activeBeat >= note.startBeat - 0.02 &&
     activeBeat < note.endBeat + 0.02;
 
-  const baseColor = note.isMyPart ? COLOR_ROYAL : COLOR_HARMONY;
+  const partTokens = getPartColors(note.part, scheme);
+  const baseColor = partTokens.main;
   const strokeWidth = note.isMyPart ? 1.45 : 1.05;
   const fillHollow = note.rhythm === "whole" || note.rhythm === "half";
 
   return (
-    <g key={note.id} opacity={note.isMyPart || !showAllVoicesHighlight ? 1 : 0.68}>
+    <g key={note.id} opacity={note.isMyPart || !showAllVoicesHighlight ? 1 : 0.42}>
       {/* Active note halo */}
       {isPlayingNow && (
-        <ellipse cx={note.x} cy={note.y} rx={rx + 4} ry={ry + 4} fill="rgba(0, 63, 136, 0.18)" />
+        <ellipse cx={note.x} cy={note.y} rx={rx + 4} ry={ry + 4} fill={partTokens.soft} />
       )}
 
       {/* Ledger lines */}
@@ -324,6 +325,8 @@ function renderSystemSvgContent(
   beatUnit: number,
   stepGap: number,
   layout: NotationLayout,
+  myPart: PartName,
+  scheme: PartPaletteScheme,
   isThumbnail: boolean,
   activeBeat: number | null,
   loop: LoopRange | null,
@@ -333,6 +336,7 @@ function renderSystemSvgContent(
   const topStaffY = firstStaff?.topY ?? sys.y;
   const botStaffY = lastStaff?.bottomY ?? sys.y + 40;
   const accSpacing = isThumbnail ? 6.5 : 8.5;
+  const myColors = getPartColors(myPart, scheme);
 
   return (
     <g key={`sys-${sys.index}`}>
@@ -486,11 +490,11 @@ function renderSystemSvgContent(
 
       {/* Beams */}
       {sys.beams.map((beam, idx) => {
-        const color = beam.isMyPart ? COLOR_ROYAL : COLOR_HARMONY;
+        const color = getPartColors(beam.part, scheme).main;
         const thick = Math.max(2.6, stepGap * 0.72);
         const dir = beam.y1 > sys.y + sys.height * 0.45 ? -1 : 1;
         return (
-          <g key={`${sys.index}-b-${idx}`} opacity={beam.isMyPart || layout === "part" ? 1 : 0.68}>
+          <g key={`${sys.index}-b-${idx}`} opacity={beam.isMyPart || layout === "part" ? 1 : 0.42}>
             <line
               x1={beam.x1}
               y1={beam.y1}
@@ -524,9 +528,9 @@ function renderSystemSvgContent(
             key={`${sys.index}-tie-${idx}`}
             d={`M ${tie.x1} ${tie.y1} Q ${mx} ${curveY}, ${tie.x2} ${tie.y2}`}
             fill="none"
-            stroke={tie.isMyPart ? COLOR_ROYAL : COLOR_HARMONY}
+            stroke={getPartColors(tie.part, scheme).main}
             stroke-width="1.3"
-            opacity={tie.isMyPart ? 1 : 0.65}
+            opacity={tie.isMyPart ? 1 : 0.42}
           />
         );
       })}
@@ -534,10 +538,10 @@ function renderSystemSvgContent(
       {/* Notes: draw harmony first, then highlight myPart cleanly on top */}
       {sys.notes
         .filter((n) => !n.isMyPart)
-        .map((note) => renderNote(note, stepGap, activeBeat, layout === "grand"))}
+        .map((note) => renderNote(note, stepGap, activeBeat, layout === "grand", scheme))}
       {sys.notes
         .filter((n) => n.isMyPart)
-        .map((note) => renderNote(note, stepGap, activeBeat, layout === "grand"))}
+        .map((note) => renderNote(note, stepGap, activeBeat, layout === "grand", scheme))}
 
       {/* Verse syllable lyrics aligned cleanly beneath the staff */}
       {sys.lyrics.map((lyr, idx) => {
@@ -553,7 +557,7 @@ function renderSystemSvgContent(
             text-anchor="middle"
             font-size="9.5"
             font-weight={isCurrent ? "700" : "500"}
-            fill={isCurrent ? COLOR_LYRIC_ACTIVE : COLOR_INK}
+            fill={isCurrent ? myColors.main : COLOR_INK}
           >
             {lyr.text}
           </text>
@@ -567,6 +571,7 @@ export interface SheetMusicThumbnailProps {
   score: SongScore | null;
   part: PartName;
   title: string;
+  palette?: PartPaletteScheme;
 }
 
 /**
@@ -574,6 +579,8 @@ export interface SheetMusicThumbnailProps {
  */
 export function SheetMusicThumbnail(props: SheetMusicThumbnailProps) {
   const { score, part, title } = props;
+  const scheme = props.palette ?? getActivePalette();
+  const partTokens = getPartColors(part, scheme);
 
   const engraved = useMemo(() => {
     if (!score) return null;
@@ -602,7 +609,16 @@ export function SheetMusicThumbnail(props: SheetMusicThumbnailProps) {
 
   return (
     <div class="sheet-thumb-frame" data-testid={`sheet-thumb-${score?.slug ?? "song"}-${part}`}>
-      <div class="sheet-thumb-badge">{part}</div>
+      <div
+        class="sheet-thumb-badge"
+        style={{
+          background: partTokens.soft,
+          color: partTokens.main,
+          borderColor: partTokens.border,
+        }}
+      >
+        {part}
+      </div>
       <svg
         class="sheet-thumb-svg"
         viewBox={`0 0 ${engraved.width} ${engraved.height}`}
@@ -618,6 +634,8 @@ export function SheetMusicThumbnail(props: SheetMusicThumbnailProps) {
             engraved.beatUnit,
             engraved.stepGap,
             engraved.layout,
+            part,
+            scheme,
             true,
             null,
             null,
@@ -635,6 +653,8 @@ export interface SheetMusicStageProps {
   currentBeat: number;
   loop: LoopRange | null;
   layout: NotationLayout;
+  palette?: PartPaletteScheme;
+  hideToolbar?: boolean;
   onChangeLayout: (layout: NotationLayout) => void;
   onSeekBeat: (beat: number) => void;
 }
@@ -644,6 +664,8 @@ export interface SheetMusicStageProps {
  */
 export function SheetMusicStage(props: SheetMusicStageProps) {
   const { score, myPart, activeVerseNumber, currentBeat, loop, layout } = props;
+  const scheme = props.palette ?? getActivePalette();
+  const partTokens = getPartColors(myPart, scheme);
   const scrollWrapRef = useRef<HTMLDivElement | null>(null);
   const [containerWidth, setContainerWidth] = useState(560);
   const lastScrolledSystemRef = useRef<number>(-1);
@@ -738,32 +760,34 @@ export function SheetMusicStage(props: SheetMusicStageProps) {
       aria-label="Sheet music score"
       data-testid="sheet-music-stage"
     >
-      <div class="sheet-stage-toolbar">
-        <span class="sheet-stage-title">
-          <strong>{myPart}</strong>
-          {engraved ? ` · ${engraved.beatsPerMeasure}/${engraved.beatUnit}` : ""}
-        </span>
-        <fieldset class="sheet-layout-switch" aria-label="Score layout">
-          <button
-            type="button"
-            class={`sheet-layout-btn ${layout === "part" ? "sheet-layout-btn-active" : ""}`}
-            aria-pressed={layout === "part"}
-            data-testid="sheet-layout-part"
-            onClick={() => props.onChangeLayout("part")}
-          >
-            My Part Only
-          </button>
-          <button
-            type="button"
-            class={`sheet-layout-btn ${layout === "grand" ? "sheet-layout-btn-active" : ""}`}
-            aria-pressed={layout === "grand"}
-            data-testid="sheet-layout-grand"
-            onClick={() => props.onChangeLayout("grand")}
-          >
-            All Four Parts
-          </button>
-        </fieldset>
-      </div>
+      {!props.hideToolbar && (
+        <div class="sheet-stage-toolbar">
+          <span class="sheet-stage-title">
+            <strong style={{ color: partTokens.main }}>{myPart}</strong>
+            {engraved ? ` · ${engraved.beatsPerMeasure}/${engraved.beatUnit}` : ""}
+          </span>
+          <fieldset class="sheet-layout-switch" aria-label="Score layout">
+            <button
+              type="button"
+              class={`sheet-layout-btn ${layout === "part" ? "sheet-layout-btn-active" : ""}`}
+              aria-pressed={layout === "part"}
+              data-testid="sheet-layout-part"
+              onClick={() => props.onChangeLayout("part")}
+            >
+              My Part Only
+            </button>
+            <button
+              type="button"
+              class={`sheet-layout-btn ${layout === "grand" ? "sheet-layout-btn-active" : ""}`}
+              aria-pressed={layout === "grand"}
+              data-testid="sheet-layout-grand"
+              onClick={() => props.onChangeLayout("grand")}
+            >
+              All Four Parts
+            </button>
+          </fieldset>
+        </div>
+      )}
 
       <div ref={scrollWrapRef} class="sheet-stage-scroll">
         {!engraved ? (
@@ -789,6 +813,8 @@ export function SheetMusicStage(props: SheetMusicStageProps) {
                   engraved.beatUnit,
                   engraved.stepGap,
                   engraved.layout,
+                  myPart,
+                  scheme,
                   false,
                   currentBeat,
                   loop,
@@ -803,8 +829,8 @@ export function SheetMusicStage(props: SheetMusicStageProps) {
                     width="3"
                     height={Math.max(20, playhead.bottomY - playhead.topY)}
                     rx="1.5"
-                    fill={COLOR_ROYAL}
-                    opacity="0.72"
+                    fill={partTokens.main}
+                    opacity="0.76"
                   />
                 </g>
               )}

@@ -96,7 +96,7 @@ export function computePartGain(part: PartName, config: AudioEngineConfig): numb
   }
   switch (config.scaffoldMode) {
     case "off":
-      return 0;
+      return part === config.myPart ? 0 : 0.65;
     case "solo":
       return part === config.myPart ? 1.0 : 0;
     case "lead":
@@ -563,6 +563,10 @@ export class WebAudioEngine implements AudioEngine {
 
   get context(): AudioContext | null {
     return this.audioCtx;
+  }
+
+  ensureContext(): AudioContext | null {
+    return this.audioCtx ?? this.tryCreateAudioContextSync();
   }
 
   get currentTime(): number {

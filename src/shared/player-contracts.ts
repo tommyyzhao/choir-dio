@@ -81,7 +81,11 @@ export interface PitchTracker {
   readonly isActive: boolean;
   readonly usingLoopbackAec: boolean;
   readonly bleedHintRecommended: boolean;
-  start(audioContext: AudioContext, loopbackStream?: MediaStream | null): Promise<void>;
+  start(
+    audioContext: AudioContext,
+    loopbackStream?: MediaStream | null,
+    options?: { allowSuspended?: boolean },
+  ): Promise<void>;
   stop(): Promise<void>;
   updateTarget(beat: number, ref: AccompanimentReference): void;
   onFrame(listener: (frame: PitchFrame) => void): () => void;
@@ -120,6 +124,7 @@ export interface StagePlaybackState {
 export interface AudioEngine {
   readonly context: AudioContext | null;
   readonly currentTime: number;
+  ensureContext(): AudioContext | null;
   loadScore(score: SongScore): Promise<void>;
   preloadTimbre(timbre: TimbreId): Promise<void>;
   updateConfig(patch: Partial<AudioEngineConfig>): void;
