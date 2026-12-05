@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "preact/hooks";
+import { useCallback, useEffect, useMemo, useRef, useState } from "preact/hooks";
 import {
   type HomePulse,
   PART_NAMES,
@@ -13,7 +13,7 @@ import { type DesignStyleSpec, toggleDesignTone } from "../theme/styles.js";
 import { AcousticAura, createInitialAuraReactiveState } from "./AcousticAura.js";
 import { LiquidPartPicker } from "./LiquidPartPicker.js";
 import { SheetMusicThumbnail } from "./SheetMusicView.js";
-import { IconMoon, IconSearch, IconSun } from "./VoiceIcons.js";
+import { IconMoon, IconSearch, IconSun, VoiceIcon } from "./VoiceIcons.js";
 
 export interface HomeViewProps {
   session: ClientSession;
@@ -39,6 +39,74 @@ export function HomeView(props: HomeViewProps) {
   const [loadedScores, setLoadedScores] = useState<Record<string, SongScore>>({});
   const fetchedSlugsRef = useRef<Set<string>>(new Set());
   const searchRequestSeq = useRef(0);
+  const [pulseOpen, setPulseOpen] = useState(false);
+  const [pulsePinned, setPulsePinned] = useState(false);
+  const pulseHeaderRef = useRef<HTMLDivElement | null>(null);
+  const pulseOpenTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pulseCloseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const clearPulseTimers = useCallback(() => {
+    if (pulseOpenTimerRef.current) {
+      clearTimeout(pulseOpenTimerRef.current);
+      pulseOpenTimerRef.current = null;
+    }
+    if (pulseCloseTimerRef.current) {
+      clearTimeout(pulseCloseTimerRef.current);
+      pulseCloseTimerRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => clearPulseTimers, [clearPulseTimers]);
+
+  useEffect(() => {
+    if (!pulseOpen) return;
+    const onPointerDown = (event: PointerEvent) => {
+      const container = pulseHeaderRef.current;
+      if (container && event.target instanceof Node && !container.contains(event.target)) {
+        clearPulseTimers();
+        setPulseOpen(false);
+        setPulsePinned(false);
+      }
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        clearPulseTimers();
+        setPulseOpen(false);
+        setPulsePinned(false);
+      }
+    };
+    window.addEventListener("pointerdown", onPointerDown);
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("pointerdown", onPointerDown);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [clearPulseTimers, pulseOpen]);
+
+  const canHoverPulse = () =>
+    typeof window !== "undefined" &&
+    typeof window.matchMedia === "function" &&
+    window.matchMedia("(hover: hover) and (pointer: fine)").matches;
+
+  const handlePulseMouseEnter = () => {
+    if (!canHoverPulse()) return;
+    clearPulseTimers();
+    if (!pulseOpen) {
+      pulseOpenTimerRef.current = setTimeout(() => {
+        setPulseOpen(true);
+      }, 120);
+    }
+  };
+
+  const handlePulseMouseLeave = () => {
+    if (!canHoverPulse()) return;
+    clearPulseTimers();
+    if (!pulsePinned) {
+      pulseCloseTimerRef.current = setTimeout(() => {
+        setPulseOpen(false);
+      }, 240);
+    }
+  };
 
   useEffect(() => {
     const trimmed = query.trim();
@@ -168,6 +236,15 @@ export function HomeView(props: HomeViewProps) {
     }));
   }, [pulse.by_part, palette]);
 
+  const activeSectionsCount = useMemo(
+    () => pulseByPart.filter((entry) => entry.count > 0).length,
+    [pulseByPart],
+  );
+  const maxPartPulseCount = useMemo(
+    () => Math.max(1, ...pulseByPart.map((entry) => entry.count)),
+    [pulseByPart],
+  );
+
   return (
     <main
       class="home-shell"
@@ -227,7 +304,7 @@ export function HomeView(props: HomeViewProps) {
       )}
 
       <section aria-labelledby="this-sunday-heading">
-        <div class="sunday-header-row">
+        <div ref={pulseHeaderRef} class="sunday-header-row">
           <div class="sunday-heading-group">
             <h2 id="this-sunday-heading" class="section-heading">
               This Sunday{serviceSet ? ` · ${serviceSet.label}` : ""}
@@ -235,12 +312,23 @@ export function HomeView(props: HomeViewProps) {
             {serviceSet && <span class="section-meta">{serviceSet.service_date}</span>}
           </div>
 
-          <div
-            role="status"
-            class="pulse-inline"
+          <button
+            type="button"
+            class={`pulse-inline ${pulseOpen ? "pulse-inline-open" : ""}`}
+            aria-expanded={pulseOpen}
+            aria-controls="community-pulse-popover"
             aria-label={pulse.display_text}
-            title={pulse.display_text}
             data-testid="community-pulse"
+            onMouseEnter={handlePulseMouseEnter}
+            onMouseLeave={handlePulseMouseLeave}
+            onClick={() => {
+              clearPulseTimers();
+              setPulseOpen((prev) => {
+                const next = !prev;
+                setPulsePinned(next);
+                return next;
+              });
+            }}
           >
             <div class="pulse-bar-track" aria-hidden="true">
               {totalPulse === 0 ? (
@@ -262,13 +350,88 @@ export function HomeView(props: HomeViewProps) {
             </div>
             <div class="pulse-dots-row">
               {pulseByPart.map(({ part, count, tokens }) => (
-                <span key={part} class="pulse-dot-item" title={`${part}: ${count}`}>
+                <span key={part} class="pulse-dot-item">
                   <span class="pulse-dot" style={{ background: tokens.main }} aria-hidden="true" />
                   <span>{count}</span>
                 </span>
               ))}
             </div>
-          </div>
+            <svg
+              class="pulse-chevron"
+              width="12"
+              height="12"
+              viewBox="0 0 12 12"
+              fill="none"
+              aria-hidden="true"
+            >
+              <path
+                d="M3 4.5L6 7.5L9 4.5"
+                stroke="currentColor"
+                stroke-width="1.6"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              />
+            </svg>
+          </button>
+
+          {pulseOpen && (
+            <section
+              id="community-pulse-popover"
+              class="pulse-popover"
+              aria-label="Weekly section rehearsal breakdown"
+              data-testid="community-pulse-popover"
+              onMouseEnter={handlePulseMouseEnter}
+              onMouseLeave={handlePulseMouseLeave}
+            >
+              <div class="pulse-popover-head">
+                <div>
+                  <div class="pulse-popover-title">Choir Practice Pulse</div>
+                  <div class="pulse-popover-sub">
+                    {activeSectionsCount} of 4 sections active
+                    {serviceSet ? ` · ${serviceSet.label}` : ""}
+                  </div>
+                </div>
+                <span class="pulse-popover-total">
+                  {totalPulse} {totalPulse === 1 ? "run" : "runs"}
+                </span>
+              </div>
+
+              <div class="pulse-popover-rows">
+                {pulseByPart.map(({ part, count, tokens }) => {
+                  const pct =
+                    count > 0 ? Math.max(8, Math.round((count / maxPartPulseCount) * 100)) : 0;
+                  const isMine = part === selectedPart;
+                  return (
+                    <div
+                      key={part}
+                      class={`pulse-popover-row ${isMine ? "pulse-popover-row-mine" : ""}`}
+                    >
+                      <span class="pulse-popover-icon" style={{ color: tokens.main }}>
+                        <VoiceIcon family={designStyle.iconFamily} part={part} size={22} />
+                      </span>
+                      <div class="pulse-popover-row-body">
+                        <div class="pulse-popover-row-meta">
+                          <span class="pulse-popover-part">
+                            {part}
+                            {isMine && <span class="pulse-popover-you">You</span>}
+                          </span>
+                          <span class="pulse-popover-count">
+                            {count} {count === 1 ? "run" : "runs"}
+                          </span>
+                        </div>
+                        <div class="pulse-popover-track" aria-hidden="true">
+                          <span
+                            class="pulse-popover-fill"
+                            style={{ width: `${pct}%`, background: tokens.main }}
+                          />
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </section>
+          )}
         </div>
 
         {props.loading && orderedSundaySongs.length === 0 ? (

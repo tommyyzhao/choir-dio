@@ -21,6 +21,7 @@ interface StageHookSnapshot {
   activeVerseNumber: number;
   activePhraseIndex: number;
   loop: { startBeat: number; endBeat: number; phraseIndex: number | null } | null;
+  loopSong: boolean;
   timbre: string;
   tempoScale: number;
   effectiveBpm: number;
@@ -170,7 +171,7 @@ test.describe("choir-dio E2E rehearsal smoke", () => {
       .evaluate((img) => img instanceof HTMLImageElement && img.complete && img.naturalWidth > 0);
     expect(logoLoaded).toBe(true);
 
-    // Inline visual pulse strip with accessible counts
+    // Inline visual pulse strip expands cleanly into per-section popover on tap/click with zero overflow
     const pulseEl = page.getByTestId("community-pulse");
     await expect(pulseEl).toBeVisible();
     await expect(pulseEl.locator(".pulse-dot-item")).toHaveCount(4);
@@ -179,6 +180,16 @@ test.describe("choir-dio E2E rehearsal smoke", () => {
     expect(pulseAria).toContain("Alto");
     expect(pulseAria).toContain("Tenor");
     expect(pulseAria).toContain("Bass");
+
+    await pulseEl.click();
+    const pulsePopover = page.getByTestId("community-pulse-popover");
+    await expect(pulsePopover).toBeVisible();
+    await expect(pulsePopover).toContainText("Choir Practice Pulse");
+    await expect(pulsePopover).toContainText("Soprano");
+    await expect(pulsePopover).toContainText("Bass");
+    await assertZeroHorizontalOverflow(page, "Home Pulse Popover (390px)");
+    await page.keyboard.press("Escape");
+    await expect(pulsePopover).toHaveCount(0);
 
     // Verify dynamic SVG sheet previews switch parts when changing top voice bar
     const sundayCard = page.getByTestId("sunday-song-o-come-o-come-emmanuel");
@@ -361,6 +372,18 @@ test.describe("choir-dio E2E rehearsal smoke", () => {
     const stageDarkTone = await page.evaluate(() => document.documentElement.dataset.tone);
     expect(stageDarkTone).toBe("dark");
     await page.getByTestId("theme-tone-toggle").click();
+
+    // Whole-song Loop toggle (dock Loop button loops entire song; verses auto-advance by default)
+    const loopBtn = page.getByTestId("phrase-loop-btn");
+    await expect(loopBtn).toHaveAttribute("aria-pressed", "false");
+    await loopBtn.click();
+    await expect(loopBtn).toHaveAttribute("aria-pressed", "true");
+    hookState = await readStageHookState(page);
+    expect(hookState?.loopSong).toBe(true);
+    await loopBtn.click();
+    await expect(loopBtn).toHaveAttribute("aria-pressed", "false");
+    hookState = await readStageHookState(page);
+    expect(hookState?.loopSong).toBe(false);
 
     // 6. Play / Pause transport, keyboard shortcut, Restart, Starting Pitch, and Canvas non-empty
     await page.getByTestId("starting-pitch-btn").click();

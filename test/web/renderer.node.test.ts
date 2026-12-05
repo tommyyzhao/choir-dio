@@ -266,4 +266,83 @@ describe("PitchRollRenderer math & rendering", () => {
     renderer.setScore(suppressed);
     expect(renderer.getMetrics("Alto", "my-part", 1).hasLyricRail).toBe(false);
   });
+
+  it("renders Yousician live tuner while paused, octave badges, tap-to-seek, and non-final Amen veil", () => {
+    const { canvas, getCounts } = createMockCanvas();
+    const seeks: number[] = [];
+    const renderer = new PitchRollRenderer(canvas, {
+      onSeek: (b) => seeks.push(b),
+    });
+    renderer.resize(390, 520, 2);
+
+    const withAmen: SongScore = {
+      ...oldHundredth,
+      total_beats: 52,
+      phrases: [
+        ...oldHundredth.phrases,
+        { index: 4, start_beat: 48, end_beat: 52, section_name: "Amen", caption: "A-men." },
+      ],
+      verses: oldHundredth.verses.map((v, i, arr) =>
+        i === arr.length - 1
+          ? {
+              ...v,
+              syllables: [
+                ...v.syllables,
+                { start_beat: 48, text: "A", hyphen_next: true },
+                { start_beat: 50, text: "men.", hyphen_next: false },
+              ],
+            }
+          : v,
+      ),
+    };
+    renderer.setScore(withAmen);
+
+    // Paused vocal frame (octave lower + slightly flat) drives live tuner WITHOUT stacking trace points
+    renderer.pushPitchFrame(
+      {
+        timestampSec: 1.0,
+        beat: 0,
+        detectedHz: 190,
+        midiFloat: 54.4, // ~12.6 semitones below G4 (67) -> octave-folded flat with 8vb badge
+        confidence: 0.94,
+        rms: 0.09,
+        targetMidi: 67,
+        centsDelta: -60,
+        zone: "drift",
+        isOnsetGrace: false,
+        isBleedUncertain: false,
+        phraseIndex: 0,
+      },
+      false,
+      1.0,
+    );
+    expect(renderer.getTraceCount()).toBe(0);
+
+    renderer.render({
+      currentBeat: 47,
+      myPart: "Soprano",
+      zoomMode: "my-part",
+      audibleParts: { Soprano: true, Alto: true, Tenor: true, Bass: true },
+      activeVerseNumber: 1,
+      activePhraseIndex: 3,
+      loop: null,
+      countInBeatsRemaining: 0,
+      isPlaying: false,
+      nowTimeSec: 1.1,
+      micActive: true,
+    });
+
+    const textsV1 = getCounts().fillTexts;
+    expect(textsV1).toContain("8vb");
+    expect(textsV1.some((t) => t.includes("↑ higher"))).toBe(true);
+    expect(textsV1).toContain("Amen · Final verse");
+
+    // Tap-to-seek on canvas (no drag, localX passed) jumps cleanly to tapped beat
+    const metrics = renderer.getMetrics("Soprano", "my-part", 1);
+    const tapX = metrics.nowX + 4 * metrics.pixelsPerBeat;
+    renderer.handlePointerDown(200, 7, 8);
+    const tapped = renderer.handlePointerUp(200, 7, tapX);
+    expect(tapped).toBe(12);
+    expect(seeks).toEqual([12]);
+  });
 });

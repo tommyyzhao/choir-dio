@@ -221,6 +221,22 @@ describe("YinDetector and DSP pipeline", () => {
       }),
     ).toBe(false);
 
+    // 3b. Quiet singing (rms 0.04) with speaker playback passes cleanly (not falsely flagged as bleed).
+    expect(
+      isSpeakerBleedUncertain({
+        detectedHz: 440,
+        rms: 0.04,
+        ref: {
+          activeMidis: [69],
+          accompanimentGain: 1.0,
+          myPartMidi: 69,
+          phraseIndex: 0,
+          msSinceNoteOnset: 250,
+        },
+        usingLoopbackAec: false,
+      }),
+    ).toBe(false);
+
     // 4. Harmony voice lock (mic locks onto Soprano G4 while singer's part is Alto C4) -> bleed.
     expect(
       isSpeakerBleedUncertain({
@@ -381,6 +397,26 @@ describe("YinWorkletProcessor and WorkletPitchTracker", () => {
     ]);
     expect(scored[0]?.voiced_frames).toBe(6);
     expect(scored[0]?.accuracy_pct).toBe(100);
+
+    // Verify frames emitted while paused (isPlaying=false) notify live listeners but do NOT pollute recorded samples.
+    const countBeforePaused = tracker.getRecordedSamples().length;
+    const framesBeforePaused = frames.length;
+    tracker.updateTarget(
+      2.5,
+      {
+        activeMidis: [],
+        accompanimentGain: 0,
+        myPartMidi: 69,
+        phraseIndex: 0,
+        msSinceNoteOnset: 200,
+      },
+      false,
+    );
+    fakeWorkletPort.onmessage?.({
+      data: { hz: 440, confidence: 0.95, rms: 0.14, timestampSec: 2.0 },
+    } as MessageEvent);
+    expect(frames.length).toBe(framesBeforePaused + 1);
+    expect(tracker.getRecordedSamples().length).toBe(countBeforePaused);
 
     unsub();
     await tracker.dispose();

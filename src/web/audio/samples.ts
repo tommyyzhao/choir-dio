@@ -210,7 +210,7 @@ export interface TriggerNoteOptions {
   startTimeSec: number;
   durationSec: number;
   gain: number;
-  registerStopHandle: (stopFn: () => void) => void;
+  registerStopHandle: (stopFn: () => void) => (() => void) | undefined;
 }
 
 export function triggerMusicalNote(opts: TriggerNoteOptions): { usedSynthFallback: boolean } {
@@ -289,9 +289,11 @@ function scheduleSampledVoice(
   }
 
   let stopped = false;
+  let unregister: (() => void) | undefined;
   const cleanup = () => {
     if (stopped) return;
     stopped = true;
+    unregister?.();
     try {
       const now = context.currentTime;
       env.gain.cancelScheduledValues(now);
@@ -302,13 +304,14 @@ function scheduleSampledVoice(
       // Node may already have stopped.
     }
   };
+  unregister = registerStopHandle(cleanup);
   source.onended = () => {
     stopped = true;
+    unregister?.();
     source.disconnect();
     env.disconnect();
     panner?.disconnect();
   };
-  registerStopHandle(cleanup);
 
   source.start(startTimeSec);
   source.stop(stopSec);
@@ -383,9 +386,11 @@ function scheduleHarmonicSynthVoice(opts: TriggerNoteOptions): void {
   env.connect(destination);
 
   let stopped = false;
+  let unregister: (() => void) | undefined;
   const cleanup = () => {
     if (stopped) return;
     stopped = true;
+    unregister?.();
     try {
       const now = context.currentTime;
       env.gain.cancelScheduledValues(now);
@@ -397,15 +402,16 @@ function scheduleHarmonicSynthVoice(opts: TriggerNoteOptions): void {
       // Ignore already stopped oscillators.
     }
   };
+  unregister = registerStopHandle(cleanup);
   osc1.onended = () => {
     stopped = true;
+    unregister?.();
     osc1.disconnect();
     osc2.disconnect();
     osc2Gain.disconnect();
     filter.disconnect();
     env.disconnect();
   };
-  registerStopHandle(cleanup);
 
   osc1.start(startTimeSec);
   osc2.start(startTimeSec);
@@ -419,7 +425,7 @@ export function triggerCountInClick(
   destination: AudioNode,
   whenSec: number,
   accented: boolean,
-  registerStopHandle: (stopFn: () => void) => void,
+  registerStopHandle: (stopFn: () => void) => (() => void) | undefined,
 ): void {
   const osc = context.createOscillator();
   const filter = context.createBiquadFilter();
@@ -444,9 +450,11 @@ export function triggerCountInClick(
   env.connect(destination);
 
   let stopped = false;
-  registerStopHandle(() => {
+  let unregister: (() => void) | undefined;
+  unregister = registerStopHandle(() => {
     if (stopped) return;
     stopped = true;
+    unregister?.();
     try {
       osc.stop(context.currentTime + 0.005);
     } catch {
@@ -455,6 +463,7 @@ export function triggerCountInClick(
   });
   osc.onended = () => {
     stopped = true;
+    unregister?.();
     osc.disconnect();
     filter.disconnect();
     env.disconnect();

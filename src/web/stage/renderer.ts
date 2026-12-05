@@ -17,6 +17,7 @@ import {
   type PitchZoomMode,
   type VoiceToggleMap,
 } from "../../shared/player-contracts.js";
+import { findAmenCodaStartBeat } from "../audio/engine.js";
 import { DEFAULT_PART_PALETTE, getPartColors, type PartPaletteScheme } from "../theme/palettes.js";
 import { LIGHT_STAGE_CANVAS_THEME, type StageCanvasTheme } from "../theme/styles.js";
 
@@ -96,6 +97,8 @@ export interface PitchRollRenderState {
   nowTimeSec?: number;
   livePitchZone?: PitchFrame["zone"] | null;
   inPocketStreakSec?: number;
+  micActive?: boolean;
+  reducedMotion?: boolean;
 }
 
 export interface PitchRollMetrics {
@@ -174,11 +177,43 @@ interface PreparedScore {
   phraseCaptions: (string | null)[];
   verses: Map<number, PreparedVerse>;
   firstVerse: PreparedVerse | null;
+  amenCodaStartBeat: number;
+  lastVerseNumber: number;
+  partNoteHitEndBeats: Record<PartName, Float32Array>;
 }
 
 const MIDI_LABELS: readonly string[] = Array.from({ length: 128 }, (_, midi) =>
   midiToNoteName(midi),
 );
+const NOTE_IN_TUNE_LABELS: readonly string[] = Array.from(
+  { length: 128 },
+  (_, midi) => `${midiToNoteName(midi)} · In Tune`,
+);
+const NOTE_FLAT_LABELS: readonly string[] = Array.from(
+  { length: 128 },
+  (_, midi) => `${midiToNoteName(midi)} · ↑ higher`,
+);
+const NOTE_SHARP_LABELS: readonly string[] = Array.from(
+  { length: 128 },
+  (_, midi) => `${midiToNoteName(midi)} · ↓ lower`,
+);
+const NOTE_HIGH_LABELS: readonly string[] = Array.from(
+  { length: 128 },
+  (_, midi) => `▲ ${midiToNoteName(midi)}`,
+);
+const NOTE_LOW_LABELS: readonly string[] = Array.from(
+  { length: 128 },
+  (_, midi) => `▼ ${midiToNoteName(midi)}`,
+);
+const COUNT_IN_LABELS: readonly string[] = [
+  "",
+  "Breathe · 1",
+  "Breathe · 2",
+  "Breathe · 3",
+  "Breathe · 4",
+  "Breathe · 5",
+  "Breathe · 6",
+];
 const MEASURE_LABELS: readonly string[] = Array.from({ length: 512 }, (_, idx) =>
   idx === 0 ? "" : String(idx),
 );
@@ -484,13 +519,23 @@ function prepareScore(score: SongScore): PreparedScore {
 
   const verses = new Map<number, PreparedVerse>();
   let firstVerse: PreparedVerse | null = null;
+  let lastVerseNumber = 1;
   for (let i = 0; i < score.verses.length; i++) {
     const v = score.verses[i];
     if (!v) continue;
     const preparedVerse = prepareVerse(v, score.total_beats);
     verses.set(v.verse_number, preparedVerse);
     if (!firstVerse) firstVerse = preparedVerse;
+    if (v.verse_number > lastVerseNumber) lastVerseNumber = v.verse_number;
   }
+
+  const amenCodaStartBeat = findAmenCodaStartBeat(score);
+  const partNoteHitEndBeats: Record<PartName, Float32Array> = {
+    Soprano: new Float32Array(getPartNotes(score, "Soprano").length).fill(-1),
+    Alto: new Float32Array(getPartNotes(score, "Alto").length).fill(-1),
+    Tenor: new Float32Array(getPartNotes(score, "Tenor").length).fill(-1),
+    Bass: new Float32Array(getPartNotes(score, "Bass").length).fill(-1),
+  };
 
   return {
     score,
@@ -503,6 +548,9 @@ function prepareScore(score: SongScore): PreparedScore {
     phraseCaptions,
     verses,
     firstVerse,
+    amenCodaStartBeat,
+    lastVerseNumber,
+    partNoteHitEndBeats,
   };
 }
 
@@ -563,6 +611,19 @@ export class PitchRollRenderer {
   private traceHead = 0;
   private traceCount = 0;
   private lastPushedBeat = Number.NEGATIVE_INFINITY;
+  private lastMyPart: PartName = "Soprano";
+
+  // Zero-GC Yousician live tuner cursor state (updates even while paused/idle or during rests)
+  private latestRawMidi = Number.NaN;
+  private latestDisplayMidi = Number.NaN;
+  private latestTargetMidi = Number.NaN;
+  private latestCents = Number.NaN;
+  private latestRms = 0;
+  private latestZone = TRACE_BREAK_ZONE;
+  private latestOctaveShift = 0;
+  private latestFrameTimeSec = -1;
+  private latestRmsTimeSec = -1;
+  private latestIsBleedUncertain = false;
 
   // Pre-allocated zero-GC celebration mote pool (in-pocket sparkles)
   private static readonly MOTE_CAPACITY = 48;
@@ -646,18 +707,48 @@ export class PitchRollRenderer {
     this.lastPushedBeat = Number.NEGATIVE_INFINITY;
     this.lastMoteEmitBeat = Number.NEGATIVE_INFINITY;
     this.moteAge.fill(-1);
+    this.latestRawMidi = Number.NaN;
+    this.latestDisplayMidi = Number.NaN;
+    this.latestTargetMidi = Number.NaN;
+    this.latestCents = Number.NaN;
+    this.latestZone = TRACE_BREAK_ZONE;
+    this.latestOctaveShift = 0;
+    this.latestFrameTimeSec = -1;
+    this.latestIsBleedUncertain = false;
+    if (this.prepared) {
+      for (let p = 0; p < PART_NAMES.length; p++) {
+        const part = PART_NAMES[p];
+        if (part) {
+          this.prepared.partNoteHitEndBeats[part].fill(-1);
+        }
+      }
+    }
   }
 
-  pushPitchFrame(frame: PitchFrame): void {
-    if (frame.beat < this.lastPushedBeat - 0.5) {
-      // Loop wrap or backward scrub: start a fresh trace wake.
-      this.clearTrace();
+  pushPitchFrame(frame: PitchFrame, isPlaying = true, nowTimeSec?: number): void {
+    const wallSec =
+      nowTimeSec ?? (this.lastRenderTimeSec > 0 ? this.lastRenderTimeSec : frame.timestampSec);
+    this.latestRms = Number.isFinite(frame.rms) ? frame.rms : 0;
+    this.latestRmsTimeSec = wallSec;
+    this.latestIsBleedUncertain = frame.isBleedUncertain;
+
+    // Octave-fold display pitch into the target note's register so octave-matched singers stay visible.
+    let displayMidi = Number.NaN;
+    let octaveShift = 0;
+    if (frame.midiFloat !== null && Number.isFinite(frame.midiFloat)) {
+      if (
+        frame.targetMidi !== null &&
+        frame.centsDelta !== null &&
+        Number.isFinite(frame.centsDelta)
+      ) {
+        displayMidi = frame.targetMidi + frame.centsDelta / 100;
+        octaveShift = Math.round((frame.midiFloat - displayMidi) / 12);
+      } else {
+        displayMidi = frame.midiFloat;
+      }
     }
-    const idx = this.traceHead;
-    this.traceBeat[idx] = frame.beat;
-    this.traceMidi[idx] = frame.midiFloat ?? Number.NaN;
-    this.traceCents[idx] = frame.centsDelta ?? Number.NaN;
-    this.traceZone[idx] =
+
+    const zoneCode =
       frame.zone === "in-pocket"
         ? 0
         : frame.zone === "drift"
@@ -666,21 +757,73 @@ export class PitchRollRenderer {
             ? 2
             : TRACE_BREAK_ZONE;
 
+    if (isPlaying && frame.beat < this.lastPushedBeat - 0.5) {
+      // Loop wrap or backward scrub: start a fresh trace wake.
+      this.clearTrace();
+    }
+
+    // Update live tuner orb state (works while playing, paused, or during rests).
+    if (Number.isFinite(displayMidi) && !frame.isBleedUncertain) {
+      this.latestRawMidi = frame.midiFloat ?? Number.NaN;
+      this.latestDisplayMidi = displayMidi;
+      this.latestTargetMidi = frame.targetMidi ?? Number.NaN;
+      this.latestCents = frame.centsDelta ?? Number.NaN;
+      this.latestZone = zoneCode;
+      this.latestOctaveShift = octaveShift;
+      this.latestFrameTimeSec = wallSec;
+    }
+
+    if (!isPlaying) {
+      // While paused/stopped, drive the live tuner orb without stacking duplicate-beat trace points.
+      return;
+    }
+
+    const idx = this.traceHead;
+    this.traceBeat[idx] = frame.beat;
+    this.traceMidi[idx] = displayMidi;
+    this.traceCents[idx] = frame.centsDelta ?? Number.NaN;
+    this.traceZone[idx] = zoneCode;
+
     this.traceHead = (idx + 1) % TRACE_CAPACITY;
     if (this.traceCount < TRACE_CAPACITY) {
       this.traceCount += 1;
     }
     this.lastPushedBeat = frame.beat;
 
+    // Update Yousician-style per-note hit progress fill (zero allocation).
     if (
       frame.zone === "in-pocket" &&
-      frame.midiFloat !== null &&
-      Number.isFinite(frame.midiFloat) &&
+      !frame.isOnsetGrace &&
+      Number.isFinite(displayMidi) &&
+      this.prepared
+    ) {
+      const partNotes = getPartNotes(this.prepared.score, this.lastMyPart);
+      const hitEnds = this.prepared.partNoteHitEndBeats[this.lastMyPart];
+      for (let i = 0; i < partNotes.length; i++) {
+        const note = partNotes[i];
+        if (!note) continue;
+        const noteEnd = note.start_beat + note.duration_beat;
+        if (frame.beat >= note.start_beat - 0.08 && frame.beat <= noteEnd + 0.08) {
+          const prevHit = hitEnds[i] ?? -1;
+          const nextHit = Math.min(noteEnd, Math.max(note.start_beat, frame.beat));
+          if (nextHit > prevHit) {
+            hitEnds[i] = nextHit;
+          }
+          break;
+        }
+        if (note.start_beat > frame.beat + 0.1) break;
+      }
+    }
+
+    if (
+      frame.zone === "in-pocket" &&
+      !frame.isOnsetGrace &&
+      Number.isFinite(displayMidi) &&
       frame.beat - this.lastMoteEmitBeat >= 0.14
     ) {
       const mIdx = this.moteHead;
       this.moteBeat[mIdx] = frame.beat;
-      this.moteMidi[mIdx] = frame.midiFloat;
+      this.moteMidi[mIdx] = displayMidi;
       this.moteOffsetY[mIdx] = ((mIdx % 7) - 3) * 1.1;
       this.moteAge[mIdx] = 0;
       this.moteSize[mIdx] = 2.2 + (mIdx % 3) * 0.75;
@@ -719,7 +862,7 @@ export class PitchRollRenderer {
     return clamped;
   }
 
-  handlePointerUp(clientX: number, pointerId: number): number | null {
+  handlePointerUp(clientX: number, pointerId: number, localX?: number): number | null {
     if (this.pointerId !== pointerId || !this.prepared) return null;
     const dx = clientX - this.dragStartX;
     const wasDragging = this.isDragging || Math.abs(dx) >= DRAG_ACTIVATION_PX;
@@ -728,6 +871,15 @@ export class PitchRollRenderer {
 
     if (!wasDragging) {
       this.onScrubStateChange?.(false, null);
+      if (localX !== undefined && Number.isFinite(localX)) {
+        const tappedBeat = this.screenXToBeat(localX, this.dragStartBeat);
+        const snappedTap = findMagneticSnapBeat(tappedBeat, this.prepared.score);
+        if (Math.abs(snappedTap - this.dragStartBeat) >= 0.25) {
+          this.clearTrace();
+          this.onSeek?.(snappedTap);
+          return snappedTap;
+        }
+      }
       return null;
     }
 
@@ -827,8 +979,16 @@ export class PitchRollRenderer {
 
     const score = prepared.score;
     const scheme = state.palette ?? DEFAULT_PART_PALETTE;
+    const reducedMotion = Boolean(state.reducedMotion);
     const beat = this.isDragging ? this.scrubPreviewBeat : state.currentBeat;
     this.lastRenderedBeat = beat;
+    this.lastMyPart = state.myPart;
+
+    const isSkippingAmenOnThisVerse =
+      score.is_strophic &&
+      score.verses.length > 1 &&
+      prepared.amenCodaStartBeat < score.total_beats - 0.1 &&
+      state.activeVerseNumber < prepared.lastVerseNumber;
 
     // Update smooth vertical range
     this.updateVerticalZoom(prepared, state.myPart, state.zoomMode, state.isPlaying);
@@ -918,10 +1078,11 @@ export class PitchRollRenderer {
       pxPerSemitone,
     );
 
-    // 6. My Part prominent ±40¢ rounded note ribbons + living note aura + onset ticks
+    // 6. My Part prominent ±40¢ rounded note ribbons + Yousician hit-fill + living note aura
     this.renderMyPart(
       ctx,
       getPartNotes(score, state.myPart),
+      prepared.partNoteHitEndBeats[state.myPart],
       state.myPart,
       scheme,
       theme,
@@ -937,9 +1098,27 @@ export class PitchRollRenderer {
       pxPerSemitone,
       nowTimeSec,
       state.livePitchZone ?? null,
+      isSkippingAmenOnThisVerse ? prepared.amenCodaStartBeat : Number.POSITIVE_INFINITY,
+      reducedMotion,
     );
 
-    // 7. Trailing vocal ink ribbon + concentric breathing orb + in-pocket motes
+    // 6b. Subtle veil over trailing Amen coda on non-final verses
+    if (isSkippingAmenOnThisVerse) {
+      this.renderAmenCodaOverlay(
+        ctx,
+        theme,
+        prepared.amenCodaStartBeat,
+        score.total_beats,
+        beat,
+        nowX,
+        pxPerBeat,
+        width,
+        stageTop,
+        stageBottom,
+      );
+    }
+
+    // 7. Trailing vocal ink ribbon + in-pocket motes
     this.renderVocalTrace(
       ctx,
       scheme,
@@ -953,10 +1132,8 @@ export class PitchRollRenderer {
       stageBottom,
       minMidi,
       maxMidi,
-      nowTimeSec,
       dt,
-      state.livePitchZone ?? null,
-      state.inPocketStreakSec ?? 0,
+      reducedMotion,
     );
 
     // 7b. Haloed left-edge Do/Sol & bar-number labels above note borders
@@ -972,13 +1149,33 @@ export class PitchRollRenderer {
     ctx.lineTo(nowX, stageBottom);
     ctx.stroke();
 
+    // 8b. Yousician-grade live vocal pitch orb, target tether, directional chevron, RMS meter & tuner pill
+    this.renderLivePitchIndicator(
+      ctx,
+      theme,
+      nowX,
+      width,
+      stageTop,
+      stageBottom,
+      minMidi,
+      maxMidi,
+      nowTimeSec,
+      state.inPocketStreakSec ?? 0,
+      Boolean(state.micActive),
+      reducedMotion,
+    );
+
     // Count-in indicator badge near Now line
     if (state.countInBeatsRemaining > 0) {
       ctx.fillStyle = theme.brass;
       ctx.font = "600 13px -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif";
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
-      const countLabel = state.countInBeatsRemaining > 1.0 ? "Breathe · 2" : "Breathe · 1";
+      const remainingInt = Math.max(
+        1,
+        Math.min(COUNT_IN_LABELS.length - 1, Math.ceil(state.countInBeatsRemaining)),
+      );
+      const countLabel = COUNT_IN_LABELS[remainingInt] ?? "Breathe · 1";
       ctx.fillText(countLabel, nowX, stageTop + 14);
     }
 
@@ -1328,6 +1525,7 @@ export class PitchRollRenderer {
   private renderMyPart(
     ctx: Canvas2DContextLike,
     notes: readonly NoteEvent[],
+    hitEndBeats: Float32Array,
     myPart: PartName,
     scheme: PartPaletteScheme,
     theme: StageCanvasTheme,
@@ -1343,6 +1541,8 @@ export class PitchRollRenderer {
     pxPerSemitone: number,
     nowTimeSec: number,
     livePitchZone: PitchFrame["zone"] | null,
+    dimAfterBeat: number,
+    reducedMotion: boolean,
   ): void {
     // Vertical height physically represents the ±40¢ (0.8 semitone) in-tune pocket
     const pocketHeight = Math.max(12, pxPerSemitone * ((CHORAL_POCKET_CENTS * 2) / 100));
@@ -1350,7 +1550,7 @@ export class PitchRollRenderer {
     const radius = Math.min(8, halfPocket * 0.7);
     const colors = getPartColors(myPart, scheme);
     const inPocketNow = livePitchZone === "in-pocket";
-    const pulse = 0.5 + 0.5 * Math.sin(nowTimeSec * 4.5);
+    const pulse = reducedMotion ? 0.45 : 0.5 + 0.5 * Math.sin(nowTimeSec * 4.5);
 
     for (let i = 0; i < notes.length; i++) {
       const note = notes[i];
@@ -1362,7 +1562,12 @@ export class PitchRollRenderer {
       const gap = note.articulated ? 1.5 : 0;
       const w = Math.max(4, note.duration_beat * pxPerBeat - gap);
       const cy = this.midiToScreenY(note.midi, stageTop, stageBottom, minMidi, maxMidi);
-      const isCurrent = beat >= note.start_beat && beat <= noteEnd;
+      const isDimmedAmen = note.start_beat >= dimAfterBeat - 1e-4;
+      const isCurrent = !isDimmedAmen && beat >= note.start_beat && beat <= noteEnd;
+
+      if (isDimmedAmen) {
+        ctx.globalAlpha = 0.42;
+      }
 
       // Soft fuzzy glow halo on currently sounding note ribbon
       if (isCurrent) {
@@ -1384,6 +1589,25 @@ export class PitchRollRenderer {
       drawRoundedBar(ctx, x, cy - halfPocket, w, pocketHeight, radius);
       ctx.fillStyle = isCurrent ? colors.ribbonActiveFill : colors.ribbonFill;
       ctx.fill();
+
+      // Yousician-style progressive sage fill for sung in-pocket portion of this note
+      const hitEnd = hitEndBeats[i] ?? -1;
+      if (!isDimmedAmen && hitEnd > note.start_beat + 0.01) {
+        const ratio = Math.max(
+          0,
+          Math.min(1, (hitEnd - note.start_beat) / Math.max(0.05, note.duration_beat)),
+        );
+        const fillW = Math.max(4, w * ratio);
+        ctx.save();
+        drawRoundedBar(ctx, x, cy - halfPocket, w, pocketHeight, radius);
+        ctx.clip();
+        ctx.globalAlpha = theme.isDark ? 0.42 : 0.34;
+        ctx.fillStyle = theme.sage;
+        ctx.fillRect(x, cy - halfPocket, fillW, pocketHeight);
+        ctx.restore();
+      }
+
+      drawRoundedBar(ctx, x, cy - halfPocket, w, pocketHeight, radius);
       ctx.strokeStyle = isCurrent ? (inPocketNow ? theme.sage : theme.brass) : colors.ribbonStroke;
       ctx.lineWidth = isCurrent ? (inPocketNow ? 2.1 : 1.85) : 1.25;
       ctx.stroke();
@@ -1405,6 +1629,61 @@ export class PitchRollRenderer {
         ctx.lineTo(x + 1, cy + halfPocket - 2);
         ctx.stroke();
       }
+
+      if (isDimmedAmen) {
+        ctx.globalAlpha = 1;
+      }
+    }
+  }
+
+  private renderAmenCodaOverlay(
+    ctx: Canvas2DContextLike,
+    theme: StageCanvasTheme,
+    amenStartBeat: number,
+    totalBeats: number,
+    beat: number,
+    nowX: number,
+    pxPerBeat: number,
+    width: number,
+    stageTop: number,
+    stageBottom: number,
+  ): void {
+    const x0 = nowX + (amenStartBeat - beat) * pxPerBeat;
+    const x1 = nowX + (totalBeats - beat) * pxPerBeat;
+    if (x1 < 0 || x0 > width) return;
+
+    const clampedX0 = Math.max(0, x0);
+    const clampedX1 = Math.min(width, x1);
+    if (clampedX1 <= clampedX0) return;
+
+    ctx.fillStyle = theme.background;
+    ctx.globalAlpha = theme.isDark ? 0.42 : 0.48;
+    ctx.fillRect(clampedX0, stageTop, clampedX1 - clampedX0, stageBottom - stageTop);
+    ctx.globalAlpha = 1;
+
+    if (x0 >= 0 && x0 <= width) {
+      ctx.strokeStyle = theme.brass;
+      ctx.lineWidth = 1.4;
+      ctx.setLineDash([4, 4]);
+      ctx.beginPath();
+      ctx.moveTo(x0, stageTop);
+      ctx.lineTo(x0, stageBottom);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      const pillX = Math.min(width - 118, x0 + 6);
+      drawRoundedBar(ctx, pillX, stageTop + 6, 112, 18, 9);
+      ctx.fillStyle = theme.labelHaloFill;
+      ctx.fill();
+      ctx.strokeStyle = theme.brass;
+      ctx.lineWidth = 1;
+      ctx.stroke();
+
+      ctx.font = "600 10px -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif";
+      ctx.fillStyle = theme.brass;
+      ctx.textAlign = "left";
+      ctx.textBaseline = "middle";
+      ctx.fillText("Amen · Final verse", pillX + 8, stageTop + 15);
     }
   }
 
@@ -1421,37 +1700,37 @@ export class PitchRollRenderer {
     stageBottom: number,
     minMidi: number,
     maxMidi: number,
-    nowTimeSec: number,
     dt: number,
-    livePitchZone: PitchFrame["zone"] | null,
-    inPocketStreakSec: number,
+    reducedMotion: boolean,
   ): void {
     const partColor = getPartColors(myPart, scheme).main;
 
     // Gentle celebration motes drifting behind sung in-pocket moments (zero allocation)
-    for (let m = 0; m < PitchRollRenderer.MOTE_CAPACITY; m++) {
-      const age = this.moteAge[m] ?? -1;
-      if (age < 0) continue;
-      const nextAge = age + dt;
-      if (nextAge >= 0.95) {
-        this.moteAge[m] = -1;
-        continue;
+    if (!reducedMotion) {
+      for (let m = 0; m < PitchRollRenderer.MOTE_CAPACITY; m++) {
+        const age = this.moteAge[m] ?? -1;
+        if (age < 0) continue;
+        const nextAge = age + dt;
+        if (nextAge >= 0.95) {
+          this.moteAge[m] = -1;
+          continue;
+        }
+        this.moteAge[m] = nextAge;
+        const mb = this.moteBeat[m] ?? 0;
+        const mm = this.moteMidi[m] ?? 60;
+        if (mb < leftBeat - 0.5 || mb > beat + 0.1) continue;
+        const progress = nextAge / 0.95;
+        const mx = nowX + (mb - beat) * pxPerBeat;
+        const baseY = this.midiToScreenY(mm, stageTop, stageBottom, minMidi, maxMidi);
+        const my =
+          baseY + (this.moteOffsetY[m] ?? 0) - progress * 18 + Math.sin(progress * 6.2 + m) * 2.5;
+        const mr = (this.moteSize[m] ?? 2.4) * (1 - progress * 0.45);
+        ctx.globalAlpha = 0.65 * (1 - progress);
+        ctx.fillStyle = this.moteWarm[m] === 1 ? theme.sage : partColor;
+        ctx.beginPath();
+        ctx.arc(mx, my, mr, 0, Math.PI * 2);
+        ctx.fill();
       }
-      this.moteAge[m] = nextAge;
-      const mb = this.moteBeat[m] ?? 0;
-      const mm = this.moteMidi[m] ?? 60;
-      if (mb < leftBeat - 0.5 || mb > beat + 0.1) continue;
-      const progress = nextAge / 0.95;
-      const mx = nowX + (mb - beat) * pxPerBeat;
-      const baseY = this.midiToScreenY(mm, stageTop, stageBottom, minMidi, maxMidi);
-      const my =
-        baseY + (this.moteOffsetY[m] ?? 0) - progress * 18 + Math.sin(progress * 6.2 + m) * 2.5;
-      const mr = (this.moteSize[m] ?? 2.4) * (1 - progress * 0.45);
-      ctx.globalAlpha = 0.65 * (1 - progress);
-      ctx.fillStyle = this.moteWarm[m] === 1 ? theme.sage : partColor;
-      ctx.beginPath();
-      ctx.arc(mx, my, mr, 0, Math.PI * 2);
-      ctx.fill();
     }
 
     const count = this.traceCount;
@@ -1465,10 +1744,6 @@ export class PitchRollRenderer {
     let prevY = 0;
     let prevBeat = Number.NEGATIVE_INFINITY;
     let prevVoiced = false;
-    let lastLiveX = 0;
-    let lastLiveY = 0;
-    let lastLiveColor: string = theme.sage;
-    let hasLastLive = false;
 
     ctx.lineCap = "round";
     ctx.lineJoin = "round";
@@ -1489,10 +1764,9 @@ export class PitchRollRenderer {
       // Wake fades softly toward the left edge
       const wakeRatio = nowX > 1 ? Math.max(0.15, Math.min(1, x / nowX)) : 1;
 
-      if (zone === TRACE_BREAK_ZONE || !Number.isFinite(midi)) {
-        // Faint neutral dots on breath / unvoiced / uncertain bleed frames
+      if (!Number.isFinite(midi)) {
         if (prevVoiced) {
-          ctx.globalAlpha = 0.5 * wakeRatio;
+          ctx.globalAlpha = 0.45 * wakeRatio;
           ctx.fillStyle = theme.neutralDot;
           ctx.beginPath();
           ctx.arc(x, prevY, 2.1, 0, Math.PI * 2);
@@ -1503,31 +1777,32 @@ export class PitchRollRenderer {
         continue;
       }
 
-      const y = this.midiToScreenY(midi, stageTop, stageBottom, minMidi, maxMidi);
-      const color = centsToGradientColor(cents, false, theme.isDark);
+      const rawY = this.midiToScreenY(midi, stageTop, stageBottom, minMidi, maxMidi);
+      const y = Math.max(stageTop + 10, Math.min(stageBottom - 10, rawY));
+      const color = centsToGradientColor(cents, zone === TRACE_BREAK_ZONE, theme.isDark);
 
       if (prevVoiced && tb > prevBeat && tb - prevBeat <= MAX_TRACE_GAP_BEATS) {
         if (zone === 0 && wakeRatio > 0.35) {
-          ctx.globalAlpha = 0.22 * wakeRatio;
+          ctx.globalAlpha = 0.24 * wakeRatio;
           ctx.strokeStyle = color;
-          ctx.lineWidth = 9.5;
+          ctx.lineWidth = 10;
           ctx.beginPath();
           ctx.moveTo(prevX, prevY);
           ctx.lineTo(x, y);
           ctx.stroke();
         }
-        ctx.globalAlpha = 0.9 * wakeRatio;
+        ctx.globalAlpha = (zone === TRACE_BREAK_ZONE ? 0.55 : 0.92) * wakeRatio;
         ctx.strokeStyle = color;
-        ctx.lineWidth = 4.2;
+        ctx.lineWidth = 4.4;
         ctx.beginPath();
         ctx.moveTo(prevX, prevY);
         ctx.lineTo(x, y);
         ctx.stroke();
       } else {
-        ctx.globalAlpha = 0.85 * wakeRatio;
+        ctx.globalAlpha = (zone === TRACE_BREAK_ZONE ? 0.55 : 0.88) * wakeRatio;
         ctx.fillStyle = color;
         ctx.beginPath();
-        ctx.arc(x, y, 2.4, 0, Math.PI * 2);
+        ctx.arc(x, y, 2.5, 0, Math.PI * 2);
         ctx.fill();
       }
 
@@ -1535,42 +1810,211 @@ export class PitchRollRenderer {
       prevY = y;
       prevBeat = tb;
       prevVoiced = true;
+    }
 
-      if (Math.abs(tb - beat) <= 0.22) {
-        lastLiveX = x;
-        lastLiveY = y;
-        lastLiveColor = color;
-        hasLastLive = true;
+    ctx.globalAlpha = 1;
+  }
+
+  private renderLivePitchIndicator(
+    ctx: Canvas2DContextLike,
+    theme: StageCanvasTheme,
+    nowX: number,
+    width: number,
+    stageTop: number,
+    stageBottom: number,
+    minMidi: number,
+    maxMidi: number,
+    nowTimeSec: number,
+    inPocketStreakSec: number,
+    micActive: boolean,
+    reducedMotion: boolean,
+  ): void {
+    // 1. Subtle live voice input level meter at bottom of Now Line (confirms mic is hearing singer)
+    const rmsFresh =
+      this.latestRmsTimeSec >= 0 &&
+      (nowTimeSec <= 0 || Math.abs(nowTimeSec - this.latestRmsTimeSec) <= 0.6);
+    if (micActive || (rmsFresh && this.latestRms > 0.002)) {
+      const meterH = 34;
+      const meterW = 4;
+      const meterX = nowX - meterW * 0.5;
+      const meterY = stageBottom - meterH - 6;
+      const level = rmsFresh ? Math.max(0, Math.min(1, this.latestRms / 0.14)) : 0;
+
+      drawRoundedBar(ctx, meterX, meterY, meterW, meterH, 2);
+      ctx.fillStyle = theme.labelHaloBorder;
+      ctx.globalAlpha = 0.65;
+      ctx.fill();
+
+      if (level > 0.03) {
+        const fillH = Math.max(4, meterH * level);
+        drawRoundedBar(ctx, meterX, meterY + (meterH - fillH), meterW, fillH, 2);
+        ctx.fillStyle =
+          this.latestZone === 0 ? theme.sage : this.latestZone === 1 ? theme.amber : theme.slate;
+        ctx.globalAlpha = 0.9;
+        ctx.fill();
+      }
+      ctx.globalAlpha = 1;
+    }
+
+    // 2. Live Yousician pitch orb, vertical target tether, directional arrow & tuner pill
+    if (!Number.isFinite(this.latestDisplayMidi) || this.latestIsBleedUncertain) return;
+    if (
+      this.latestFrameTimeSec >= 0 &&
+      nowTimeSec > 0 &&
+      nowTimeSec - this.latestFrameTimeSec > 0.55
+    ) {
+      return;
+    }
+
+    const rawY = this.midiToScreenY(
+      this.latestDisplayMidi,
+      stageTop,
+      stageBottom,
+      minMidi,
+      maxMidi,
+    );
+    const minOrbY = stageTop + 14;
+    const maxOrbY = stageBottom - 14;
+    const clippedHigh = rawY < minOrbY;
+    const clippedLow = rawY > maxOrbY;
+    const orbY = Math.max(minOrbY, Math.min(maxOrbY, rawY));
+
+    const hasTarget = Number.isFinite(this.latestTargetMidi) && Number.isFinite(this.latestCents);
+    const isUncertain = this.latestZone === TRACE_BREAK_ZONE;
+    const color = centsToGradientColor(this.latestCents, isUncertain, theme.isDark);
+    const isPocket = this.latestZone === 0;
+
+    // Vertical tether line linking singer's orb to exact target note center
+    if (hasTarget && !isUncertain) {
+      const targetRawY = this.midiToScreenY(
+        this.latestTargetMidi,
+        stageTop,
+        stageBottom,
+        minMidi,
+        maxMidi,
+      );
+      const targetY = Math.max(minOrbY, Math.min(maxOrbY, targetRawY));
+      const deltaY = targetY - orbY;
+
+      if (Math.abs(deltaY) > 6) {
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 2.4;
+        ctx.globalAlpha = 0.78;
+        ctx.setLineDash([4, 3]);
+        ctx.beginPath();
+        ctx.moveTo(nowX, orbY);
+        ctx.lineTo(nowX, targetY);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        // Target anchor dot on the target pitch line
+        ctx.fillStyle = color;
+        ctx.beginPath();
+        ctx.arc(nowX, targetY, 3.2, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Crisp directional chevron pointing toward the target note
+        if (Math.abs(this.latestCents) > 30) {
+          const dir = deltaY < 0 ? -1 : 1; // -1 = sing higher (up), +1 = sing lower (down)
+          const arrowY = orbY + dir * 13;
+          ctx.fillStyle = color;
+          ctx.globalAlpha = 0.95;
+          ctx.beginPath();
+          ctx.moveTo(nowX, arrowY + dir * 5);
+          ctx.lineTo(nowX - 5, arrowY - dir * 2);
+          ctx.lineTo(nowX + 5, arrowY - dir * 2);
+          ctx.closePath();
+          ctx.fill();
+        }
+        ctx.globalAlpha = 1;
       }
     }
 
-    if (hasLastLive) {
-      // Fuzzy concentric breathing acoustic halo around live singing pitch (vibe-inspo shimmer)
-      const isPocket = livePitchZone === "in-pocket";
-      const streakBoost = isPocket ? Math.min(1, inPocketStreakSec * 0.7) : 0;
-      const breath = 0.5 + 0.5 * Math.sin(nowTimeSec * 4.2);
+    // Concentric breathing acoustic halo around live orb
+    const streakBoost = isPocket ? Math.min(1, inPocketStreakSec * 0.7) : 0;
+    const breath = reducedMotion ? 0.35 : 0.5 + 0.5 * Math.sin(nowTimeSec * 4.2);
 
-      ctx.globalAlpha = isPocket ? 0.22 : 0.14;
-      ctx.fillStyle = lastLiveColor;
-      ctx.beginPath();
-      ctx.arc(lastLiveX, lastLiveY, 10 + breath * 4 + streakBoost * 5, 0, Math.PI * 2);
-      ctx.fill();
+    ctx.globalAlpha = isPocket ? 0.26 : 0.16;
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.arc(nowX, orbY, 11 + breath * 4 + streakBoost * 5, 0, Math.PI * 2);
+    ctx.fill();
 
-      ctx.globalAlpha = isPocket ? 0.14 : 0.08;
-      ctx.beginPath();
-      ctx.arc(lastLiveX, lastLiveY, 16 + breath * 5 + streakBoost * 7, 0, Math.PI * 2);
+    ctx.globalAlpha = isPocket ? 0.15 : 0.09;
+    ctx.beginPath();
+    ctx.arc(nowX, orbY, 17 + breath * 5 + streakBoost * 7, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Solid live voice orb with high-contrast halo ring
+    ctx.globalAlpha = 1;
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.arc(nowX, orbY, 6.2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = theme.background;
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    // Octave-matched badge ("8vb" / "8va") to the left of the orb
+    if (this.latestOctaveShift !== 0 && nowX > 42) {
+      const octLabel = this.latestOctaveShift < 0 ? "8vb" : "8va";
+      drawRoundedBar(ctx, nowX - 38, orbY - 8, 26, 16, 8);
+      ctx.fillStyle = theme.labelHaloFill;
       ctx.fill();
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 1;
+      ctx.stroke();
+      ctx.font = "700 9px -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif";
+      ctx.fillStyle = color;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(octLabel, nowX - 25, orbY);
+    }
+
+    // Zero-GC live tuner readout pill just to the right of the orb
+    const rawRoundedMidi = Math.max(
+      0,
+      Math.min(
+        127,
+        Math.round(
+          Number.isFinite(this.latestRawMidi) ? this.latestRawMidi : this.latestDisplayMidi,
+        ),
+      ),
+    );
+    let pillText = MIDI_LABELS[rawRoundedMidi] ?? "";
+    if (clippedHigh) {
+      pillText = NOTE_HIGH_LABELS[rawRoundedMidi] ?? pillText;
+    } else if (clippedLow) {
+      pillText = NOTE_LOW_LABELS[rawRoundedMidi] ?? pillText;
+    } else if (hasTarget && !isUncertain) {
+      if (isPocket) {
+        pillText = NOTE_IN_TUNE_LABELS[rawRoundedMidi] ?? pillText;
+      } else if (this.latestCents < 0) {
+        pillText = NOTE_FLAT_LABELS[rawRoundedMidi] ?? pillText;
+      } else {
+        pillText = NOTE_SHARP_LABELS[rawRoundedMidi] ?? pillText;
+      }
+    }
+
+    if (pillText) {
+      const estW = Math.round(pillText.length * 6.3 + 14);
+      const pillX = Math.min(width - estW - 6, nowX + 13);
+      const pillY = orbY - 9.5;
+      drawRoundedBar(ctx, pillX, pillY, estW, 19, 9.5);
+      ctx.fillStyle = theme.labelHaloFill;
+      ctx.globalAlpha = 0.94;
+      ctx.fill();
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 1.25;
+      ctx.stroke();
 
       ctx.globalAlpha = 1;
-      ctx.fillStyle = lastLiveColor;
-      ctx.beginPath();
-      ctx.arc(lastLiveX, lastLiveY, 5.2, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.strokeStyle = theme.background;
-      ctx.lineWidth = 1.6;
-      ctx.stroke();
+      ctx.font = "700 10.5px -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif";
+      ctx.fillStyle = color;
+      ctx.textAlign = "left";
+      ctx.textBaseline = "middle";
+      ctx.fillText(pillText, pillX + 7, orbY + 0.5);
     }
-    ctx.globalAlpha = 1;
   }
 
   private hasVisibleLyricRail(score: SongScore, activeVerseNumber: number): boolean {

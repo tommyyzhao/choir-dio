@@ -39,6 +39,7 @@ export interface AudioEngineConfig {
   scaffoldMode: ScaffoldMode;
   audibleParts: VoiceToggleMap;
   loop: LoopRange | null;
+  loopSong?: boolean;
   sampleBaseUrl?: string;
 }
 
@@ -87,7 +88,7 @@ export interface PitchTracker {
     options?: { allowSuspended?: boolean },
   ): Promise<void>;
   stop(): Promise<void>;
-  updateTarget(beat: number, ref: AccompanimentReference): void;
+  updateTarget(beat: number, ref: AccompanimentReference, isPlaying?: boolean): void;
   onFrame(listener: (frame: PitchFrame) => void): () => void;
   getRecordedSamples(): PitchSample[];
   clearSamples(): void;
@@ -97,6 +98,7 @@ export interface PitchTracker {
 export interface PlaybackSnapshot {
   status: PlaybackTransportStatus;
   beat: number;
+  verseNumber?: number;
   countInBeatsRemaining: number;
   contextTimeSec: number;
 }

@@ -343,6 +343,7 @@ function renderSystemSvgContent(
   isThumbnail: boolean,
   activeBeat: number | null,
   loop: LoopRange | null,
+  annotateFinalAmen = false,
 ) {
   const firstStaff = sys.staves[0];
   const lastStaff = sys.staves[sys.staves.length - 1];
@@ -354,19 +355,25 @@ function renderSystemSvgContent(
   return (
     <g key={`sys-${sys.index}`}>
       {/* Phrase / section markings */}
-      {sys.phraseLabels.map((pl) => (
-        <text
-          key={`${sys.index}-ph-${pl.x}-${pl.label}`}
-          x={pl.x}
-          y={pl.y}
-          font-size="10.5"
-          font-weight="700"
-          fill={COLOR_GOLD}
-          letter-spacing="0.03em"
-        >
-          {pl.label.toUpperCase()}
-        </text>
-      ))}
+      {sys.phraseLabels.map((pl) => {
+        const displayLabel =
+          annotateFinalAmen && /^amen\b/i.test(pl.label.trim())
+            ? `${pl.label.toUpperCase()} · FINAL VERSE`
+            : pl.label.toUpperCase();
+        return (
+          <text
+            key={`${sys.index}-ph-${pl.x}-${pl.label}`}
+            x={pl.x}
+            y={pl.y}
+            font-size="10.5"
+            font-weight="700"
+            fill={COLOR_GOLD}
+            letter-spacing="0.03em"
+          >
+            {displayLabel}
+          </text>
+        );
+      })}
 
       {/* Active phrase loop shading in this system */}
       {loop &&
@@ -572,7 +579,7 @@ function renderSystemSvgContent(
             text-anchor={lyr.isVerseNumber ? "end" : "middle"}
             font-size={lyr.isVerseNumber ? "8.5" : "9.5"}
             font-weight={lyr.isActiveVerse ? "700" : "400"}
-            opacity={lyr.isActiveVerse ? "1" : "0.6"}
+            opacity={lyr.isActiveVerse ? "1" : "0.72"}
             fill={isCurrent ? myColors.main : lyr.isActiveVerse ? COLOR_INK : COLOR_HARMONY}
             data-verse={lyr.verseNumber}
             data-active-verse={lyr.isActiveVerse ? "true" : "false"}
@@ -720,6 +727,62 @@ export function SheetMusicStage(props: SheetMusicStageProps) {
     return engraved.beatToPosition(currentBeat);
   }, [engraved, currentBeat]);
 
+  const isMultiVerseStrophic = Boolean(score?.is_strophic && (score.verses.length ?? 0) > 1);
+
+  // Memoize the static engraved SVG tree so 30Hz playback only updates the lightweight playhead & active-note halo.
+  const staticSystemsSvg = useMemo(() => {
+    if (!engraved) return null;
+    return engraved.systems.map((sys) =>
+      renderSystemSvgContent(
+        sys,
+        engraved.keySig,
+        engraved.beatsPerMeasure,
+        engraved.beatUnit,
+        engraved.stepGap,
+        engraved.layout,
+        myPart,
+        scheme,
+        false,
+        null,
+        loop,
+        isMultiVerseStrophic,
+      ),
+    );
+  }, [engraved, myPart, scheme, loop, isMultiVerseStrophic]);
+
+  const activeNoteHalo = useMemo(() => {
+    if (!engraved || !playhead) return null;
+    const sys = engraved.systems[playhead.systemIndex];
+    if (!sys) return null;
+    const rx = engraved.stepGap * 1.18;
+    const ry = engraved.stepGap * 0.88;
+    const activeNotes: EngravedNote[] = [];
+    for (let i = 0; i < sys.notes.length; i++) {
+      const n = sys.notes[i];
+      if (n?.isMyPart && currentBeat >= n.startBeat - 0.02 && currentBeat < n.endBeat + 0.02) {
+        activeNotes.push(n);
+      }
+    }
+    if (activeNotes.length === 0) return null;
+    return (
+      <g pointer-events="none">
+        {activeNotes.map((note) => (
+          <g key={`halo-${note.id}`}>
+            <ellipse
+              cx={note.x}
+              cy={note.y}
+              rx={rx + 6.5}
+              ry={ry + 6.5}
+              fill={partTokens.soft}
+              opacity="0.65"
+            />
+            <ellipse cx={note.x} cy={note.y} rx={rx + 3.8} ry={ry + 3.8} fill={partTokens.soft} />
+          </g>
+        ))}
+      </g>
+    );
+  }, [engraved, playhead, currentBeat, partTokens.soft]);
+
   // Gently scroll when playback moves onto a new musical system
   useEffect(() => {
     const el = scrollWrapRef.current;
@@ -766,9 +829,11 @@ export function SheetMusicStage(props: SheetMusicStageProps) {
     if (!score) return;
     if (event.key === "ArrowLeft") {
       event.preventDefault();
+      event.stopPropagation();
       props.onSeekBeat(Math.max(0, currentBeat - 1));
     } else if (event.key === "ArrowRight") {
       event.preventDefault();
+      event.stopPropagation();
       props.onSeekBeat(Math.min(score.total_beats, currentBeat + 1));
     }
   };
@@ -795,21 +860,8 @@ export function SheetMusicStage(props: SheetMusicStageProps) {
               viewBox={`0 0 ${engraved.width} ${engraved.height}`}
               aria-hidden="true"
             >
-              {engraved.systems.map((sys) =>
-                renderSystemSvgContent(
-                  sys,
-                  engraved.keySig,
-                  engraved.beatsPerMeasure,
-                  engraved.beatUnit,
-                  engraved.stepGap,
-                  engraved.layout,
-                  myPart,
-                  scheme,
-                  false,
-                  currentBeat,
-                  loop,
-                ),
-              )}
+              {staticSystemsSvg}
+              {activeNoteHalo}
 
               {playhead && (
                 <g pointer-events="none" data-testid="sheet-playhead">

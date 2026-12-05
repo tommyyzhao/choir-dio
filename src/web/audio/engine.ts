@@ -18,7 +18,7 @@ import {
 
 const BEAT_TOLERANCE = 0.02;
 const COUNT_IN_BEATS = 2;
-const LOOKAHEAD_SEC = 0.1;
+const LOOKAHEAD_SEC = 0.18;
 const SCHEDULER_INTERVAL_MS = 25;
 
 export const DEFAULT_AUDIO_ENGINE_CONFIG: AudioEngineConfig = {
@@ -34,6 +34,7 @@ export const DEFAULT_AUDIO_ENGINE_CONFIG: AudioEngineConfig = {
     Bass: true,
   },
   loop: null,
+  loopSong: false,
   sampleBaseUrl: "/samples",
 };
 
@@ -43,12 +44,24 @@ export interface PreparedNoteEvent {
   endBeat: number;
   effectiveDurationBeat: number;
   effectiveOnsetBeat: number;
+  effectiveEndBeat: number;
   triggerAudio: boolean;
+}
+
+export interface PlaySegment {
+  startBeat: number;
+  endBeat: number;
+  verseNumber: number;
+  arrangementStart: number;
+  arrangementEnd: number;
 }
 
 export interface PreparedScore {
   score: SongScore;
   parts: Record<PartName, PreparedNoteEvent[]>;
+  amenCodaStartBeat: number;
+  segments: PlaySegment[];
+  totalArrangementBeats: number;
 }
 
 export interface ScheduledNoteSlice {
@@ -82,6 +95,7 @@ function cloneConfig(config: AudioEngineConfig): AudioEngineConfig {
     ...config,
     audibleParts: { ...config.audibleParts },
     loop: config.loop ? { ...config.loop } : null,
+    loopSong: Boolean(config.loopSong),
   };
 }
 
@@ -106,6 +120,157 @@ export function computePartGain(part: PartName, config: AudioEngineConfig): numb
   }
 }
 
+/**
+ * Finds the start beat of a trailing Amen coda for strophic multi-verse hymns so verses 1..N-1
+ * loop cleanly back to beat 0 and the Amen is sung/played only on the final verse.
+ * Returns `score.total_beats` when there is no separate trailing Amen coda.
+ */
+export function findAmenCodaStartBeat(score: SongScore): number {
+  if (!score.is_strophic || score.verses.length <= 1) {
+    return score.total_beats;
+  }
+
+  // 1. Explicit trailing phrase(s) labeled "Amen"
+  if (score.phrases.length >= 2) {
+    let codaStart = score.total_beats;
+    for (let i = score.phrases.length - 1; i >= 1; i--) {
+      const phrase = score.phrases[i];
+      if (!phrase) break;
+      const name = phrase.section_name?.trim() ?? "";
+      if (/^amen\b/i.test(name) && phrase.start_beat > 0 && phrase.start_beat < codaStart) {
+        codaStart = phrase.start_beat;
+      } else {
+        break;
+      }
+    }
+    if (codaStart < score.total_beats) {
+      return codaStart;
+    }
+  }
+
+  // 2. Fallback: final verse has trailing "A-men" syllables after all earlier verses end.
+  const sortedVerses = [...score.verses].sort((a, b) => a.verse_number - b.verse_number);
+  const lastVerse = sortedVerses[sortedVerses.length - 1];
+  const earlierVerses = sortedVerses.slice(0, -1);
+  if (lastVerse && earlierVerses.length > 0 && lastVerse.syllables.length >= 2) {
+    let maxEarlierBeat = -1;
+    for (const v of earlierVerses) {
+      for (const s of v.syllables) {
+        if (s.start_beat > maxEarlierBeat) maxEarlierBeat = s.start_beat;
+      }
+    }
+    const tail = lastVerse.syllables.slice(-2);
+    const first = tail[0];
+    const second = tail[1];
+    if (first && second) {
+      const joined = `${first.text}${second.text}`.replace(/[^a-z]/gi, "").toLowerCase();
+      if (joined === "amen" && first.start_beat > maxEarlierBeat + 0.25) {
+        return first.start_beat;
+      }
+    }
+    const lastSyl = lastVerse.syllables[lastVerse.syllables.length - 1];
+    if (
+      lastSyl &&
+      lastSyl.text.replace(/[^a-z]/gi, "").toLowerCase() === "amen" &&
+      lastSyl.start_beat > maxEarlierBeat + 0.25
+    ) {
+      return lastSyl.start_beat;
+    }
+  }
+
+  return score.total_beats;
+}
+
+/**
+ * Builds the contiguous playback segment arrangement across all verses of a song.
+ * Strophic hymns automatically cycle verse 1..N, skipping any trailing Amen coda until verse N.
+ */
+export function buildPlaySegments(score: SongScore): {
+  amenCodaStartBeat: number;
+  segments: PlaySegment[];
+  totalArrangementBeats: number;
+} {
+  const amenCodaStartBeat = findAmenCodaStartBeat(score);
+  const segments: PlaySegment[] = [];
+  let cursor = 0;
+
+  if (score.is_strophic && score.verses.length > 1) {
+    const sortedVerses = [...score.verses].sort((a, b) => a.verse_number - b.verse_number);
+    for (let i = 0; i < sortedVerses.length; i++) {
+      const verse = sortedVerses[i];
+      if (!verse) continue;
+      const isLast = i === sortedVerses.length - 1;
+      const endBeat = isLast ? score.total_beats : Math.max(0.5, amenCodaStartBeat);
+      const len = Math.max(0.5, endBeat);
+      segments.push({
+        startBeat: 0,
+        endBeat,
+        verseNumber: verse.verse_number,
+        arrangementStart: cursor,
+        arrangementEnd: cursor + len,
+      });
+      cursor += len;
+    }
+  } else {
+    const firstVerse = score.verses[0]?.verse_number ?? 1;
+    const endBeat = Math.max(0.5, score.total_beats);
+    segments.push({
+      startBeat: 0,
+      endBeat,
+      verseNumber: firstVerse,
+      arrangementStart: 0,
+      arrangementEnd: endBeat,
+    });
+    cursor = endBeat;
+  }
+
+  return { amenCodaStartBeat, segments, totalArrangementBeats: cursor };
+}
+
+export function resolveArrangementPosition(
+  segments: readonly PlaySegment[],
+  totalArrangementBeats: number,
+  rawArrangementBeat: number,
+  loopSong: boolean,
+): { beat: number; verseNumber: number; segmentIndex: number } {
+  const firstSeg = segments[0];
+  if (!firstSeg || totalArrangementBeats <= 0) {
+    return { beat: 0, verseNumber: 1, segmentIndex: 0 };
+  }
+
+  const pos = loopSong
+    ? ((rawArrangementBeat % totalArrangementBeats) + totalArrangementBeats) % totalArrangementBeats
+    : Math.max(0, Math.min(totalArrangementBeats, rawArrangementBeat));
+
+  for (let i = 0; i < segments.length; i++) {
+    const seg = segments[i];
+    if (!seg) continue;
+    const isLast = i === segments.length - 1;
+    if (pos < seg.arrangementEnd - 1e-6 || isLast) {
+      const offset = Math.max(0, Math.min(seg.endBeat - seg.startBeat, pos - seg.arrangementStart));
+      return {
+        beat: seg.startBeat + offset,
+        verseNumber: seg.verseNumber,
+        segmentIndex: i,
+      };
+    }
+  }
+
+  const last = segments[segments.length - 1] ?? firstSeg;
+  return { beat: last.endBeat, verseNumber: last.verseNumber, segmentIndex: segments.length - 1 };
+}
+
+export function findArrangementBeatForVerse(
+  segments: readonly PlaySegment[],
+  verseNumber: number,
+  scoreBeat: number,
+): number {
+  const seg = segments.find((s) => s.verseNumber === verseNumber) ?? segments[0];
+  if (!seg) return Math.max(0, scoreBeat);
+  const clamped = Math.max(seg.startBeat, Math.min(seg.endBeat, scoreBeat));
+  return seg.arrangementStart + (clamped - seg.startBeat);
+}
+
 export function prepareScoreTimeline(score: SongScore): PreparedScore {
   const preparedParts = {} as Record<PartName, PreparedNoteEvent[]>;
 
@@ -117,6 +282,7 @@ export function prepareScoreTimeline(score: SongScore): PreparedScore {
       endBeat: note.start_beat + note.duration_beat,
       effectiveDurationBeat: note.duration_beat,
       effectiveOnsetBeat: note.start_beat,
+      effectiveEndBeat: note.start_beat + note.duration_beat,
       triggerAudio: true,
     }));
 
@@ -132,7 +298,7 @@ export function prepareScoreTimeline(score: SongScore): PreparedScore {
       }
     }
 
-    // Accumulate full sustained duration onto the tie head.
+    // Accumulate full sustained duration onto the tie head and propagate effectiveEndBeat to continuations.
     for (let i = prepared.length - 1; i >= 0; i--) {
       const curr = prepared[i];
       if (!curr || curr.triggerAudio) continue;
@@ -140,10 +306,13 @@ export function prepareScoreTimeline(score: SongScore): PreparedScore {
         const head = prepared[j];
         if (!head) break;
         if (head.triggerAudio) {
-          head.effectiveDurationBeat = Math.max(
-            head.effectiveDurationBeat,
-            curr.endBeat - head.startBeat,
-          );
+          const totalEnd = Math.max(head.effectiveEndBeat, curr.endBeat);
+          head.effectiveDurationBeat = totalEnd - head.startBeat;
+          head.effectiveEndBeat = totalEnd;
+          for (let k = j + 1; k <= i; k++) {
+            const member = prepared[k];
+            if (member) member.effectiveEndBeat = totalEnd;
+          }
           break;
         }
       }
@@ -152,7 +321,14 @@ export function prepareScoreTimeline(score: SongScore): PreparedScore {
     preparedParts[part] = prepared;
   }
 
-  return { score, parts: preparedParts };
+  const { amenCodaStartBeat, segments, totalArrangementBeats } = buildPlaySegments(score);
+  return {
+    score,
+    parts: preparedParts,
+    amenCodaStartBeat,
+    segments,
+    totalArrangementBeats,
+  };
 }
 
 export function normalizeLoopRange(score: SongScore, loop: LoopRange | null): LoopRange | null {
@@ -372,9 +548,80 @@ export function computeAccompanimentAtBeat(
   return target;
 }
 
+function emitSlicesForWindow(params: {
+  prepared: PreparedScore;
+  slices: ScheduledNoteSlice[];
+  segStartUnwrapped: number;
+  scoreStart: number;
+  scoreEnd: number;
+  noteCeilBeat: number;
+  isSegmentHeadBoundary: boolean;
+  includeInitialSustains: boolean;
+}): void {
+  const {
+    prepared,
+    slices,
+    segStartUnwrapped,
+    scoreStart,
+    scoreEnd,
+    noteCeilBeat,
+    isSegmentHeadBoundary,
+    includeInitialSustains,
+  } = params;
+  if (scoreEnd - scoreStart <= 1e-6) return;
+
+  for (const part of PART_NAMES) {
+    const notes = prepared.parts[part];
+    for (let i = 0; i < notes.length; i++) {
+      const entry = notes[i];
+      if (!entry) continue;
+
+      const startsInSegment =
+        entry.startBeat >= scoreStart - 1e-6 && entry.startBeat < scoreEnd - 1e-6;
+      const sustainsIntoStart =
+        includeInitialSustains || isSegmentHeadBoundary
+          ? entry.startBeat < scoreStart - 1e-6 && entry.endBeat > scoreStart + 1e-6
+          : false;
+
+      if (!startsInSegment && !sustainsIntoStart) continue;
+
+      if (startsInSegment) {
+        const atBoundaryStart =
+          isSegmentHeadBoundary && Math.abs(entry.startBeat - scoreStart) <= BEAT_TOLERANCE;
+        if (!entry.triggerAudio && !atBoundaryStart) {
+          continue;
+        }
+        // Clamp to the segment/loop boundary (`noteCeilBeat`), NEVER to the lookahead window `scoreEnd`!
+        const clampedEnd = Math.min(entry.effectiveEndBeat, noteCeilBeat);
+        const durationBeat = clampedEnd - entry.startBeat;
+        if (durationBeat <= 1e-5) continue;
+        slices.push({
+          part,
+          midi: entry.note.midi,
+          scoreStartBeat: entry.startBeat,
+          durationBeat,
+          unwrappedStartBeat: segStartUnwrapped + (entry.startBeat - scoreStart),
+        });
+      } else if (sustainsIntoStart) {
+        const clampedEnd = Math.min(entry.effectiveEndBeat, noteCeilBeat);
+        const durationBeat = clampedEnd - scoreStart;
+        if (durationBeat <= 1e-5) continue;
+        slices.push({
+          part,
+          midi: entry.note.midi,
+          scoreStartBeat: scoreStart,
+          durationBeat,
+          unwrappedStartBeat: segStartUnwrapped,
+        });
+      }
+    }
+  }
+}
+
 /**
  * Collects note attack slices across an unwrapped playback beat interval [windowStart, windowEnd).
- * Respects tied continuations, mid-note initial seeks, and seamless loop boundary wrapping.
+ * Respects tied continuations, mid-note initial seeks, and seamless loop boundary wrapping
+ * with full note durations (never clamping to the lookahead window).
  */
 export function collectScheduledSlices(params: {
   prepared: PreparedScore;
@@ -397,75 +644,19 @@ export function collectScheduledSlices(params: {
   const slices: ScheduledNoteSlice[] = [];
   const totalBeats = prepared.score.total_beats;
 
-  const emitSegment = (
-    segStartUnwrapped: number,
-    scoreStart: number,
-    scoreEnd: number,
-    isLoopHeadBoundary: boolean,
-    isInitialSegment: boolean,
-  ): void => {
-    const span = scoreEnd - scoreStart;
-    if (span <= 1e-6) return;
-
-    for (const part of PART_NAMES) {
-      const notes = prepared.parts[part];
-      for (let i = 0; i < notes.length; i++) {
-        const entry = notes[i];
-        if (!entry) continue;
-
-        const startsInSegment =
-          entry.startBeat >= scoreStart - 1e-6 && entry.startBeat < scoreEnd - 1e-6;
-        const sustainsIntoStart =
-          (isInitialSegment && includeInitialSustains) || isLoopHeadBoundary
-            ? entry.startBeat < scoreStart - 1e-6 && entry.endBeat > scoreStart + 1e-6
-            : false;
-
-        if (!startsInSegment && !sustainsIntoStart) continue;
-
-        if (startsInSegment) {
-          const atLoopStartBoundary =
-            isLoopHeadBoundary && Math.abs(entry.startBeat - scoreStart) <= BEAT_TOLERANCE;
-          if (!entry.triggerAudio && !atLoopStartBoundary) {
-            // Skip tied continuation unless it sits at the start of a loop pass.
-            continue;
-          }
-          const rawEnd = entry.startBeat + entry.effectiveDurationBeat;
-          const clampedEnd = loop && rawEnd > scoreEnd ? scoreEnd : Math.min(rawEnd, totalBeats);
-          const durationBeat = clampedEnd - entry.startBeat;
-          if (durationBeat <= 1e-5) continue;
-          slices.push({
-            part,
-            midi: entry.note.midi,
-            scoreStartBeat: entry.startBeat,
-            durationBeat,
-            unwrappedStartBeat: segStartUnwrapped + (entry.startBeat - scoreStart),
-          });
-        } else if (sustainsIntoStart) {
-          const clampedEnd = loop ? Math.min(entry.endBeat, scoreEnd) : entry.endBeat;
-          const durationBeat = clampedEnd - scoreStart;
-          if (durationBeat <= 1e-5) continue;
-          slices.push({
-            part,
-            midi: entry.note.midi,
-            scoreStartBeat: scoreStart,
-            durationBeat,
-            unwrappedStartBeat: segStartUnwrapped,
-          });
-        }
-      }
-    }
-  };
-
   if (!loop) {
     const segScoreStart = playStartBeat + windowStartUnwrapped;
     const segScoreEnd = Math.min(totalBeats, playStartBeat + windowEndUnwrapped);
-    emitSegment(
-      windowStartUnwrapped,
-      segScoreStart,
-      segScoreEnd,
-      false,
-      windowStartUnwrapped <= 1e-6,
-    );
+    emitSlicesForWindow({
+      prepared,
+      slices,
+      segStartUnwrapped: windowStartUnwrapped,
+      scoreStart: segScoreStart,
+      scoreEnd: segScoreEnd,
+      noteCeilBeat: totalBeats,
+      isSegmentHeadBoundary: false,
+      includeInitialSustains: includeInitialSustains && windowStartUnwrapped <= 1e-6,
+    });
     return slices;
   }
 
@@ -477,7 +668,16 @@ export function collectScheduledSlices(params: {
     const segEndUnwrapped = Math.min(windowEndUnwrapped, preLoopSpan);
     const scoreStart = playStartBeat + cursor;
     const scoreEnd = playStartBeat + segEndUnwrapped;
-    emitSegment(cursor, scoreStart, scoreEnd, false, cursor <= 1e-6);
+    emitSlicesForWindow({
+      prepared,
+      slices,
+      segStartUnwrapped: cursor,
+      scoreStart,
+      scoreEnd,
+      noteCeilBeat: loop.endBeat,
+      isSegmentHeadBoundary: false,
+      includeInitialSustains: includeInitialSustains && cursor <= 1e-6,
+    });
     cursor = segEndUnwrapped;
   }
 
@@ -499,7 +699,91 @@ export function collectScheduledSlices(params: {
     const scoreEnd = scoreStart + take;
     const isLoopHead = Math.abs(cyclePos) <= 1e-6 && cursor > 1e-6;
     const isInitial = cursor <= 1e-6;
-    emitSegment(cursor, scoreStart, scoreEnd, isLoopHead, isInitial);
+    emitSlicesForWindow({
+      prepared,
+      slices,
+      segStartUnwrapped: cursor,
+      scoreStart,
+      scoreEnd,
+      noteCeilBeat: loop.endBeat,
+      isSegmentHeadBoundary: isLoopHead,
+      includeInitialSustains: includeInitialSustains && isInitial,
+    });
+    cursor += take;
+  }
+
+  return slices;
+}
+
+/**
+ * Collects note attack slices across the multi-verse arrangement segments, automatically
+ * cycling verses 1..N (skipping Amen on non-final verses) and optionally wrapping the whole song.
+ */
+export function collectArrangementSlices(params: {
+  prepared: PreparedScore;
+  startArrangementBeat: number;
+  windowStartUnwrapped: number;
+  windowEndUnwrapped: number;
+  loopSong: boolean;
+  includeInitialSustains?: boolean;
+}): ScheduledNoteSlice[] {
+  const {
+    prepared,
+    startArrangementBeat,
+    windowStartUnwrapped,
+    windowEndUnwrapped,
+    loopSong,
+    includeInitialSustains = false,
+  } = params;
+  if (windowEndUnwrapped <= windowStartUnwrapped) return [];
+  const { segments, totalArrangementBeats } = prepared;
+  if (segments.length === 0 || totalArrangementBeats <= 0) return [];
+
+  const slices: ScheduledNoteSlice[] = [];
+  let cursor = windowStartUnwrapped;
+
+  while (cursor < windowEndUnwrapped - 1e-7) {
+    const rawArr = startArrangementBeat + cursor;
+    if (!loopSong && rawArr >= totalArrangementBeats - 1e-6) {
+      break;
+    }
+
+    const wrappedArr = loopSong
+      ? ((rawArr % totalArrangementBeats) + totalArrangementBeats) % totalArrangementBeats
+      : Math.max(0, rawArr);
+
+    let seg = segments[segments.length - 1] as PlaySegment;
+    for (let i = 0; i < segments.length; i++) {
+      const cand = segments[i];
+      if (cand && wrappedArr < cand.arrangementEnd - 1e-6) {
+        seg = cand;
+        break;
+      }
+    }
+
+    const offsetInSeg = Math.max(0, wrappedArr - seg.arrangementStart);
+    const remainingInSeg = Math.max(0, seg.endBeat - seg.startBeat - offsetInSeg);
+    if (remainingInSeg <= 1e-6) {
+      cursor += 1e-4;
+      continue;
+    }
+
+    const take = Math.min(windowEndUnwrapped - cursor, remainingInSeg);
+    const scoreStart = seg.startBeat + offsetInSeg;
+    const scoreEnd = scoreStart + take;
+    const isSegHead = offsetInSeg <= 1e-6 && cursor > 1e-6;
+    const isInitial = cursor <= 1e-6;
+
+    emitSlicesForWindow({
+      prepared,
+      slices,
+      segStartUnwrapped: cursor,
+      scoreStart,
+      scoreEnd,
+      noteCeilBeat: seg.endBeat,
+      isSegmentHeadBoundary: isSegHead,
+      includeInitialSustains: includeInitialSustains && isInitial,
+    });
     cursor += take;
   }
 
@@ -532,11 +816,9 @@ function buildSanctuaryImpulse(ctx: AudioContext): AudioBuffer | null {
       seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
       const white = (seed / 4_294_967_296) * 2 - 1;
       const t = i / sampleRate;
-      // Progressive high-frequency air damping across the wooden chapel tail
       const damp = Math.min(0.92, 0.45 + t * 0.65);
       lp = lp * damp + white * (1 - damp);
       const decay = Math.exp(-t * 5.6);
-      // Pre-delay 14ms so dry hammer transients stay razor-crisp
       const diffuse = t > 0.014 ? lp * decay * 0.24 : 0;
       data[i] = diffuse;
     }
@@ -564,23 +846,23 @@ export class WebAudioEngine implements AudioEngine {
   private reverbSendGain: GainNode | null = null;
   private partGains: Record<PartName, GainNode> | null = null;
   private loopbackDest: MediaStreamAudioDestinationNode | null = null;
-  private loopbackPeerA: RTCPeerConnection | null = null;
-  private loopbackPeerB: RTCPeerConnection | null = null;
-  private loopbackAudioEl: HTMLAudioElement | null = null;
   private loopbackStream: MediaStream | null = null;
-  private masterConnectedToDest = false;
 
   private status: PlaybackTransportStatus = "stopped";
   private pausedBeat = 0;
+  private pausedVerseNumber = 1;
   private pausedCountInRemaining = 0;
   private countInTargetBeat = 0;
+  private countInTargetVerse = 1;
   private countInStartTimeSec = 0;
   private countInStartRemaining = 0;
   private playStartBeat = 0;
+  private playStartArrangementBeat = 0;
   private playStartTimeSec = 0;
   private scheduledUnwrappedBeat = 0;
   private includeInitialSustains = false;
   private lastEmittedPhraseIndex = -1;
+  private lastEmittedVerseNumber = 1;
 
   private schedulerTimer: ReturnType<typeof setInterval> | null = null;
   private readonly activeStops = new Set<() => void>();
@@ -601,6 +883,7 @@ export class WebAudioEngine implements AudioEngine {
         ...initialConfig?.audibleParts,
       },
       loop: initialConfig?.loop ? { ...initialConfig.loop } : null,
+      loopSong: Boolean(initialConfig?.loopSong),
     };
     this.config.tempoScale = clampTempoScale(this.config.tempoScale);
     this.sampleBank = new SampleBank({
@@ -612,6 +895,20 @@ export class WebAudioEngine implements AudioEngine {
 
   get context(): AudioContext | null {
     return this.audioCtx;
+  }
+
+  get outputLatencySec(): number {
+    const ctx = this.audioCtx as
+      | (AudioContext & { outputLatency?: number; baseLatency?: number })
+      | null;
+    if (!ctx) return 0;
+    const out =
+      typeof ctx.outputLatency === "number" && Number.isFinite(ctx.outputLatency)
+        ? ctx.outputLatency
+        : 0;
+    const base =
+      typeof ctx.baseLatency === "number" && Number.isFinite(ctx.baseLatency) ? ctx.baseLatency : 0;
+    return Math.max(0, Math.min(0.4, out + base));
   }
 
   ensureContext(): AudioContext | null {
@@ -629,10 +926,13 @@ export class WebAudioEngine implements AudioEngine {
     this.prepared = prepareScoreTimeline(score);
     this.config.loop = normalizeLoopRange(score, this.config.loop);
     this.pausedBeat = 0;
+    this.pausedVerseNumber = this.prepared.segments[0]?.verseNumber ?? 1;
+    this.lastEmittedVerseNumber = this.pausedVerseNumber;
     this.lastEmittedPhraseIndex = findPhraseIndexAtBeat(score, 0) ?? 0;
     this.emitState({
       status: "stopped",
       currentBeat: 0,
+      activeVerseNumber: this.pausedVerseNumber,
       countInBeatsRemaining: 0,
       effectiveBpm: this.effectiveBpm(),
       activePhraseIndex: this.lastEmittedPhraseIndex,
@@ -659,18 +959,23 @@ export class WebAudioEngine implements AudioEngine {
     const prevTempo = this.config.tempoScale;
     const prevTimbre = this.config.timbre;
     const prevBaseUrl = this.config.sampleBaseUrl;
+    const prevLoopSong = Boolean(this.config.loopSong);
 
     // Re-anchor active clock BEFORE changing tempo or loop so current beat never jumps.
     const tempoWillChange =
       patch.tempoScale !== undefined && clampTempoScale(patch.tempoScale) !== prevTempo;
     const loopWillChange = patch.loop !== undefined;
-    const snapshotBefore = tempoWillChange || loopWillChange ? this.getPlaybackSnapshot() : null;
+    const loopSongWillChange =
+      patch.loopSong !== undefined && Boolean(patch.loopSong) !== prevLoopSong;
+    const snapshotBefore =
+      tempoWillChange || loopWillChange || loopSongWillChange ? this.getPlaybackSnapshot() : null;
 
     if (patch.timbre !== undefined) this.config.timbre = patch.timbre;
     if (patch.tempoScale !== undefined) this.config.tempoScale = clampTempoScale(patch.tempoScale);
     if (patch.countInEnabled !== undefined) this.config.countInEnabled = patch.countInEnabled;
     if (patch.myPart !== undefined) this.config.myPart = patch.myPart;
     if (patch.scaffoldMode !== undefined) this.config.scaffoldMode = patch.scaffoldMode;
+    if (patch.loopSong !== undefined) this.config.loopSong = Boolean(patch.loopSong);
     if (patch.audibleParts !== undefined) {
       this.config.audibleParts = { ...this.config.audibleParts, ...patch.audibleParts };
     }
@@ -705,25 +1010,33 @@ export class WebAudioEngine implements AudioEngine {
     }
 
     if (
-      (tempoWillChange || loopWillChange) &&
+      (tempoWillChange || loopWillChange || loopSongWillChange) &&
       snapshotBefore &&
       (this.status === "playing" || this.status === "counting-in")
     ) {
       const now = this.currentTime;
-      this.stopActiveVoices();
       if (this.status === "counting-in") {
+        this.stopActiveVoices();
         this.countInStartTimeSec = now;
         this.countInStartRemaining = snapshotBefore.countInBeatsRemaining;
       } else {
         const nextLoop = this.config.loop;
+        const curVerse = snapshotBefore.verseNumber ?? this.pausedVerseNumber;
         const targetBeat =
           nextLoop && snapshotBefore.beat >= nextLoop.endBeat
             ? nextLoop.startBeat
             : snapshotBefore.beat;
+        const beatJumped = Math.abs(targetBeat - snapshotBefore.beat) > 0.05;
+        if (tempoWillChange || beatJumped) {
+          this.stopActiveVoices();
+        }
         this.playStartBeat = targetBeat;
+        this.playStartArrangementBeat = this.prepared
+          ? findArrangementBeatForVerse(this.prepared.segments, curVerse, targetBeat)
+          : targetBeat;
         this.playStartTimeSec = now;
         this.scheduledUnwrappedBeat = 0;
-        this.includeInitialSustains = loopWillChange;
+        this.includeInitialSustains = beatJumped;
         this.schedulerTick();
       }
     }
@@ -739,6 +1052,52 @@ export class WebAudioEngine implements AudioEngine {
       loop: this.config.loop ? { ...this.config.loop } : null,
       samplesLoaded: this.samplesLoaded,
       samplesUsingSynthFallback: this.samplesUsingSynthFallback,
+    });
+  }
+
+  /** Switches active verse; if playing, seamlessly moves playback to that verse's segment. */
+  setActiveVerse(verseNumber: number): void {
+    if (!this.prepared) {
+      this.pausedVerseNumber = verseNumber;
+      return;
+    }
+    const seg =
+      this.prepared.segments.find((s) => s.verseNumber === verseNumber) ??
+      this.prepared.segments[0];
+    if (!seg) return;
+
+    this.pausedVerseNumber = seg.verseNumber;
+    this.lastEmittedVerseNumber = seg.verseNumber;
+
+    if (this.status === "playing" && this.audioCtx && !this.config.loop) {
+      const snap = this.getPlaybackSnapshot();
+      const clampedBeat = Math.min(snap.beat, Math.max(0, seg.endBeat - 0.05));
+      this.stopActiveVoices();
+      this.playStartBeat = clampedBeat;
+      this.playStartArrangementBeat = findArrangementBeatForVerse(
+        this.prepared.segments,
+        seg.verseNumber,
+        clampedBeat,
+      );
+      this.playStartTimeSec = this.audioCtx.currentTime;
+      this.scheduledUnwrappedBeat = 0;
+      this.includeInitialSustains = clampedBeat > 0;
+      this.schedulerTick();
+      this.emitSnapshotState();
+      return;
+    }
+
+    if (this.status === "counting-in") {
+      this.countInTargetVerse = seg.verseNumber;
+    }
+
+    if (this.pausedBeat >= seg.endBeat) {
+      this.pausedBeat = 0;
+    }
+
+    this.emitState({
+      activeVerseNumber: seg.verseNumber,
+      currentBeat: this.pausedBeat,
     });
   }
 
@@ -774,6 +1133,11 @@ export class WebAudioEngine implements AudioEngine {
           : this.pausedBeat;
       this.status = "playing";
       this.playStartBeat = resumeBeat;
+      this.playStartArrangementBeat = findArrangementBeatForVerse(
+        this.prepared.segments,
+        this.pausedVerseNumber,
+        resumeBeat,
+      );
       this.playStartTimeSec = now;
       this.scheduledUnwrappedBeat = 0;
       this.includeInitialSustains = true;
@@ -783,23 +1147,33 @@ export class WebAudioEngine implements AudioEngine {
       return;
     }
 
+    // Honor any pre-play seek (`pausedBeat`) instead of silently resetting to beat 0.
     let anchorBeat =
       fromBeat !== undefined
         ? Math.max(0, Math.min(score.total_beats, fromBeat))
         : loop
           ? loop.startBeat
-          : 0;
+          : this.pausedBeat;
     if (loop && anchorBeat >= loop.endBeat) {
       anchorBeat = loop.startBeat;
+    }
+    const anchorSeg =
+      this.prepared.segments.find((s) => s.verseNumber === this.pausedVerseNumber) ??
+      this.prepared.segments[0];
+    const segEnd = anchorSeg?.endBeat ?? score.total_beats;
+    if (!loop && anchorBeat >= segEnd) {
+      anchorBeat = 0;
     }
     if (anchorBeat >= score.total_beats) {
       anchorBeat = loop ? loop.startBeat : 0;
     }
 
+    const anchorVerse = anchorSeg?.verseNumber ?? 1;
     const now = ctx.currentTime;
     if (this.config.countInEnabled) {
       this.status = "counting-in";
       this.countInTargetBeat = anchorBeat;
+      this.countInTargetVerse = anchorVerse;
       this.countInStartTimeSec = now;
       this.countInStartRemaining = COUNT_IN_BEATS;
       this.pausedCountInRemaining = COUNT_IN_BEATS;
@@ -812,6 +1186,11 @@ export class WebAudioEngine implements AudioEngine {
     this.status = "playing";
     this.pausedCountInRemaining = 0;
     this.playStartBeat = anchorBeat;
+    this.playStartArrangementBeat = findArrangementBeatForVerse(
+      this.prepared.segments,
+      anchorVerse,
+      anchorBeat,
+    );
     this.playStartTimeSec = now;
     this.scheduledUnwrappedBeat = 0;
     this.includeInitialSustains = anchorBeat > 0;
@@ -832,10 +1211,12 @@ export class WebAudioEngine implements AudioEngine {
       this.pausedCountInRemaining = 0;
       this.pausedBeat = snap.beat;
     }
+    this.pausedVerseNumber = snap.verseNumber ?? this.pausedVerseNumber;
     this.status = "paused";
     this.emitState({
       status: "paused",
       currentBeat: this.pausedBeat,
+      activeVerseNumber: this.pausedVerseNumber,
       countInBeatsRemaining: this.pausedCountInRemaining,
     });
   }
@@ -845,11 +1226,13 @@ export class WebAudioEngine implements AudioEngine {
     this.stopActiveVoices();
     this.status = "stopped";
     this.pausedBeat = 0;
+    this.pausedVerseNumber = this.prepared?.segments[0]?.verseNumber ?? 1;
     this.pausedCountInRemaining = 0;
     this.scheduledUnwrappedBeat = 0;
     this.emitState({
       status: "stopped",
       currentBeat: 0,
+      activeVerseNumber: this.pausedVerseNumber,
       countInBeatsRemaining: 0,
     });
   }
@@ -859,6 +1242,17 @@ export class WebAudioEngine implements AudioEngine {
     const clamped = Math.max(0, Math.min(this.prepared.score.total_beats, beat));
     const wasActive = this.status === "playing" || this.status === "counting-in";
 
+    // If user seeks into the Amen coda on a non-final verse, switch to the final verse automatically.
+    const lastSeg = this.prepared.segments[this.prepared.segments.length - 1];
+    if (
+      !this.config.loop &&
+      lastSeg &&
+      this.prepared.amenCodaStartBeat < this.prepared.score.total_beats &&
+      clamped >= this.prepared.amenCodaStartBeat
+    ) {
+      this.pausedVerseNumber = lastSeg.verseNumber;
+    }
+
     this.pausedBeat = clamped;
     this.pausedCountInRemaining = 0;
 
@@ -866,6 +1260,11 @@ export class WebAudioEngine implements AudioEngine {
       this.stopActiveVoices();
       this.status = "playing";
       this.playStartBeat = clamped;
+      this.playStartArrangementBeat = findArrangementBeatForVerse(
+        this.prepared.segments,
+        this.pausedVerseNumber,
+        clamped,
+      );
       this.playStartTimeSec = this.audioCtx.currentTime;
       this.scheduledUnwrappedBeat = 0;
       this.includeInitialSustains = true;
@@ -876,6 +1275,7 @@ export class WebAudioEngine implements AudioEngine {
 
     this.emitState({
       currentBeat: clamped,
+      activeVerseNumber: this.pausedVerseNumber,
       countInBeatsRemaining: 0,
       activePhraseIndex: findPhraseIndexAtBeat(this.prepared.score, clamped) ?? 0,
     });
@@ -909,10 +1309,64 @@ export class WebAudioEngine implements AudioEngine {
     }
   }
 
+  /** Computes the exact score beat at an arbitrary AudioContext timestamp (for latency compensation). */
+  beatAtContextTime(contextTimeSec: number): number {
+    const beatsPerSec = this.effectiveBpm() / 60;
+    const totalBeats = this.prepared?.score.total_beats ?? 0;
+
+    if (this.status === "counting-in") {
+      const elapsedBeats = Math.max(0, (contextTimeSec - this.countInStartTimeSec) * beatsPerSec);
+      if (elapsedBeats < this.countInStartRemaining) {
+        return this.countInTargetBeat - (this.countInStartRemaining - elapsedBeats);
+      }
+      const playElapsed = elapsedBeats - this.countInStartRemaining;
+      if (this.config.loop || !this.prepared) {
+        return mapPlayElapsedToScoreBeat(
+          this.countInTargetBeat,
+          playElapsed,
+          totalBeats,
+          this.config.loop,
+        );
+      }
+      const startArr = findArrangementBeatForVerse(
+        this.prepared.segments,
+        this.countInTargetVerse,
+        this.countInTargetBeat,
+      );
+      return resolveArrangementPosition(
+        this.prepared.segments,
+        this.prepared.totalArrangementBeats,
+        startArr + playElapsed,
+        Boolean(this.config.loopSong),
+      ).beat;
+    }
+
+    if (this.status === "playing") {
+      const playElapsed = Math.max(0, (contextTimeSec - this.playStartTimeSec) * beatsPerSec);
+      if (this.config.loop || !this.prepared) {
+        return mapPlayElapsedToScoreBeat(
+          this.playStartBeat,
+          playElapsed,
+          totalBeats,
+          this.config.loop,
+        );
+      }
+      return resolveArrangementPosition(
+        this.prepared.segments,
+        this.prepared.totalArrangementBeats,
+        this.playStartArrangementBeat + playElapsed,
+        Boolean(this.config.loopSong),
+      ).beat;
+    }
+
+    return this.pausedBeat;
+  }
+
   getPlaybackSnapshot(out?: PlaybackSnapshot): PlaybackSnapshot {
     const target: PlaybackSnapshot = out ?? {
       status: "stopped",
       beat: 0,
+      verseNumber: this.pausedVerseNumber,
       countInBeatsRemaining: 0,
       contextTimeSec: 0,
     };
@@ -926,18 +1380,36 @@ export class WebAudioEngine implements AudioEngine {
         const remaining = this.countInStartRemaining - elapsedBeats;
         target.status = "counting-in";
         target.beat = this.countInTargetBeat - remaining;
+        target.verseNumber = this.countInTargetVerse;
         target.countInBeatsRemaining = remaining;
         target.contextTimeSec = now;
         return target;
       }
       const playElapsed = elapsedBeats - this.countInStartRemaining;
       target.status = "playing";
-      target.beat = mapPlayElapsedToScoreBeat(
-        this.countInTargetBeat,
-        playElapsed,
-        totalBeats,
-        this.config.loop,
-      );
+      if (this.config.loop || !this.prepared) {
+        target.beat = mapPlayElapsedToScoreBeat(
+          this.countInTargetBeat,
+          playElapsed,
+          totalBeats,
+          this.config.loop,
+        );
+        target.verseNumber = this.countInTargetVerse;
+      } else {
+        const startArr = findArrangementBeatForVerse(
+          this.prepared.segments,
+          this.countInTargetVerse,
+          this.countInTargetBeat,
+        );
+        const pos = resolveArrangementPosition(
+          this.prepared.segments,
+          this.prepared.totalArrangementBeats,
+          startArr + playElapsed,
+          Boolean(this.config.loopSong),
+        );
+        target.beat = pos.beat;
+        target.verseNumber = pos.verseNumber;
+      }
       target.countInBeatsRemaining = 0;
       target.contextTimeSec = now;
       return target;
@@ -946,12 +1418,24 @@ export class WebAudioEngine implements AudioEngine {
     if (this.status === "playing") {
       const playElapsed = Math.max(0, (now - this.playStartTimeSec) * beatsPerSec);
       target.status = "playing";
-      target.beat = mapPlayElapsedToScoreBeat(
-        this.playStartBeat,
-        playElapsed,
-        totalBeats,
-        this.config.loop,
-      );
+      if (this.config.loop || !this.prepared) {
+        target.beat = mapPlayElapsedToScoreBeat(
+          this.playStartBeat,
+          playElapsed,
+          totalBeats,
+          this.config.loop,
+        );
+        target.verseNumber = this.pausedVerseNumber;
+      } else {
+        const pos = resolveArrangementPosition(
+          this.prepared.segments,
+          this.prepared.totalArrangementBeats,
+          this.playStartArrangementBeat + playElapsed,
+          Boolean(this.config.loopSong),
+        );
+        target.beat = pos.beat;
+        target.verseNumber = pos.verseNumber;
+      }
       target.countInBeatsRemaining = 0;
       target.contextTimeSec = now;
       return target;
@@ -960,6 +1444,7 @@ export class WebAudioEngine implements AudioEngine {
     if (this.status === "paused") {
       target.status = "paused";
       target.beat = this.pausedBeat;
+      target.verseNumber = this.pausedVerseNumber;
       target.countInBeatsRemaining = this.pausedCountInRemaining;
       target.contextTimeSec = now;
       return target;
@@ -967,6 +1452,7 @@ export class WebAudioEngine implements AudioEngine {
 
     target.status = "stopped";
     target.beat = this.pausedBeat;
+    target.verseNumber = this.pausedVerseNumber;
     target.countInBeatsRemaining = 0;
     target.contextTimeSec = now;
     return target;
@@ -1008,12 +1494,7 @@ export class WebAudioEngine implements AudioEngine {
     this.masterGain.connect(dest);
     this.loopbackDest = dest;
     this.loopbackStream = dest.stream;
-
-    // Spin up a local WebRTC loopback pair when available so OS/hardware AEC sees playout reference.
-    if (typeof RTCPeerConnection === "function") {
-      void this.setupWebRtcLoopback(dest.stream);
-    }
-
+    // Keep direct stereo masterGain -> ctx.destination intact (no WebRTC Opus mono degradation).
     return this.loopbackStream;
   }
 
@@ -1079,9 +1560,7 @@ export class WebAudioEngine implements AudioEngine {
       const master = ctx.createGain();
       master.gain.setValueAtTime(0.92, ctx.currentTime);
       master.connect(ctx.destination);
-      this.masterConnectedToDest = true;
 
-      // Soft-knee bus compressor prevents 4-part chord clipping while preserving warm piano dynamics.
       let busInput: AudioNode = master;
       if (typeof ctx.createDynamicsCompressor === "function") {
         const comp = ctx.createDynamicsCompressor();
@@ -1094,8 +1573,6 @@ export class WebAudioEngine implements AudioEngine {
         busInput = comp;
       }
 
-      // Parallel subtle wooden rehearsal-hall reverb so acoustic grand piano breathes naturally
-      // without softening dry attack transients needed for rhythm & YIN pitch tracking.
       let reverbSend: GainNode | null = null;
       if (typeof ctx.createConvolver === "function") {
         const impulse = buildSanctuaryImpulse(ctx);
@@ -1143,7 +1620,7 @@ export class WebAudioEngine implements AudioEngine {
     if (!ctx) {
       throw new Error("Failed to initialize Web Audio AudioContext");
     }
-    if (ctx.state === "suspended") {
+    if (ctx.state !== "running") {
       await ctx.resume();
     }
     return ctx;
@@ -1186,6 +1663,7 @@ export class WebAudioEngine implements AudioEngine {
     const secPerBeat = 60 / this.effectiveBpm();
     const cues = computeCountInCues(targetBeat, score.beats_per_measure, score.pickup_beats);
     const elapsedAlready = COUNT_IN_BEATS - remainingBeats;
+    const cueDest = this.busInput ?? this.masterGain;
 
     for (const cue of cues) {
       const waitBeats = cue.offsetFromStart - elapsedAlready;
@@ -1200,7 +1678,7 @@ export class WebAudioEngine implements AudioEngine {
         const tonicMidi = computeTonicCueMidi(score, startMidi);
         triggerMusicalNote({
           context: this.audioCtx,
-          destination: this.masterGain,
+          destination: cueDest,
           bank: this.sampleBank,
           timbre: this.config.timbre,
           midi: tonicMidi,
@@ -1212,7 +1690,7 @@ export class WebAudioEngine implements AudioEngine {
         if (startMidi !== null && startMidi !== tonicMidi) {
           triggerMusicalNote({
             context: this.audioCtx,
-            destination: this.masterGain,
+            destination: cueDest,
             bank: this.sampleBank,
             timbre: this.config.timbre,
             midi: startMidi,
@@ -1251,16 +1729,22 @@ export class WebAudioEngine implements AudioEngine {
       if (now + LOOKAHEAD_SEC < countInEndSec) {
         return;
       }
-      // Transition seamlessly into scheduled note lookahead at countInEndSec.
       this.status = "playing";
       this.pausedCountInRemaining = 0;
+      this.pausedVerseNumber = this.countInTargetVerse;
       this.playStartBeat = this.countInTargetBeat;
+      this.playStartArrangementBeat = findArrangementBeatForVerse(
+        this.prepared.segments,
+        this.countInTargetVerse,
+        this.countInTargetBeat,
+      );
       this.playStartTimeSec = countInEndSec;
       this.scheduledUnwrappedBeat = 0;
       this.includeInitialSustains = this.countInTargetBeat > 0;
       this.emitState({
         status: "playing",
         currentBeat: this.countInTargetBeat,
+        activeVerseNumber: this.countInTargetVerse,
         countInBeatsRemaining: 0,
       });
     }
@@ -1270,9 +1754,13 @@ export class WebAudioEngine implements AudioEngine {
     const currentUnwrapped = Math.max(0, (now - this.playStartTimeSec) * beatsPerSec);
     const horizonUnwrapped = currentUnwrapped + LOOKAHEAD_SEC * beatsPerSec;
     const loop = this.config.loop;
+    const loopSong = Boolean(this.config.loopSong);
 
-    if (!loop) {
-      const maxUnwrapped = Math.max(0, this.prepared.score.total_beats - this.playStartBeat);
+    if (!loop && !loopSong) {
+      const maxUnwrapped = Math.max(
+        0,
+        this.prepared.totalArrangementBeats - this.playStartArrangementBeat,
+      );
       if (currentUnwrapped >= maxUnwrapped) {
         this.finishPlayback();
         return;
@@ -1280,14 +1768,23 @@ export class WebAudioEngine implements AudioEngine {
     }
 
     if (horizonUnwrapped > this.scheduledUnwrappedBeat) {
-      const slices = collectScheduledSlices({
-        prepared: this.prepared,
-        playStartBeat: this.playStartBeat,
-        windowStartUnwrapped: this.scheduledUnwrappedBeat,
-        windowEndUnwrapped: horizonUnwrapped,
-        loop,
-        includeInitialSustains: this.includeInitialSustains,
-      });
+      const slices = loop
+        ? collectScheduledSlices({
+            prepared: this.prepared,
+            playStartBeat: this.playStartBeat,
+            windowStartUnwrapped: this.scheduledUnwrappedBeat,
+            windowEndUnwrapped: horizonUnwrapped,
+            loop,
+            includeInitialSustains: this.includeInitialSustains,
+          })
+        : collectArrangementSlices({
+            prepared: this.prepared,
+            startArrangementBeat: this.playStartArrangementBeat,
+            windowStartUnwrapped: this.scheduledUnwrappedBeat,
+            windowEndUnwrapped: horizonUnwrapped,
+            loopSong,
+            includeInitialSustains: this.includeInitialSustains,
+          });
       this.includeInitialSustains = false;
 
       let usedSynth = false;
@@ -1318,29 +1815,55 @@ export class WebAudioEngine implements AudioEngine {
       this.scheduledUnwrappedBeat = horizonUnwrapped;
     }
 
-    const currentScoreBeat = mapPlayElapsedToScoreBeat(
-      this.playStartBeat,
-      currentUnwrapped,
-      this.prepared.score.total_beats,
-      loop,
-    );
+    let currentScoreBeat: number;
+    let currentVerse = this.pausedVerseNumber;
+    if (loop) {
+      currentScoreBeat = mapPlayElapsedToScoreBeat(
+        this.playStartBeat,
+        currentUnwrapped,
+        this.prepared.score.total_beats,
+        loop,
+      );
+    } else {
+      const pos = resolveArrangementPosition(
+        this.prepared.segments,
+        this.prepared.totalArrangementBeats,
+        this.playStartArrangementBeat + currentUnwrapped,
+        loopSong,
+      );
+      currentScoreBeat = pos.beat;
+      currentVerse = pos.verseNumber;
+    }
+
     const phraseIdx = findPhraseIndexAtBeat(this.prepared.score, currentScoreBeat);
-    if (phraseIdx !== null && phraseIdx !== this.lastEmittedPhraseIndex) {
-      this.lastEmittedPhraseIndex = phraseIdx;
-      this.emitState({ activePhraseIndex: phraseIdx });
+    const verseChanged = currentVerse !== this.lastEmittedVerseNumber;
+    const phraseChanged = phraseIdx !== null && phraseIdx !== this.lastEmittedPhraseIndex;
+    if (verseChanged || phraseChanged) {
+      if (verseChanged) {
+        this.lastEmittedVerseNumber = currentVerse;
+        this.pausedVerseNumber = currentVerse;
+      }
+      if (phraseChanged && phraseIdx !== null) {
+        this.lastEmittedPhraseIndex = phraseIdx;
+      }
+      this.emitState({
+        ...(verseChanged ? { activeVerseNumber: currentVerse } : {}),
+        ...(phraseChanged && phraseIdx !== null ? { activePhraseIndex: phraseIdx } : {}),
+      });
     }
   }
 
   private finishPlayback(): void {
-    const totalBeats = this.prepared?.score.total_beats ?? 0;
     this.stopScheduler();
     this.stopActiveVoices();
     this.status = "stopped";
-    this.pausedBeat = totalBeats;
+    this.pausedBeat = 0;
+    this.pausedVerseNumber = this.prepared?.segments[0]?.verseNumber ?? 1;
     this.pausedCountInRemaining = 0;
     this.emitState({
       status: "stopped",
-      currentBeat: totalBeats,
+      currentBeat: 0,
+      activeVerseNumber: this.pausedVerseNumber,
       countInBeatsRemaining: 0,
     });
     for (const listener of this.songEndListeners) {
@@ -1348,8 +1871,11 @@ export class WebAudioEngine implements AudioEngine {
     }
   }
 
-  private trackStopHandle(stopFn: () => void): void {
+  private trackStopHandle(stopFn: () => void): () => void {
     this.activeStops.add(stopFn);
+    return () => {
+      this.activeStops.delete(stopFn);
+    };
   }
 
   private stopActiveVoices(): void {
@@ -1365,9 +1891,11 @@ export class WebAudioEngine implements AudioEngine {
       ? (findPhraseIndexAtBeat(this.prepared.score, Math.max(0, snap.beat)) ?? 0)
       : 0;
     this.lastEmittedPhraseIndex = activePhraseIndex;
+    this.lastEmittedVerseNumber = snap.verseNumber ?? this.pausedVerseNumber;
     this.emitState({
       status: snap.status,
       currentBeat: snap.beat,
+      activeVerseNumber: this.lastEmittedVerseNumber,
       countInBeatsRemaining: snap.countInBeatsRemaining,
       activePhraseIndex,
     });
@@ -1409,82 +1937,7 @@ export class WebAudioEngine implements AudioEngine {
     this.visibilityListener = null;
   }
 
-  private async setupWebRtcLoopback(sourceStream: MediaStream): Promise<void> {
-    try {
-      const pc1 = new RTCPeerConnection();
-      const pc2 = new RTCPeerConnection();
-      this.loopbackPeerA = pc1;
-      this.loopbackPeerB = pc2;
-
-      pc1.onicecandidate = (e) => {
-        if (e.candidate && pc2.signalingState !== "closed") {
-          void pc2.addIceCandidate(e.candidate).catch(() => {});
-        }
-      };
-      pc2.onicecandidate = (e) => {
-        if (e.candidate && pc1.signalingState !== "closed") {
-          void pc1.addIceCandidate(e.candidate).catch(() => {});
-        }
-      };
-
-      pc2.ontrack = (event) => {
-        const remoteStream = event.streams[0];
-        if (!remoteStream || typeof Audio === "undefined") return;
-        const audioEl = new Audio();
-        audioEl.srcObject = remoteStream;
-        audioEl.autoplay = true;
-        this.loopbackAudioEl = audioEl;
-        void audioEl
-          .play()
-          .then(() => {
-            if (this.masterGain && this.audioCtx && this.masterConnectedToDest) {
-              try {
-                this.masterGain.disconnect(this.audioCtx.destination);
-                this.masterConnectedToDest = false;
-              } catch {
-                // Keep direct destination on disconnect errors.
-              }
-            }
-          })
-          .catch(() => {
-            // Autoplay blocked: keep direct AudioContext destination active.
-            this.loopbackAudioEl = null;
-          });
-      };
-
-      for (const track of sourceStream.getAudioTracks()) {
-        pc1.addTrack(track, sourceStream);
-      }
-
-      const offer = await pc1.createOffer();
-      await pc1.setLocalDescription(offer);
-      await pc2.setRemoteDescription(offer);
-      const answer = await pc2.createAnswer();
-      await pc2.setLocalDescription(answer);
-      await pc1.setRemoteDescription(answer);
-    } catch {
-      this.teardownLoopback();
-    }
-  }
-
   private teardownLoopback(): void {
-    if (this.loopbackAudioEl) {
-      this.loopbackAudioEl.pause();
-      this.loopbackAudioEl.srcObject = null;
-      this.loopbackAudioEl = null;
-    }
-    if (this.masterGain && this.audioCtx && !this.masterConnectedToDest) {
-      try {
-        this.masterGain.connect(this.audioCtx.destination);
-        this.masterConnectedToDest = true;
-      } catch {
-        // Ignore if context is closing.
-      }
-    }
-    this.loopbackPeerA?.close();
-    this.loopbackPeerB?.close();
-    this.loopbackPeerA = null;
-    this.loopbackPeerB = null;
     if (this.loopbackDest && this.masterGain) {
       try {
         this.masterGain.disconnect(this.loopbackDest);

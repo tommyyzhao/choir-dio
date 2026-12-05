@@ -56,6 +56,7 @@ export class WorkletPitchTracker implements PitchTracker {
   private _isActive = false;
   private _usingLoopbackAec = false;
   private currentBeat = 0;
+  private isPlaying = true;
   private currentRef: AccompanimentReference = {
     activeMidis: [],
     accompanimentGain: 0,
@@ -65,6 +66,7 @@ export class WorkletPitchTracker implements PitchTracker {
   };
   private lastRecordedSec = -1;
 
+  private audioContext: AudioContext | null = null;
   private micStream: MediaStream | null = null;
   private micSource: MediaStreamAudioSourceNode | null = null;
   private workletNode: AudioWorkletNode | null = null;
@@ -88,12 +90,28 @@ export class WorkletPitchTracker implements PitchTracker {
     return this.processor.bleedHintRecommended;
   }
 
+  async ensureContextRunning(): Promise<boolean> {
+    if (!this.audioContext) return false;
+    if (this.audioContext.state !== "running") {
+      try {
+        await this.audioContext.resume();
+      } catch {
+        return false;
+      }
+    }
+    return this.audioContext.state === "running";
+  }
+
   async start(
     audioContext: AudioContext,
     loopbackStream?: MediaStream | null,
     options?: { allowSuspended?: boolean },
   ): Promise<void> {
     if (this._isActive) {
+      this.audioContext = audioContext;
+      if (audioContext.state !== "running" && !options?.allowSuspended) {
+        await audioContext.resume();
+      }
       this._usingLoopbackAec = Boolean(
         loopbackStream && (loopbackStream.getAudioTracks?.().length ?? 0) > 0,
       );
@@ -166,6 +184,7 @@ export class WorkletPitchTracker implements PitchTracker {
         this.ingestWorkletReading(event.data);
       };
 
+      this.audioContext = audioContext;
       this.micStream = stream;
       this.micSource = micSource;
       this.workletNode = workletNode;
@@ -219,6 +238,7 @@ export class WorkletPitchTracker implements PitchTracker {
       this.silentSink = null;
     }
 
+    this.audioContext = null;
     if (this.micStream) {
       for (const track of this.micStream.getTracks()) {
         track.stop();
@@ -227,9 +247,10 @@ export class WorkletPitchTracker implements PitchTracker {
     }
   }
 
-  updateTarget(beat: number, ref: AccompanimentReference): void {
+  updateTarget(beat: number, ref: AccompanimentReference, isPlaying = true): void {
     this.currentBeat = beat;
     this.currentRef = ref;
+    this.isPlaying = isPlaying;
   }
 
   onFrame(listener: (frame: PitchFrame) => void): () => void {
@@ -275,7 +296,7 @@ export class WorkletPitchTracker implements PitchTracker {
   }
 
   private maybeRecordSample(frame: PitchFrame): void {
-    if (frame.targetMidi === null || frame.phraseIndex === null) return;
+    if (!this.isPlaying || frame.targetMidi === null || frame.phraseIndex === null) return;
     if (
       this.lastRecordedSec >= 0 &&
       frame.timestampSec - this.lastRecordedSec < DEFAULT_SAMPLE_RECORD_INTERVAL_SEC - 1e-6

@@ -8,11 +8,14 @@ import {
   type SamplePackManifest,
 } from "../../src/shared/player-contracts.js";
 import {
+  buildPlaySegments,
+  collectArrangementSlices,
   collectScheduledSlices,
   computeAccompanimentAtBeat,
   computeCountInCues,
   computePartGain,
   DEFAULT_AUDIO_ENGINE_CONFIG,
+  findAmenCodaStartBeat,
   mapPlayElapsedToScoreBeat,
   prepareScoreTimeline,
   WebAudioEngine,
@@ -311,8 +314,110 @@ describe("Pure score timing, gain matrix, loop seams, and accompaniment math", (
     expect(sopAtWrap?.scoreStartBeat).toBe(12);
     expect(sopAtWrap?.unwrappedStartBeat).toBe(12);
 
+    // Regression: narrow scheduler lookahead windows inside a loop must preserve full note duration (no staccato!)
+    const narrowLoopSlices = collectScheduledSlices({
+      prepared,
+      playStartBeat: 12,
+      windowStartUnwrapped: 0,
+      windowEndUnwrapped: 0.15,
+      loop,
+    });
+    const sopLoopHead = narrowLoopSlices.find(
+      (s) => s.part === "Soprano" && s.scoreStartBeat === 12,
+    );
+    expect(sopLoopHead).toBeDefined();
+    expect(sopLoopHead?.durationBeat).toBeGreaterThanOrEqual(1);
+    expect(sopLoopHead?.durationBeat).toBeCloseTo(
+      prepared.parts.Soprano.find((n) => n.startBeat === 12)?.effectiveDurationBeat ?? 0,
+      5,
+    );
+
     expect(mapPlayElapsedToScoreBeat(12, 13, emanuel.total_beats, loop)).toBe(13);
     expect(mapPlayElapsedToScoreBeat(0, 25, emanuel.total_beats, loop)).toBe(13);
+  });
+
+  it("skips trailing Amen coda on verses 1..N-1 and plays it only on the final verse", () => {
+    const base = loadFixture("old-hundredth.json");
+    const withAmen: SongScore = {
+      ...base,
+      total_beats: 52,
+      phrases: [
+        ...base.phrases,
+        { index: 4, start_beat: 48, end_beat: 52, section_name: "Amen", caption: "A-men." },
+      ],
+      parts: {
+        Soprano: [
+          ...base.parts.Soprano,
+          { start_beat: 48, duration_beat: 2, midi: 67, articulated: true, phrase_index: 4 },
+          { start_beat: 50, duration_beat: 2, midi: 67, articulated: true, phrase_index: 4 },
+        ],
+        Alto: [
+          ...base.parts.Alto,
+          { start_beat: 48, duration_beat: 2, midi: 60, articulated: true, phrase_index: 4 },
+          { start_beat: 50, duration_beat: 2, midi: 59, articulated: true, phrase_index: 4 },
+        ],
+        Tenor: [
+          ...base.parts.Tenor,
+          { start_beat: 48, duration_beat: 2, midi: 55, articulated: true, phrase_index: 4 },
+          { start_beat: 50, duration_beat: 2, midi: 55, articulated: true, phrase_index: 4 },
+        ],
+        Bass: [
+          ...base.parts.Bass,
+          { start_beat: 48, duration_beat: 2, midi: 48, articulated: true, phrase_index: 4 },
+          { start_beat: 50, duration_beat: 2, midi: 43, articulated: true, phrase_index: 4 },
+        ],
+      },
+      verses: base.verses.map((v, idx, arr) =>
+        idx === arr.length - 1
+          ? {
+              ...v,
+              syllables: [
+                ...v.syllables,
+                { start_beat: 48, text: "A", hyphen_next: true },
+                { start_beat: 50, text: "men.", hyphen_next: false },
+              ],
+            }
+          : v,
+      ),
+    };
+
+    expect(findAmenCodaStartBeat(withAmen)).toBe(48);
+    const { segments, totalArrangementBeats } = buildPlaySegments(withAmen);
+    expect(segments).toHaveLength(4);
+    expect(segments[0]?.endBeat).toBe(48);
+    expect(segments[1]?.endBeat).toBe(48);
+    expect(segments[2]?.endBeat).toBe(48);
+    expect(segments[3]?.endBeat).toBe(52);
+    expect(totalArrangementBeats).toBe(48 * 3 + 52);
+
+    const prepared = prepareScoreTimeline(withAmen);
+    // Seam from end of Verse 1 (arrangement beat 47.5..48.5) wraps straight to Verse 2 beat 0, NEVER scheduling Amen beat 48
+    const seamSlices = collectArrangementSlices({
+      prepared,
+      startArrangementBeat: 0,
+      windowStartUnwrapped: 47.5,
+      windowEndUnwrapped: 48.5,
+      loopSong: false,
+    });
+    expect(seamSlices.some((s) => s.scoreStartBeat >= 48)).toBe(false);
+    expect(seamSlices.some((s) => s.part === "Soprano" && s.scoreStartBeat === 0)).toBe(true);
+
+    // Final verse (arrangement beat 144 + 48 = 192..196) DOES schedule the Amen coda!
+    const finalAmenSlices = collectArrangementSlices({
+      prepared,
+      startArrangementBeat: 0,
+      windowStartUnwrapped: 191.9,
+      windowEndUnwrapped: 196,
+      loopSong: false,
+    });
+    expect(finalAmenSlices.some((s) => s.part === "Soprano" && s.scoreStartBeat === 48)).toBe(true);
+    expect(finalAmenSlices.some((s) => s.part === "Soprano" && s.scoreStartBeat === 50)).toBe(true);
+
+    // Non-strophic anthem keeps its single Amen playthrough intact
+    const tallis = loadFixture("if-ye-love-me.json");
+    const tallisSegments = buildPlaySegments(tallis);
+    expect(tallisSegments.segments).toHaveLength(1);
+    expect(tallisSegments.segments[0]?.endBeat).toBe(tallis.total_beats);
   });
 });
 
@@ -434,13 +539,39 @@ describe("WebAudioEngine transport lifecycle", () => {
     await engine.playStartingPitch("Bass");
     expect(env.scheduledBufferSources.length).toBeGreaterThan(0);
 
-    // Disable loop mid-iteration -> beat stays at ~2, then advance past beat 48 -> fires onSongEnd
+    // Disable loop mid-iteration -> beat stays at ~2, then advance 1 full verse (48 beats) -> auto-advances to Verse 2!
     engine.updateConfig({ loop: null });
     expect(engine.getPlaybackSnapshot().beat).toBeCloseTo(2, 3);
-    env.advanceTime(30); // +48 beats -> reaches end
+    expect(engine.getPlaybackSnapshot().verseNumber).toBe(1);
+    env.advanceTime(30); // +48 beats -> Verse 2 beat ~2
+    vi.advanceTimersByTime(25);
+    expect(onEnd).not.toHaveBeenCalled();
+    expect(engine.getPlaybackSnapshot().status).toBe("playing");
+    expect(engine.getPlaybackSnapshot().verseNumber).toBe(2);
+    expect(engine.getPlaybackSnapshot().beat).toBeCloseTo(2, 3);
+
+    // Advance remaining 3 verses (+144 beats = 90s) -> reaches end of Verse 4 and fires onSongEnd
+    env.advanceTime(90);
     vi.advanceTimersByTime(25);
     expect(onEnd).toHaveBeenCalledTimes(1);
     expect(engine.getPlaybackSnapshot().status).toBe("stopped");
+
+    // Pre-play seek is honored when play() is called without explicit fromBeat
+    engine.updateConfig({ countInEnabled: false, loopSong: true });
+    engine.seek(16);
+    await engine.play();
+    expect(engine.getPlaybackSnapshot().status).toBe("playing");
+    expect(engine.getPlaybackSnapshot().beat).toBeCloseTo(16, 3);
+
+    // Whole-song loop wraps from end of Verse 4 back to Verse 1 beat 0 without calling onEnd
+    engine.setActiveVerse(4);
+    engine.seek(44);
+    env.advanceTime(5); // +8 beats -> wraps across beat 48 into Verse 1 beat 4
+    vi.advanceTimersByTime(25);
+    expect(onEnd).toHaveBeenCalledTimes(1);
+    expect(engine.getPlaybackSnapshot().status).toBe("playing");
+    expect(engine.getPlaybackSnapshot().verseNumber).toBe(1);
+    expect(engine.getPlaybackSnapshot().beat).toBeCloseTo(4, 3);
 
     await engine.dispose();
   });
