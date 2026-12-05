@@ -1,12 +1,12 @@
 :root {
-  --bg-parchment: #faf7fa;
-  --bg-linen: #f1ecf2;
-  --bg-card: rgba(255, 255, 255, 0.78);
+  --bg-parchment: #fbf8f3;
+  --bg-linen: #f2ece3;
+  --bg-card: rgba(255, 253, 249, 0.8);
   --bg-card-solid: #ffffff;
-  --bg-glass: rgba(255, 252, 255, 0.68);
-  --glass-border: rgba(255, 255, 255, 0.72);
-  --border-warm: rgba(176, 162, 186, 0.34);
-  --border-strong: rgba(140, 126, 152, 0.45);
+  --bg-glass: rgba(255, 252, 246, 0.72);
+  --glass-border: rgba(255, 255, 255, 0.88);
+  --border-warm: rgba(164, 146, 134, 0.28);
+  --border-strong: rgba(142, 118, 108, 0.42);
   --ink: #1e2233;
   --ink-muted: #5b6075;
   --brass: #8e6e33;
@@ -18,7 +18,7 @@
   --amber: #c2801e;
   --terracotta: #b84448;
   --neutral: #828b97;
-  --sheet-paper: rgba(255, 255, 255, 0.9);
+  --sheet-paper: rgba(255, 254, 251, 0.92);
   --sheet-ink: #1b2330;
   --sheet-harmony: #6e7b8c;
   --sheet-staff: #8e99a8;
@@ -28,21 +28,23 @@
   --radius-md: 16px;
   --radius-lg: 22px;
   --btn-radius: 12px;
-  --card-shadow: 0 8px 24px rgba(30, 34, 51, 0.06);
+  --card-shadow:
+    0 8px 26px rgba(58, 42, 52, 0.065), inset 0 1px 0 rgba(255, 255, 255, 0.9),
+    inset 0 -1px 0 rgba(190, 70, 104, 0.06);
   --glass-blur: blur(16px) saturate(135%);
   --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
   --font-serif: Georgia, "Iowan Old Style", "Times New Roman", serif;
 }
 
 [data-tone="dark"] {
-  --bg-parchment: #101119;
-  --bg-linen: rgba(28, 30, 46, 0.85);
-  --bg-card: rgba(22, 24, 37, 0.76);
-  --bg-card-solid: #181a28;
-  --bg-glass: rgba(24, 26, 40, 0.72);
+  --bg-parchment: #101524;
+  --bg-linen: rgba(25, 31, 50, 0.86);
+  --bg-card: rgba(18, 24, 42, 0.76);
+  --bg-card-solid: #171d31;
+  --bg-glass: rgba(22, 28, 48, 0.72);
   --glass-border: rgba(255, 255, 255, 0.14);
-  --border-warm: rgba(188, 198, 240, 0.16);
-  --border-strong: rgba(188, 198, 240, 0.28);
+  --border-warm: rgba(186, 208, 245, 0.18);
+  --border-strong: rgba(186, 208, 245, 0.3);
   --ink: #f4f2fa;
   --ink-muted: #a6accb;
   --brass: #e0b96b;
@@ -54,37 +56,55 @@
   --amber: #f0ae4a;
   --terracotta: #f06e76;
   --neutral: #9097b5;
-  --sheet-paper: rgba(20, 22, 34, 0.92);
+  --sheet-paper: rgba(16, 21, 37, 0.94);
   --sheet-ink: #f0eef9;
   --sheet-harmony: #9ea6c4;
   --sheet-staff: #5b6482;
   --sheet-barline: #7a83a4;
   --sheet-gold: #e0b96b;
-  --card-shadow: 0 12px 32px rgba(0, 0, 0, 0.36);
+  --card-shadow: 0 12px 32px rgba(0, 0, 0, 0.38);
 }
 
-[data-style="kawaii-chime"] {
-  --bg-parchment: #fdf8f6;
-  --bg-linen: #f7ece8;
-  --bg-card: rgba(255, 252, 250, 0.84);
-  --radius-sm: 14px;
-  --radius-md: 20px;
-  --radius-lg: 26px;
-  --btn-radius: 999px;
+[data-style="stained-sunlight"] {
+  --bg-parchment: #fbf8f3;
+  --bg-linen: #f2ece3;
+  --bg-card: rgba(255, 253, 249, 0.8);
+  --border-warm: rgba(182, 134, 54, 0.24);
+  --card-shadow:
+    0 8px 26px rgba(58, 42, 52, 0.065), inset 0 1px 0 rgba(255, 255, 255, 0.92),
+    inset 0 -1px 0 rgba(190, 70, 104, 0.06);
+}
+
+[data-style="stained-rose-window"] {
+  --bg-parchment: #f9f7fc;
+  --bg-linen: #efeaf6;
+  --bg-card: rgba(255, 252, 255, 0.8);
+  --bg-glass: rgba(255, 250, 255, 0.72);
+  --border-warm: rgba(123, 63, 146, 0.24);
+  --border-strong: rgba(123, 63, 146, 0.38);
+  --sheet-paper: rgba(255, 253, 255, 0.92);
+  --card-shadow:
+    0 8px 26px rgba(73, 44, 102, 0.075), inset 0 1px 0 rgba(255, 255, 255, 0.9),
+    inset 0 -1px 0 rgba(15, 118, 123, 0.08);
+}
+
+[data-style="stained-clerestory"] {
+  --bg-parchment: #f6f8fa;
+  --bg-linen: #ebf0f4;
+  --bg-card: rgba(255, 255, 255, 0.82);
+  --bg-glass: rgba(250, 252, 255, 0.76);
+  --border-warm: rgba(112, 134, 156, 0.24);
+  --border-strong: rgba(88, 110, 134, 0.38);
+  --sheet-paper: rgba(255, 255, 255, 0.94);
+  --card-shadow: 0 8px 24px rgba(30, 42, 58, 0.055), inset 0 1px 0 rgba(255, 255, 255, 0.94);
 }
 
 [data-style="cathedral-glass"] {
   --bg-parchment: #101524;
-  --bg-card: rgba(18, 24, 42, 0.74);
+  --bg-card: rgba(18, 24, 42, 0.75);
   --sheet-paper: rgba(16, 21, 37, 0.94);
   --border-warm: rgba(143, 140, 240, 0.24);
-}
-
-[data-style="soft-enamel"] {
-  --bg-parchment: #f3f0f5;
-  --bg-linen: #e9e4ee;
-  --bg-card: rgba(248, 246, 251, 0.9);
-  --card-shadow: 0 8px 20px rgba(73, 70, 150, 0.08), inset 0 2px 0 rgba(255, 255, 255, 0.85);
+  --card-shadow: 0 12px 32px rgba(0, 0, 0, 0.4), inset 0 1px 0 rgba(186, 208, 245, 0.14);
 }
 
 *,
@@ -525,7 +545,7 @@ a:focus-visible {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 8px;
   flex-wrap: wrap;
   padding-bottom: 10px;
   border-bottom: 1px solid var(--border-warm);
@@ -534,12 +554,17 @@ a:focus-visible {
 .home-header-actions {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
+}
+
+.theme-tone-btn {
+  color: var(--brass);
+  border-color: var(--border-strong);
 }
 
 .style-studio-pill {
   border-radius: 999px;
-  padding: 0 12px;
+  padding: 0 11px;
   font-size: 12.5px;
   color: var(--slate);
   border-color: var(--border-strong);
@@ -573,7 +598,7 @@ a:focus-visible {
 
 .account-pill {
   border-radius: 999px;
-  padding: 0 14px;
+  padding: 0 12px;
   font-size: 13px;
   max-width: 100%;
 }
@@ -1843,66 +1868,69 @@ a:focus-visible {
   filter: blur(18px);
 }
 
-.aura-preview-dusk-interference {
+.aura-preview-sunlit-caustics {
+  background:
+    linear-gradient(
+      128deg,
+      transparent 8%,
+      rgba(224, 185, 107, 0.22) 28%,
+      var(--preview-color, rgba(190, 70, 104, 0.24)) 52%,
+      var(--preview-sec, rgba(15, 118, 123, 0.2)) 78%,
+      transparent 94%
+    ),
+    radial-gradient(ellipse 88% 48% at 20% 8%, rgba(244, 200, 118, 0.28), transparent 68%);
+  filter: blur(20px);
+  opacity: 0.9;
+}
+
+.aura-preview-rose-window {
   background:
     repeating-radial-gradient(
-      ellipse 95% 42% at 50% -18%,
-      var(--preview-color, rgba(240, 110, 147, 0.34)) 0 26px,
+      ellipse 94% 46% at 50% -14%,
+      var(--preview-color, rgba(190, 70, 104, 0.24)) 0 26px,
       transparent 36px 76px
     ),
     repeating-radial-gradient(
-      ellipse 95% 42% at 50% 118%,
-      var(--preview-sec, rgba(58, 208, 214, 0.3)) 0 26px,
+      ellipse 94% 46% at 50% 114%,
+      var(--preview-sec, rgba(123, 63, 146, 0.22)) 0 26px,
       transparent 36px 76px
     );
   filter: blur(18px);
-  opacity: 0.78;
+  opacity: 0.85;
 }
 
-.aura-preview-mist-rings {
+.aura-preview-clerestory-mist {
   background:
-    repeating-radial-gradient(
-      ellipse 95% 44% at 50% -12%,
-      var(--preview-color, rgba(190, 70, 104, 0.22)) 0 28px,
-      transparent 38px 80px
+    radial-gradient(
+      ellipse 86% 48% at 24% 12%,
+      var(--preview-sec, rgba(15, 118, 123, 0.18)),
+      transparent 70%
     ),
-    repeating-radial-gradient(
-      ellipse 95% 44% at 50% 112%,
-      var(--preview-sec, rgba(15, 118, 123, 0.18)) 0 28px,
-      transparent 38px 80px
+    radial-gradient(
+      ellipse 86% 48% at 78% 88%,
+      var(--preview-color, rgba(190, 70, 104, 0.16)),
+      transparent 70%
     );
-  filter: blur(20px);
-  opacity: 0.85;
+  filter: blur(24px);
+  opacity: 0.86;
 }
 
 .aura-preview-stained-caustics {
   background:
-    radial-gradient(
-      ellipse 80% 52% at 22% 8%,
-      var(--preview-color, rgba(240, 110, 147, 0.32)),
-      transparent 68%
+    linear-gradient(
+      130deg,
+      rgba(190, 70, 104, 0.26) 8%,
+      var(--preview-color, rgba(240, 110, 147, 0.34)) 38%,
+      rgba(224, 185, 107, 0.24) 58%,
+      var(--preview-sec, rgba(58, 208, 214, 0.3)) 85%
     ),
     radial-gradient(
-      ellipse 80% 52% at 78% 92%,
-      var(--preview-sec, rgba(58, 208, 214, 0.3)),
-      transparent 68%
+      ellipse 85% 50% at 50% 96%,
+      var(--preview-sec, rgba(58, 208, 214, 0.32)),
+      transparent 70%
     );
   filter: blur(22px);
-}
-
-.aura-preview-pastel-clouds {
-  background:
-    radial-gradient(
-      ellipse 88% 50% at 50% 0%,
-      var(--preview-color, rgba(190, 70, 104, 0.2)),
-      transparent 72%
-    ),
-    radial-gradient(
-      ellipse 88% 50% at 50% 100%,
-      var(--preview-sec, rgba(15, 118, 123, 0.18)),
-      transparent 72%
-    );
-  filter: blur(24px);
+  opacity: 0.88;
 }
 
 .contest-card-body {
@@ -2029,6 +2057,8 @@ a:focus-visible {
 [data-tone="dark"] .sheet-layout-btn-active,
 [data-tone="dark"] .liquid-part-btn-active {
   color: #0e111a;
+  --critter-eye: #fff8f4;
+  --critter-shine: rgba(255, 255, 255, 0.55);
 }
 
 @media (prefers-reduced-motion: reduce) {

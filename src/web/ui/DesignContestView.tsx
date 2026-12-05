@@ -292,7 +292,9 @@ export function DesignContestView(props: DesignContestViewProps) {
           <img src="/brand/saint-pauls-cross.png" alt="Choirdio" class="brand-logo" />
           <div>
             <h1 class="brand-title">Choirdio · Vibe Studio</h1>
-            <p class="contest-subtitle">Round 2 · Locked Vesper Rose &amp; Teal</p>
+            <p class="contest-subtitle">
+              Stained-Glass Light Studio · Canonical Dark &amp; Critters
+            </p>
           </div>
         </div>
 
@@ -364,7 +366,11 @@ export function DesignContestView(props: DesignContestViewProps) {
                   <div>
                     <div class="contest-card-badges">
                       <span class={`tone-pill tone-pill-${style.tone}`}>
-                        {style.tone === "dark" ? "Dark" : "Light"}
+                        {style.id === "cathedral-glass"
+                          ? "Canonical Dark"
+                          : style.id === "stained-sunlight"
+                            ? "Default · Light"
+                            : "Light"}
                       </span>
                       <span class="contest-tagline">{style.tagline}</span>
                     </div>

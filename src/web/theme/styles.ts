@@ -7,19 +7,20 @@ import {
 } from "./palettes.js";
 
 export type DesignStyleId =
-  | "vesper-aura"
-  | "dusk-echo"
-  | "kawaii-chime"
-  | "cathedral-glass"
-  | "soft-enamel";
+  | "stained-sunlight"
+  | "stained-rose-window"
+  | "stained-clerestory"
+  | "cathedral-glass";
 
-export type IconFamily = "critters" | "celestial" | "musical" | "botanical" | "plush";
-export type AuraMode =
-  | "mist-rings"
-  | "dusk-interference"
-  | "pastel-clouds"
-  | "stained-caustics"
-  | "enamel-fog";
+export type IconFamily = "critters";
+export type AuraMode = "sunlit-caustics" | "rose-window" | "clerestory-mist" | "stained-caustics";
+
+export const CRITTER_NICKNAMES: Record<PartName, string> = {
+  Soprano: "Lark",
+  Alto: "Dove",
+  Tenor: "Fox",
+  Bass: "Bear",
+};
 
 export interface StageCanvasTheme {
   isDark: boolean;
@@ -63,13 +64,17 @@ export interface DesignStyleSpec {
   canvasTheme: StageCanvasTheme;
 }
 
-const STYLE_STORAGE_KEY = "choir_dio_design_style_id";
+export const DEFAULT_LIGHT_STYLE_ID: DesignStyleId = "stained-sunlight";
+export const CANONICAL_DARK_STYLE_ID: DesignStyleId = "cathedral-glass";
 
-export const LIGHT_STAGE_CANVAS_THEME: StageCanvasTheme = {
+const STYLE_STORAGE_KEY = "choir_dio_design_style_id";
+const LIGHT_STYLE_STORAGE_KEY = "choir_dio_light_style_id";
+
+const BASE_LIGHT_CANVAS_THEME: StageCanvasTheme = {
   isDark: false,
-  background: "#FAF7FA",
-  linen: "#F1ECF2",
-  border: "#DDD4DF",
+  background: "#FBF8F3",
+  linen: "#F2ECE3",
+  border: "#E1D7CC",
   ink: "#1E2233",
   inkMuted: "#5B6075",
   brass: "#8E6E33",
@@ -79,43 +84,50 @@ export const LIGHT_STAGE_CANVAS_THEME: StageCanvasTheme = {
   terracotta: "#B84448",
   neutralDot: "#828B97",
   gridScale: "rgba(30, 34, 51, 0.08)",
-  gridFifth: "rgba(142, 110, 51, 0.22)",
-  gridTonic: "rgba(73, 70, 150, 0.30)",
+  gridFifth: "rgba(182, 134, 54, 0.22)",
+  gridTonic: "rgba(15, 118, 123, 0.28)",
   measureLine: "rgba(30, 34, 51, 0.14)",
   beatTick: "rgba(30, 34, 51, 0.055)",
-  loopWash: "rgba(142, 110, 51, 0.11)",
-  loopBorder: "rgba(142, 110, 51, 0.45)",
-  nowLine: "rgba(73, 70, 150, 0.72)",
+  loopWash: "rgba(182, 134, 54, 0.11)",
+  loopBorder: "rgba(182, 134, 54, 0.45)",
+  nowLine: "rgba(190, 70, 104, 0.78)",
   lyricHighlightBg: "rgba(190, 70, 104, 0.15)",
-  labelHaloFill: "rgba(255, 252, 254, 0.92)",
-  labelHaloBorder: "rgba(218, 206, 220, 0.85)",
+  labelHaloFill: "rgba(255, 253, 249, 0.94)",
+  labelHaloBorder: "rgba(216, 202, 190, 0.85)",
 };
 
-const KAWAII_CANVAS_THEME: StageCanvasTheme = {
-  ...LIGHT_STAGE_CANVAS_THEME,
-  background: "#FDF8F6",
-  linen: "#F7ECE8",
-  border: "#E9D6D2",
-  gridFifth: "rgba(190, 70, 104, 0.18)",
-  gridTonic: "rgba(15, 118, 123, 0.26)",
-  loopWash: "rgba(190, 70, 104, 0.09)",
-  loopBorder: "rgba(190, 70, 104, 0.42)",
-  nowLine: "rgba(15, 118, 123, 0.72)",
-  lyricHighlightBg: "rgba(15, 118, 123, 0.14)",
+const SUNLIT_CANVAS_THEME: StageCanvasTheme = BASE_LIGHT_CANVAS_THEME;
+export const LIGHT_STAGE_CANVAS_THEME: StageCanvasTheme = SUNLIT_CANVAS_THEME;
+
+const ROSE_WINDOW_CANVAS_THEME: StageCanvasTheme = {
+  ...BASE_LIGHT_CANVAS_THEME,
+  background: "#F9F7FC",
+  linen: "#EFEAF6",
+  border: "#DDD3E8",
+  gridFifth: "rgba(123, 63, 146, 0.20)",
+  gridTonic: "rgba(190, 70, 104, 0.28)",
+  nowLine: "rgba(123, 63, 146, 0.78)",
+  labelHaloFill: "rgba(255, 252, 255, 0.94)",
+  labelHaloBorder: "rgba(208, 194, 224, 0.85)",
 };
 
-const ENAMEL_CANVAS_THEME: StageCanvasTheme = {
-  ...LIGHT_STAGE_CANVAS_THEME,
-  background: "#F4F1F6",
-  linen: "#EAE5EE",
-  border: "#D5CDDC",
+const CLERESTORY_CANVAS_THEME: StageCanvasTheme = {
+  ...BASE_LIGHT_CANVAS_THEME,
+  background: "#F6F8FA",
+  linen: "#EBF0F4",
+  border: "#D5DFE8",
+  gridFifth: "rgba(15, 118, 123, 0.18)",
+  gridTonic: "rgba(42, 75, 141, 0.26)",
+  nowLine: "rgba(15, 118, 123, 0.76)",
+  labelHaloFill: "rgba(255, 255, 255, 0.94)",
+  labelHaloBorder: "rgba(202, 214, 226, 0.85)",
 };
 
-const DUSK_CANVAS_THEME: StageCanvasTheme = {
+const CATHEDRAL_CANVAS_THEME: StageCanvasTheme = {
   isDark: true,
-  background: "#12131D",
-  linen: "#191B29",
-  border: "rgba(220, 224, 245, 0.14)",
+  background: "#101524",
+  linen: "#171D31",
+  border: "rgba(186, 208, 245, 0.16)",
   ink: "#F4F2FA",
   inkMuted: "#A6ACCB",
   brass: "#E0B96B",
@@ -126,142 +138,104 @@ const DUSK_CANVAS_THEME: StageCanvasTheme = {
   neutralDot: "#9097B5",
   gridScale: "rgba(232, 236, 255, 0.075)",
   gridFifth: "rgba(224, 185, 107, 0.24)",
-  gridTonic: "rgba(58, 208, 214, 0.34)",
+  gridTonic: "rgba(143, 140, 240, 0.34)",
   measureLine: "rgba(232, 236, 255, 0.16)",
   beatTick: "rgba(232, 236, 255, 0.05)",
   loopWash: "rgba(224, 185, 107, 0.12)",
   loopBorder: "rgba(224, 185, 107, 0.52)",
-  nowLine: "rgba(58, 208, 214, 0.85)",
+  nowLine: "rgba(240, 110, 147, 0.82)",
   lyricHighlightBg: "rgba(240, 110, 147, 0.22)",
   labelHaloFill: "rgba(22, 24, 36, 0.88)",
   labelHaloBorder: "rgba(143, 140, 240, 0.32)",
 };
 
-const CATHEDRAL_CANVAS_THEME: StageCanvasTheme = {
-  ...DUSK_CANVAS_THEME,
-  background: "#101524",
-  linen: "#171D31",
-  border: "rgba(186, 208, 245, 0.16)",
-  gridTonic: "rgba(143, 140, 240, 0.34)",
-  nowLine: "rgba(240, 110, 147, 0.82)",
-};
-
 export const DESIGN_STYLES: readonly DesignStyleSpec[] = [
   {
-    id: "vesper-aura",
-    name: "Vesper Mist & Critters",
-    tagline: "Fuzzy pastel aura · Cozy choir critters · Liquid glass",
-    summary: "Sunlit pearl canvas with silky acoustic rings and cute friendly choir mascots.",
+    id: "stained-sunlight",
+    name: "Sunlit Stained Glass",
+    tagline: "Morning nave · Warm alabaster · Prismatic sunbeams",
+    summary:
+      "Warm sunlit stone washed in rose, teal, and honey-gold stained-glass light with frosted leaded cards.",
     tone: "light",
     iconFamily: "critters",
-    auraMode: "mist-rings",
-    auraIntensity: 0.78,
-    backdropRgb: [250 / 255, 247 / 255, 250 / 255],
-    themeColor: "#FAF7FA",
-    partNicknames: {
-      Soprano: "Lark",
-      Alto: "Dove",
-      Tenor: "Fox",
-      Bass: "Bear",
-    },
+    auraMode: "sunlit-caustics",
+    auraIntensity: 0.84,
+    backdropRgb: [251 / 255, 248 / 255, 243 / 255],
+    themeColor: "#FBF8F3",
+    partNicknames: CRITTER_NICKNAMES,
     palette: getVesperPalette("light"),
-    canvasTheme: LIGHT_STAGE_CANVAS_THEME,
+    canvasTheme: SUNLIT_CANVAS_THEME,
   },
   {
-    id: "dusk-echo",
-    name: "Vesper Dusk",
-    tagline: "Velvety charcoal · Glowing standing waves · Celestial",
+    id: "stained-rose-window",
+    name: "Rose Window Prism",
+    tagline: "Luminous opal · Concentric jewel halos · Amethyst lead",
     summary:
-      "Direct vibe-inspo.mov serenity with luminous top/bottom interference halos on dark velvet.",
-    tone: "dark",
-    iconFamily: "celestial",
-    auraMode: "dusk-interference",
-    auraIntensity: 1.0,
-    backdropRgb: [16 / 255, 17 / 255, 25 / 255],
-    themeColor: "#101119",
-    partNicknames: {
-      Soprano: "Dawn Star",
-      Alto: "Vesper Rose",
-      Tenor: "Tide",
-      Bass: "Moon",
-    },
-    palette: getVesperPalette("dark"),
-    canvasTheme: DUSK_CANVAS_THEME,
+      "Airy opal glass framed by shimmering rose-window refractions and luminous jewel-tinted bevels.",
+    tone: "light",
+    iconFamily: "critters",
+    auraMode: "rose-window",
+    auraIntensity: 0.82,
+    backdropRgb: [249 / 255, 247 / 255, 252 / 255],
+    themeColor: "#F9F7FC",
+    partNicknames: CRITTER_NICKNAMES,
+    palette: getVesperPalette("light"),
+    canvasTheme: ROSE_WINDOW_CANVAS_THEME,
   },
   {
-    id: "kawaii-chime",
-    name: "Choir Charms",
-    tagline: "Warm cream clouds · Plump bouncy pills · Smiling notes",
-    summary: "Cheerful blush parchment, smiling musical charms, and soft celebratory sparkles.",
+    id: "stained-clerestory",
+    name: "Clerestory Mist",
+    tagline: "Whisper-quiet daylight · Dew limestone · Feathered haze",
+    summary:
+      "Ultra-soft high-key daylight caustics on cool cathedral stone for serene, distraction-free reading.",
     tone: "light",
-    iconFamily: "musical",
-    auraMode: "pastel-clouds",
-    auraIntensity: 0.72,
-    backdropRgb: [253 / 255, 248 / 255, 246 / 255],
-    themeColor: "#FDF8F6",
-    partNicknames: {
-      Soprano: "Chime",
-      Alto: "Duet",
-      Tenor: "Lyre",
-      Bass: "Organ",
-    },
+    iconFamily: "critters",
+    auraMode: "clerestory-mist",
+    auraIntensity: 0.7,
+    backdropRgb: [246 / 255, 248 / 255, 250 / 255],
+    themeColor: "#F6F8FA",
+    partNicknames: CRITTER_NICKNAMES,
     palette: getVesperPalette("light"),
-    canvasTheme: KAWAII_CANVAS_THEME,
+    canvasTheme: CLERESTORY_CANVAS_THEME,
   },
   {
     id: "cathedral-glass",
     name: "Stained-Glass Caustics",
-    tagline: "Twilight indigo · Caustic shimmer · Botanical charms",
-    summary: "Deep sanctuary night bathed in rose-gold and teal stained-glass light caustics.",
+    tagline: "Canonical dark · Twilight indigo · Glowing caustics",
+    summary:
+      "Deep sanctuary night bathed in luminous Vesper Rose, teal, and warm gold stained-glass caustics.",
     tone: "dark",
-    iconFamily: "botanical",
+    iconFamily: "critters",
     auraMode: "stained-caustics",
-    auraIntensity: 0.92,
+    auraIntensity: 0.96,
     backdropRgb: [16 / 255, 21 / 255, 36 / 255],
     themeColor: "#101524",
-    partNicknames: {
-      Soprano: "Lark Wing",
-      Alto: "Rosebud",
-      Tenor: "River Reed",
-      Bass: "Sanctuary Bell",
-    },
+    partNicknames: CRITTER_NICKNAMES,
     palette: getVesperPalette("dark"),
     canvasTheme: CATHEDRAL_CANVAS_THEME,
   },
-  {
-    id: "soft-enamel",
-    name: "Plush Enamel",
-    tagline: "Linen clay · Glazed porcelain depth · Plush gems",
-    summary: "Whisper-soft linen with pillowy glazed-enamel controls and glossy jewel icons.",
-    tone: "light",
-    iconFamily: "plush",
-    auraMode: "enamel-fog",
-    auraIntensity: 0.65,
-    backdropRgb: [243 / 255, 240 / 255, 245 / 255],
-    themeColor: "#F3F0F5",
-    partNicknames: {
-      Soprano: "Crown Gem",
-      Alto: "Heart Note",
-      Tenor: "Wave Pearl",
-      Bass: "Clef Anchor",
-    },
-    palette: getVesperPalette("light"),
-    canvasTheme: ENAMEL_CANVAS_THEME,
-  },
 ];
+
+const LEGACY_STYLE_MIGRATIONS: Record<string, DesignStyleId> = {
+  "dusk-echo": CANONICAL_DARK_STYLE_ID,
+  "vesper-aura": DEFAULT_LIGHT_STYLE_ID,
+  "kawaii-chime": DEFAULT_LIGHT_STYLE_ID,
+  "soft-enamel": DEFAULT_LIGHT_STYLE_ID,
+};
 
 const DEFAULT_FALLBACK_STYLE = DESIGN_STYLES[0] as DesignStyleSpec;
 export const DEFAULT_DESIGN_STYLE: DesignStyleSpec = DEFAULT_FALLBACK_STYLE;
 
 export function getDesignStyleById(id: string | null | undefined): DesignStyleSpec {
   if (!id) return DEFAULT_DESIGN_STYLE;
-  return DESIGN_STYLES.find((s) => s.id === id) ?? DEFAULT_DESIGN_STYLE;
+  const normalized = LEGACY_STYLE_MIGRATIONS[id] ?? id;
+  return DESIGN_STYLES.find((s) => s.id === normalized) ?? DEFAULT_DESIGN_STYLE;
 }
 
-function readStoredStyleId(): string | null {
+function readStorage(key: string): string | null {
   try {
     if (typeof window !== "undefined" && window.localStorage) {
-      return window.localStorage.getItem(STYLE_STORAGE_KEY);
+      return window.localStorage.getItem(key);
     }
   } catch {
     // Ignore storage access errors.
@@ -269,7 +243,17 @@ function readStoredStyleId(): string | null {
   return null;
 }
 
-let activeStyle: DesignStyleSpec = getDesignStyleById(readStoredStyleId());
+function writeStorage(key: string, value: string): void {
+  try {
+    if (typeof window !== "undefined" && window.localStorage) {
+      window.localStorage.setItem(key, value);
+    }
+  } catch {
+    // Ignore storage errors.
+  }
+}
+
+let activeStyle: DesignStyleSpec = getDesignStyleById(readStorage(STYLE_STORAGE_KEY));
 const styleListeners = new Set<(style: DesignStyleSpec) => void>();
 
 export function applyDesignStyleToDocument(style: DesignStyleSpec = activeStyle): void {
@@ -290,12 +274,9 @@ export function getActiveDesignStyle(): DesignStyleSpec {
 export function setActiveDesignStyle(id: DesignStyleId | string): DesignStyleSpec {
   const next = getDesignStyleById(id);
   activeStyle = next;
-  try {
-    if (typeof window !== "undefined" && window.localStorage) {
-      window.localStorage.setItem(STYLE_STORAGE_KEY, next.id);
-    }
-  } catch {
-    // Ignore storage errors.
+  writeStorage(STYLE_STORAGE_KEY, next.id);
+  if (next.tone === "light") {
+    writeStorage(LIGHT_STYLE_STORAGE_KEY, next.id);
   }
   setActivePalette(next.palette.id);
   applyDesignStyleToDocument(next);
@@ -303,6 +284,16 @@ export function setActiveDesignStyle(id: DesignStyleId | string): DesignStyleSpe
     listener(next);
   }
   return next;
+}
+
+export function toggleDesignTone(): DesignStyleSpec {
+  if (activeStyle.tone === "dark") {
+    const preferredLight = getDesignStyleById(readStorage(LIGHT_STYLE_STORAGE_KEY));
+    const targetId = preferredLight.tone === "light" ? preferredLight.id : DEFAULT_LIGHT_STYLE_ID;
+    return setActiveDesignStyle(targetId);
+  }
+  writeStorage(LIGHT_STYLE_STORAGE_KEY, activeStyle.id);
+  return setActiveDesignStyle(CANONICAL_DARK_STYLE_ID);
 }
 
 export function subscribeDesignStyle(listener: (style: DesignStyleSpec) => void): () => void {

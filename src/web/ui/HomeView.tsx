@@ -9,11 +9,11 @@ import {
 } from "../../shared/baml.js";
 import { bestKey, type ClientSession, type ClientSessionSnapshot } from "../state/session.js";
 import { getPartColors } from "../theme/palettes.js";
-import type { DesignStyleSpec } from "../theme/styles.js";
+import { type DesignStyleSpec, toggleDesignTone } from "../theme/styles.js";
 import { AcousticAura, createInitialAuraReactiveState } from "./AcousticAura.js";
 import { LiquidPartPicker } from "./LiquidPartPicker.js";
 import { SheetMusicThumbnail } from "./SheetMusicView.js";
-import { IconSparkles } from "./VoiceIcons.js";
+import { IconMoon, IconSparkles, IconSun } from "./VoiceIcons.js";
 
 export interface HomeViewProps {
   session: ClientSession;
@@ -199,6 +199,25 @@ export function HomeView(props: HomeViewProps) {
         </div>
 
         <div class="home-header-actions">
+          <button
+            type="button"
+            class="btn btn-liquid btn-icon-round theme-tone-btn"
+            aria-label={
+              designStyle.tone === "dark"
+                ? "Switch to Stained-Glass Light theme"
+                : "Switch to Stained-Glass Dark theme"
+            }
+            title={
+              designStyle.tone === "dark"
+                ? "Switch to Stained-Glass Light"
+                : "Switch to Stained-Glass Dark"
+            }
+            data-testid="theme-tone-toggle"
+            onClick={() => toggleDesignTone()}
+          >
+            {designStyle.tone === "dark" ? <IconSun size={18} /> : <IconMoon size={18} />}
+          </button>
+
           <button
             type="button"
             class="btn btn-liquid style-studio-pill"

@@ -77,48 +77,95 @@ float ringField(vec2 p, vec2 center, float aspect, float freq, float phase, floa
   return wave * env;
 }
 
+float causticField(vec2 uv, float aspect, float t, float scale, float sharp) {
+  vec2 p = vec2((uv.x - 0.5) * aspect, uv.y - 0.5);
+  mat2 rot = mat2(0.84, -0.54, 0.54, 0.84);
+  vec2 q = (rot * p) * scale;
+  q += vec2(
+    0.26 * sin(q.y * 1.35 + t * 0.42) + 0.15 * cos(q.x * 1.15 - t * 0.28),
+    0.26 * cos(q.x * 1.25 - t * 0.36) + 0.15 * sin(q.y * 1.45 + t * 0.31)
+  );
+  float r1 = 0.5 + 0.5 * sin(q.x * 1.9 + sin(q.y * 1.6 + t * 0.55));
+  float r2 = 0.5 + 0.5 * sin(q.y * 1.85 - cos(q.x * 1.4 - t * 0.48));
+  float r3 = 0.5 + 0.5 * cos((q.x + q.y) * 1.42 + t * 0.38);
+  float crest = pow(clamp(r1 * r2 * 0.68 + r3 * 0.32, 0.0, 1.0), sharp);
+  return smoothstep(0.06, 0.94, crest);
+}
+
 void main() {
   float aspect = uResolution.x / max(1.0, uResolution.y);
-  float phase = uTime * (0.75 + 0.45 * uEnergy) + uTempoPhase * 0.3;
-  float warp = 0.032 + 0.016 * sin(uTime * 0.38);
+  float phase = uTime * (0.72 + 0.42 * uEnergy) + uTempoPhase * 0.28;
+  float warp = 0.03 + 0.015 * sin(uTime * 0.36);
 
-  float freq = mix(20.0, 25.0, clamp(uMode * 0.25, 0.0, 1.0));
-  if (uMode > 1.5 && uMode < 2.5) {
-    freq = 14.0;
-  } else if (uMode > 3.5) {
-    freq = 15.0;
+  // Pole-free top & bottom acoustic halos
+  float ringFreq = mix(19.0, 22.0, step(0.5, uMode) * (1.0 - step(1.5, uMode)));
+  float topRings = ringField(vUv, vec2(0.5, 1.04), aspect, ringFreq, phase, warp);
+  float botRings = ringField(vUv, vec2(0.5, -0.04), aspect, ringFreq * 0.95, phase * 0.9 + 1.1, warp);
+
+  // Prismatic stained-glass caustics with tiny dispersion offset
+  float scale = 2.75;
+  float sharp = 1.62;
+  if (uMode > 0.5 && uMode < 1.5) {
+    scale = 3.05;
+    sharp = 1.55;
+  } else if (uMode > 1.5 && uMode < 2.5) {
+    scale = 2.05;
+    sharp = 1.25;
+  } else if (uMode > 2.5) {
+    scale = 2.7;
+    sharp = 1.72;
   }
 
-  float topRings = ringField(vUv, vec2(0.5, 1.04), aspect, freq, phase, warp);
-  float botRings = ringField(vUv, vec2(0.5, -0.04), aspect, freq * 0.96, phase * 0.92 + 1.1, warp);
+  float cMain = causticField(vUv, aspect, phase * 0.85, scale, sharp);
+  float cPrism = causticField(vUv + vec2(0.014, -0.018), aspect, phase * 0.85 + 0.22, scale * 1.04, sharp);
 
-  // Interactive soft water ripple on pointer tap/move
+  // Interactive water ripple on pointer tap/move
   vec2 dt = vUv - uTouch;
   dt.x *= aspect;
   float dr = sqrt(dot(dt, dt) + 0.002);
   float touchWave = (0.5 + 0.5 * cos(dr * 26.0 - uTime * 3.2)) * exp(-dr * dr * 9.5) * uTouchPulse;
 
-  float bandMix = clamp(vUv.y * 0.65 + 0.14 * sin(vUv.x * 3.6 + uTime * 0.32), 0.0, 1.0);
-  vec3 tintCore = mix(uSecondaryColor, uPrimaryColor, bandMix);
-  vec3 tintEdge = mix(uPrimaryColor, uTertiaryColor, 0.5 + 0.5 * sin(phase * 0.3 + vUv.y * 2.6));
-  vec3 resTint = mix(tintEdge, uWarmGlow, clamp(uResonance * 0.72, 0.0, 0.72));
+  // Cathedral diagonal light envelope (softest in middle reading lane)
+  float diag = clamp((vUv.y - 0.5) * 0.85 + (0.5 - vUv.x) * 0.55, -1.0, 1.0);
+  float sunWash = smoothstep(0.06, 0.72, abs(diag)) * 0.78 + 0.22;
+  float midCalm = smoothstep(0.05, 0.44, abs(vUv.y - 0.5));
 
-  float halos = topRings + botRings * 1.05 + touchWave * 0.8;
-  float midCalm = smoothstep(0.06, 0.42, abs(vUv.y - 0.5));
+  float halos = topRings + botRings * 1.05;
+  float glassField = 0.0;
+  if (uMode < 0.5) {
+    // 0: Sunlit Stained Glass (diagonal sunbeams + prismatic caustics)
+    glassField = cMain * sunWash * 0.95 + halos * 0.42 + touchWave * 0.75;
+  } else if (uMode < 1.5) {
+    // 1: Rose Window Prism (concentric rose-window rings + jewel facets)
+    glassField = halos * 0.78 + cMain * 0.58 + touchWave * 0.75;
+  } else if (uMode < 2.5) {
+    // 2: Clerestory Mist (whisper-quiet high-key daylight glass wash)
+    glassField = (cMain * 0.55 + halos * 0.46) * (0.45 + 0.55 * midCalm) + touchWave * 0.6;
+  } else {
+    // 3: Stained-Glass Caustics (Canonical Dark)
+    glassField = cMain * 0.85 + halos * 0.72 + touchWave * 0.8;
+  }
+
+  vec3 sunGold = vec3(0.95, 0.78, 0.44);
+  float bandMix = clamp(vUv.y * 0.58 + 0.16 * sin(vUv.x * 3.8 + uTime * 0.3), 0.0, 1.0);
+  vec3 prismBase = mix(uSecondaryColor, uPrimaryColor, bandMix);
+  vec3 prismEdge = mix(uTertiaryColor, sunGold, clamp(0.28 + 0.42 * sin(vUv.x * 4.2 + phase * 0.35), 0.0, 1.0));
+  vec3 prismTint = mix(prismBase, prismEdge, clamp(cPrism * 0.65, 0.0, 0.85));
+  vec3 resTint = mix(prismTint, uWarmGlow, clamp(uResonance * 0.68, 0.0, 0.68));
 
   vec3 col = uBackColor;
   if (uIsDark > 0.5) {
-    float auraStrength = (0.34 + 0.24 * uEnergy) * uIntensity * (0.4 + 0.6 * midCalm);
-    vec3 glowCol = mix(tintCore, resTint, 0.48) * (1.18 + 0.28 * uResonance);
-    col = mix(col, glowCol, clamp(halos * auraStrength, 0.0, 0.86));
-    float crest = smoothstep(0.68, 1.0, halos) * 0.22 * uIntensity;
-    col += mix(uTertiaryColor, uWarmGlow, 0.3 + 0.45 * uResonance) * crest;
+    float auraStrength = (0.34 + 0.24 * uEnergy) * uIntensity * (0.42 + 0.58 * midCalm);
+    vec3 glowCol = resTint * (1.16 + 0.3 * uResonance);
+    col = mix(col, glowCol, clamp(glassField * auraStrength, 0.0, 0.86));
+    float crest = smoothstep(0.62, 1.05, cMain * 0.72 + halos * 0.45) * 0.24 * uIntensity;
+    col += mix(uTertiaryColor, uWarmGlow, 0.32 + 0.45 * uResonance) * crest;
   } else {
-    float auraStrength = (0.24 + 0.14 * uEnergy) * uIntensity * (0.35 + 0.65 * midCalm);
-    vec3 airyColor = mix(resTint, vec3(1.0, 0.97, 0.99), 0.36);
-    col = mix(col, airyColor, clamp(halos * auraStrength, 0.0, 0.46));
-    float crest = smoothstep(0.72, 1.0, halos) * 0.09 * uIntensity;
-    col = mix(col, mix(tintCore, vec3(1.0), 0.28), crest);
+    float auraStrength = (0.25 + 0.14 * uEnergy) * uIntensity * (0.36 + 0.64 * midCalm);
+    vec3 sunlitColor = mix(resTint, vec3(1.0, 0.985, 0.96), 0.32);
+    col = mix(col, sunlitColor, clamp(glassField * auraStrength, 0.0, 0.48));
+    float crest = smoothstep(0.66, 1.05, cMain * 0.72 + cPrism * 0.38) * 0.12 * uIntensity;
+    col = mix(col, mix(prismEdge, vec3(1.0), 0.36), crest);
   }
 
   fragColor = vec4(col, 1.0);
@@ -127,16 +174,14 @@ void main() {
 
 function modeToIndex(mode: AuraMode): number {
   switch (mode) {
-    case "mist-rings":
+    case "sunlit-caustics":
       return 0;
-    case "dusk-interference":
+    case "rose-window":
       return 1;
-    case "pastel-clouds":
+    case "clerestory-mist":
       return 2;
     case "stained-caustics":
       return 3;
-    case "enamel-fog":
-      return 4;
   }
 }
 
@@ -180,7 +225,7 @@ function lerp3(
 }
 
 /**
- * Full-bleed velvety WebGL2 acoustic halo inspired by vibe-inspo.mov & svelte-fluid.
+ * Full-bleed WebGL2 stained-glass caustics & velvety acoustic aura.
  * Renders at 0.5x resolution for natural feathered softness and falls back to CSS gradients cleanly.
  */
 export function AcousticAura(props: AcousticAuraProps) {

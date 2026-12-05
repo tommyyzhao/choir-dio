@@ -183,6 +183,26 @@ test.describe("choir-dio E2E rehearsal smoke", () => {
     ).toBeVisible();
     await page.getByTestId("home-preferred-part-Soprano").click();
 
+    // Quick Light/Dark stained-glass toggle in Home header
+    await expect(page.getByTestId("theme-tone-toggle")).toBeVisible();
+    const initialToneState = await page.evaluate(() => ({
+      style: document.documentElement.dataset.style,
+      tone: document.documentElement.dataset.tone,
+    }));
+    expect(initialToneState).toEqual({ style: "stained-sunlight", tone: "light" });
+    await page.getByTestId("theme-tone-toggle").click();
+    const darkToneState = await page.evaluate(() => ({
+      style: document.documentElement.dataset.style,
+      tone: document.documentElement.dataset.tone,
+    }));
+    expect(darkToneState).toEqual({ style: "cathedral-glass", tone: "dark" });
+    await page.getByTestId("theme-tone-toggle").click();
+    const restoredLightState = await page.evaluate(() => ({
+      style: document.documentElement.dataset.style,
+      tone: document.documentElement.dataset.tone,
+    }));
+    expect(restoredLightState).toEqual({ style: "stained-sunlight", tone: "light" });
+
     for (const vp of VIEWPORTS) {
       await page.setViewportSize({ width: vp.width, height: vp.height });
       await assertZeroHorizontalOverflow(page, `Home (${vp.name})`);
@@ -487,7 +507,7 @@ test.describe("choir-dio E2E rehearsal smoke", () => {
     await page.getByTestId("auth-modal").getByRole("button", { name: "Sign Out" }).click();
     await expect(page.getByTestId("auth-modal").getByLabel("Email address")).toBeVisible();
 
-    // 12. /design-contest Round 2 renders all 5 Vesper Rose & Teal vibe cards (light + dark) cleanly
+    // 12. /design-contest renders all 4 Stained-Glass Vesper Rose & Teal vibe cards cleanly
     await page
       .getByTestId("auth-modal")
       .getByRole("button", { name: "Close account modal" })
@@ -496,11 +516,10 @@ test.describe("choir-dio E2E rehearsal smoke", () => {
     await expect(page).toHaveURL(/\/design-contest/);
     await expect(page.getByTestId("design-contest-view")).toBeVisible();
     for (const id of [
-      "vesper-aura",
-      "dusk-echo",
-      "kawaii-chime",
+      "stained-sunlight",
+      "stained-rose-window",
+      "stained-clerestory",
       "cathedral-glass",
-      "soft-enamel",
     ]) {
       await expect(page.getByTestId(`style-card-${id}`)).toBeVisible();
     }
@@ -510,18 +529,24 @@ test.describe("choir-dio E2E rehearsal smoke", () => {
       "false",
     );
     await page.getByTestId("contest-simulate-singing").click();
-    await page.getByTestId("select-style-dusk-echo").click();
-    await expect(page.getByTestId("select-style-dusk-echo")).toHaveAttribute(
+    await page.getByTestId("select-style-cathedral-glass").click();
+    await expect(page.getByTestId("select-style-cathedral-glass")).toHaveAttribute(
       "aria-pressed",
       "true",
     );
-    const duskState = await page.evaluate(() => ({
+    const darkGlassState = await page.evaluate(() => ({
       style: document.documentElement.dataset.style,
       tone: document.documentElement.dataset.tone,
     }));
-    expect(duskState).toEqual({ style: "dusk-echo", tone: "dark" });
-    await assertZeroHorizontalOverflow(page, "Design Contest (Dusk)");
-    await page.getByTestId("select-style-vesper-aura").click();
+    expect(darkGlassState).toEqual({ style: "cathedral-glass", tone: "dark" });
+    await assertZeroHorizontalOverflow(page, "Design Contest (Cathedral Glass)");
+    await page.getByTestId("select-style-stained-rose-window").click();
+    const roseWindowState = await page.evaluate(() => ({
+      style: document.documentElement.dataset.style,
+      tone: document.documentElement.dataset.tone,
+    }));
+    expect(roseWindowState).toEqual({ style: "stained-rose-window", tone: "light" });
+    await page.getByTestId("select-style-stained-sunlight").click();
     await page.getByTestId("contest-back-btn").click();
     await expect(page.getByTestId("sunday-song-list")).toBeVisible();
 
