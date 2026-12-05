@@ -84,7 +84,10 @@ export function createApp(deps: WorkerAppDeps = {}): Hono<{ Bindings: WorkerEnv 
 
   app.get("/api/health", async (c) => {
     const health = await repoFor(c.env).getHealth();
-    return c.json(health, health.ok ? 200 : 503);
+    const rev = c.env.BUILD_SHA?.trim();
+    return c.json(rev ? { ...health, rev } : health, health.ok ? 200 : 503, {
+      "Cache-Control": "no-store",
+    });
   });
 
   app.get("/api/home", async (c) => {

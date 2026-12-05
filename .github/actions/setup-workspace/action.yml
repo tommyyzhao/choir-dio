@@ -1,5 +1,5 @@
 name: Setup Workspace
-description: Checkout repo, setup pnpm/Node/BAML toolchain with caches, install deps, and generate BAML SDKs.
+description: Setup pnpm, Node.js, cached BAML toolchain, workspace deps, and generated BAML SDKs.
 
 inputs:
   with-node:
@@ -7,7 +7,7 @@ inputs:
     required: false
     default: "true"
   baml-gen:
-    description: Run pnpm baml:gen after installing dependencies
+    description: Run baml generate after setting up workspace
     required: false
     default: "true"
 
@@ -16,34 +16,63 @@ runs:
   steps:
     - name: Setup pnpm
       if: inputs.with-node == 'true'
-      uses: pnpm/action-setup@v4
+      uses: pnpm/action-setup@v6
       with:
         version: "11"
 
     - name: Setup Node.js
       if: inputs.with-node == 'true'
-      uses: actions/setup-node@v4
+      uses: actions/setup-node@v7
       with:
         node-version: "24"
         cache: pnpm
 
     - name: Cache BAML toolchain
-      uses: actions/cache@v4
+      uses: actions/cache@v6
       with:
-        path: ~/.baml
-        key: baml-0.26.0-${{ runner.os }}-${{ runner.arch }}
+        path: ${{ runner.tool_cache }}/setup-baml
+        key: baml-0.26.0-${{ runner.os }}-${{ runner.arch }}-v1
+
+    - name: Activate cached BAML toolchain
+      id: baml-ready
+      shell: bash
+      env:
+        BAML_HOME: ${{ runner.tool_cache }}/setup-baml
+      run: |
+        if [[ -x "${BAML_HOME}/bin/baml" && -x "${BAML_HOME}/toolchains/0.26.0/bin/baml-cli" ]]; then
+          echo "${BAML_HOME}/bin" >> "${GITHUB_PATH}"
+          {
+            echo "BAML_HOME=${BAML_HOME}"
+            echo "BAML_TOOLCHAIN=0.26.0"
+            echo "BAML_MANIFEST_BASE_URL=https://pkg.boundaryml.com/manifest/v1"
+          } >> "${GITHUB_ENV}"
+          echo "ready=true" >> "${GITHUB_OUTPUT}"
+        else
+          echo "ready=false" >> "${GITHUB_OUTPUT}"
+        fi
 
     - name: Setup BAML CLI
+      if: steps.baml-ready.outputs.ready != 'true'
       uses: BoundaryML/setup-baml@v1
       with:
         toolchain: "0.26.0"
 
-    - name: Install dependencies
+    - name: Install dependencies & generate BAML SDKs
       if: inputs.with-node == 'true'
       shell: bash
-      run: pnpm install --frozen-lockfile
-
-    - name: Generate BAML SDKs
-      if: inputs.with-node == 'true' && inputs.baml-gen == 'true'
-      shell: bash
-      run: pnpm baml:gen
+      run: |
+        baml_pid=""
+        baml_log="$(mktemp)"
+        trap 'rm -f "${baml_log}"' EXIT
+        if [[ "${{ inputs.baml-gen }}" == "true" ]]; then
+          baml generate > "${baml_log}" 2>&1 &
+          baml_pid=$!
+        fi
+        pnpm install --frozen-lockfile --prefer-offline
+        if [[ -n "${baml_pid}" ]]; then
+          if ! wait "${baml_pid}"; then
+            cat "${baml_log}" >&2
+            exit 1
+          fi
+          cat "${baml_log}"
+        fi

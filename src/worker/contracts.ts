@@ -11,6 +11,7 @@ export interface WorkerEnv {
   RESEND_API_KEY?: string;
   EMAIL_FROM?: string;
   ALLOW_DEV_OTP?: string;
+  BUILD_SHA?: string;
 }
 
 export class HttpError extends Error {
@@ -79,6 +80,7 @@ export interface HealthResponse {
   pulse_text: string;
   db_ok: boolean;
   r2_ok: boolean;
+  rev?: string;
 }
 
 export interface PublishResponse {

@@ -20,7 +20,7 @@ import {
 } from "../../src/shared/baml.js";
 import { createApp, type WorkerAppDeps } from "../../src/worker/app.js";
 import { MemoryConsoleEmailSender, ResendEmailSender } from "../../src/worker/auth.js";
-import type { PublishResponse, WorkerEnv } from "../../src/worker/contracts.js";
+import type { HealthResponse, PublishResponse, WorkerEnv } from "../../src/worker/contracts.js";
 
 const oComeScore = oComeJson as SongScore;
 const oldHundredthScore = oldHundredthJson as SongScore;
@@ -177,6 +177,18 @@ describe("Choir-Dio Worker Backend (D1 + R2 + Cache API + BAML WASM)", () => {
     const notFoundRes = await SELF.fetch("https://choir-dio.test/api/does-not-exist");
     expect(notFoundRes.status).toBe(404);
     expect(notFoundRes.headers.get("Content-Type")).toContain("application/json");
+    expect(healthRes.headers.get("Cache-Control")).toBe("no-store");
+
+    const stampedRes = await dispatch(
+      createApp(),
+      new Request("https://choir-dio.test/api/health"),
+      makeTestEnv({ BUILD_SHA: "deadbeef1234567890" }),
+    );
+    expect(stampedRes.status).toBe(200);
+    expect(stampedRes.headers.get("Cache-Control")).toBe("no-store");
+    const stampedHealth = (await stampedRes.json()) as HealthResponse;
+    expect(stampedHealth.ok).toBe(true);
+    expect(stampedHealth.rev).toBe("deadbeef1234567890");
   });
 
   it("enforces bearer auth and BAML 422 validation on POST /api/admin/publish before atomic D1+R2 write", async () => {

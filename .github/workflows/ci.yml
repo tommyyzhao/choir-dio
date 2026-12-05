@@ -13,116 +13,77 @@ permissions:
   contents: read
 
 jobs:
-  baml:
-    name: BAML Check & Test
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Setup BAML toolchain
-        uses: ./.github/actions/setup-workspace
-        with:
-          with-node: "false"
-          baml-gen: "false"
-
-      - name: Check & test BAML contracts
-        run: |
-          baml check
-          baml test
-
-  quality:
-    name: Lint & Typecheck
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Setup workspace
-        uses: ./.github/actions/setup-workspace
-
-      - name: Run Biome & TypeScript checks
-        run: |
-          pnpm lint
-          pnpm typecheck
-
-  test:
-    name: Unit & Worker Tests
+  check:
+    name: Checks, Tests & Bundle Budgets
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Setup workspace
         uses: ./.github/actions/setup-workspace
 
-      - name: Run Vitest suite
-        run: pnpm test
-
-  build-and-budget:
-    name: Build & Bundle Budget
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Setup workspace
-        uses: ./.github/actions/setup-workspace
-
-      - name: Build client & Worker dry-run
-        run: |
-          pnpm build
-          pnpm exec wrangler deploy --dry-run --outdir .wrangler/dry-run
-
-      - name: Enforce bundle size budgets
-        run: pnpm check:budget -- --require-worker
+      - name: Run checks, Vitest & bundle budgets
+        run: sh deploy/check.sh --require-worker
 
   e2e:
     name: Playwright E2E Smoke
-    needs: [baml, quality, build-and-budget]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Setup workspace
         uses: ./.github/actions/setup-workspace
 
-      - name: Build client assets
-        run: pnpm build
+      - name: Check system Chrome
+        id: browser
+        run: |
+          if [[ -x /usr/bin/google-chrome ]]; then
+            echo "system_chrome=true" >> "${GITHUB_OUTPUT}"
+          else
+            echo "system_chrome=false" >> "${GITHUB_OUTPUT}"
+          fi
 
-      - name: Cache Playwright browsers
+      - name: Cache Playwright browsers (fallback)
         id: pw-cache
-        uses: actions/cache@v4
+        if: steps.browser.outputs.system_chrome != 'true'
+        uses: actions/cache@v6
         with:
           path: ~/.cache/ms-playwright
           key: playwright-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
 
-      - name: Install Playwright Chromium browser
-        if: steps.pw-cache.outputs.cache-hit != 'true'
-        run: pnpm exec playwright install --with-deps chromium
-
-      - name: Install Playwright OS dependencies
-        if: steps.pw-cache.outputs.cache-hit == 'true'
-        run: pnpm exec playwright install-deps chromium
-
-      - name: Apply local D1 migrations & seed fixtures
+      - name: Install Playwright Chromium (fallback)
+        if: steps.browser.outputs.system_chrome != 'true'
         run: |
-          pnpm exec wrangler d1 migrations apply DB --local --force
-          pnpm ingest verify fixtures
-          pnpm ingest publish fixtures --service "Advent 2" --date 2026-12-06 --current --local
+          if [[ "${{ steps.pw-cache.outputs.cache-hit }}" == "true" ]]; then
+            ./node_modules/.bin/playwright install-deps chromium
+          else
+            ./node_modules/.bin/playwright install --with-deps chromium
+          fi
+
+      - name: Build client & seed local D1/R2
+        run: |
+          build_log="$(mktemp)"
+          trap 'rm -f "${build_log}"' EXIT
+          ./node_modules/.bin/vite build > "${build_log}" 2>&1 &
+          build_pid=$!
+          ./node_modules/.bin/wrangler d1 migrations apply DB --local --force
+          ./node_modules/.bin/tsx tools/choir-ingest/cli.ts publish fixtures --service "Advent 2" --date 2026-12-06 --current --local
+          if ! wait "${build_pid}"; then
+            cat "${build_log}" >&2
+            exit 1
+          fi
+          cat "${build_log}"
 
       - name: Run Playwright smoke tests
-        run: pnpm e2e
+        run: ./node_modules/.bin/playwright test
 
       - name: Upload Playwright traces & screenshots on failure
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: playwright-failure-artifacts
           path: |

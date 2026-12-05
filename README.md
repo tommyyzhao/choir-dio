@@ -87,20 +87,19 @@ Runs on Cloudflare Workers Paid ($5/mo for Workers + D1 + R2 + Static Assets, in
    ./scripts/bootstrap-cf.sh
    ```
 2. Put the printed `database_id` into `wrangler.jsonc`, then configure secrets (`ADMIN_PUBLISH_TOKEN` required; `RESEND_API_KEY` / `EMAIL_FROM` / `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` / `GOOGLE_REDIRECT_URI` optional).
-3. Apply migrations, sync `public/samples/*` to R2, build, and deploy:
+3. Ship a committed change directly from local checkout (`pnpm ship`) or deploy via CI:
 
    ```bash
-   npx wrangler d1 migrations apply DB --remote --force
-   pnpm baml:gen && pnpm build
-   npx wrangler deploy
+   pnpm check   # 2-phase parallel BAML + Biome + tsc + Vite + Vitest + budgets
+   pnpm ship    # Refuses dirty tree; checks -> conditional migrate/R2 -> deploy -> push + 8-poll live check
    ```
+
+   Pass `--migrate`, `--sync-samples`, or `--e2e` to `pnpm ship` when changing `migrations/`, `public/samples/`, or when you want a pre-deploy local Playwright smoke pass.
 
 ## CI/CD & Verification
 
-- **`.github/workflows/ci.yml`**: Concurrency-cancelled PR/main workflow with cached `pnpm` and BAML `0.26.0` toolchains running parallel jobs:
-  - `baml` (`baml check && baml test`)
-  - `quality` (`pnpm lint && pnpm typecheck`)
-  - `test` (`pnpm baml:gen && pnpm test` across Node and `workerd`)
-  - `build-and-budget` (`pnpm build`, `wrangler deploy --dry-run`, `scripts/check-bundle-size.ts --require-worker` enforcing <= 85 KiB gzip JS, <= 20 KiB gzip CSS, <= 1536 KiB samples, <= 8.5 MiB gzip Worker)
-  - `e2e` (Playwright Chromium smoke suite against local `wrangler dev` covering `390×844`, `844×390`, and `1280×800`, uploading traces/screenshots only on failure)
-- **`.github/workflows/deploy.yml`**: Preview Worker upload (`wrangler versions upload`) on PRs when `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` are set; production D1 migrations, R2 `public/samples/*` sync, `wrangler deploy`, and `/api/health` smoke check on push to `main`.
+- **`deploy/check.sh` (`pnpm check`)**: Shared 2-phase parallel verifier running `baml check && baml test`, `biome check .`, `tsc --noEmit`, `vite build`, `vitest run` across Node and `workerd`, and `scripts/check-bundle-size.ts` (enforcing <= 85 KiB gzip JS, <= 20 KiB gzip CSS, <= 1536 KiB samples, <= 8.5 MiB gzip Worker when `--require-worker` is passed).
+- **`.github/workflows/ci.yml`**: Concurrency-cancelled PR/main workflow running two parallel jobs from t=0 with cached `pnpm` and BAML `0.26.0`:
+  - `check`: runs `sh deploy/check.sh --require-worker`.
+  - `e2e`: builds client in parallel with local D1/fixture seeding and runs the Playwright smoke suite against local `wrangler dev` (`390×844`, `844×390`, `1280×800`) using preinstalled system Chrome on CI when present.
+- **`.github/workflows/deploy.yml`**: Preview Worker upload (`wrangler versions upload --var BUILD_SHA:...`) on PRs when Cloudflare secrets are set; on `push` to `main`, skips cleanly in ~2s if live `/api/health` already reports `rev == github.sha`, otherwise runs changed-only D1 migrations / `deploy/sync-samples.sh`, deploys with `BUILD_SHA`, and verifies 8 consecutive edge polls (`0.5s` apart) via `deploy/verify-live.sh`.

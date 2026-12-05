@@ -1,7 +1,11 @@
+import { existsSync } from "node:fs";
 import { defineConfig, devices } from "@playwright/test";
 
 const baseURL = process.env.CHOIR_DIO_E2E_URL ?? "http://127.0.0.1:8787";
 const useExternalServer = Boolean(process.env.CHOIR_DIO_E2E_URL);
+const useSystemChrome =
+  process.env.PLAYWRIGHT_USE_SYSTEM_CHROME === "1" ||
+  (Boolean(process.env.CI) && existsSync("/usr/bin/google-chrome"));
 
 export default defineConfig({
   testDir: "./test/e2e",
@@ -22,6 +26,7 @@ export default defineConfig({
       name: "chromium",
       use: {
         ...devices["Desktop Chrome"],
+        ...(useSystemChrome ? { channel: "chrome" as const } : {}),
         viewport: { width: 390, height: 844 },
         hasTouch: true,
       },
@@ -31,7 +36,7 @@ export default defineConfig({
     ? undefined
     : {
         command:
-          "pnpm exec wrangler dev --local --port 8787 --ip 127.0.0.1 --local-upstream 127.0.0.1:8787 --show-interactive-dev-session false",
+          "./node_modules/.bin/wrangler dev --local --port 8787 --ip 127.0.0.1 --local-upstream 127.0.0.1:8787 --show-interactive-dev-session false",
         url: "http://127.0.0.1:8787/api/health",
         reuseExistingServer: !process.env.CI,
         timeout: 120_000,
