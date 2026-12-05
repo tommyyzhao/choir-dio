@@ -37,12 +37,17 @@ export interface EmailSender {
   send(message: EmailMessage): Promise<void>;
 }
 
+export type FetchLike = (
+  input: Parameters<typeof fetch>[0],
+  init?: Parameters<typeof fetch>[1],
+) => Promise<Response>;
+
 export class ResendEmailSender implements EmailSender {
   private readonly apiKey: string;
   private readonly from: string;
-  private readonly fetchImpl: typeof fetch;
+  private readonly fetchImpl: FetchLike;
 
-  constructor(options: { apiKey: string; from?: string; fetchImpl?: typeof fetch }) {
+  constructor(options: { apiKey: string; from?: string; fetchImpl?: FetchLike }) {
     this.apiKey = options.apiKey;
     this.from = options.from?.trim() || "Choirdio <noreply@send.surreal.so>";
     this.fetchImpl = options.fetchImpl ?? ((input, init) => globalThis.fetch(input, init));
@@ -89,7 +94,7 @@ export class MemoryConsoleEmailSender implements EmailSender {
 
 export function createDefaultEmailSender(
   env: Pick<WorkerEnv, "RESEND_API_KEY" | "EMAIL_FROM">,
-  fetchImpl?: typeof fetch,
+  fetchImpl?: FetchLike,
 ): EmailSender {
   if (env.RESEND_API_KEY && env.RESEND_API_KEY.trim().length > 0) {
     return new ResendEmailSender({
@@ -104,7 +109,7 @@ export function createDefaultEmailSender(
 export interface ChoirAuthDeps {
   db: D1Database;
   emailSender?: EmailSender;
-  oauthFetch?: typeof fetch;
+  oauthFetch?: FetchLike;
 }
 
 export interface EmailOtpVerifyResult {
@@ -289,7 +294,7 @@ function computeAccuracyFromPhraseScores(phraseScores: PhraseScore[]): number {
 export class ChoirAuth {
   private readonly db: D1Database;
   private readonly emailSender?: EmailSender;
-  private readonly oauthFetch: typeof fetch;
+  private readonly oauthFetch: FetchLike;
 
   constructor(deps: ChoirAuthDeps) {
     this.db = deps.db;

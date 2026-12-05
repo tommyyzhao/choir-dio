@@ -31,13 +31,16 @@ export interface WorkletPitchTrackerDeps {
 const loadedWorkletContexts = new WeakSet<AudioContext>();
 
 async function defaultResolveWorkletUrl(): Promise<string> {
+  if (typeof __CHOIR_DIO_WORKLET_URL__ === "string" && __CHOIR_DIO_WORKLET_URL__.length > 0) {
+    return __CHOIR_DIO_WORKLET_URL__;
+  }
   try {
     const mod = await import("./yin-worklet.ts?worker&url");
     if (typeof mod.default === "string" && mod.default.length > 0) {
       return mod.default;
     }
   } catch {
-    // Fallback for plain ESM/Node environments without Vite worker bundler.
+    // Fallback for plain ESM/Node/Bun environments without Vite worker bundler.
   }
   return new URL(/* @vite-ignore */ "./yin-worklet.ts", import.meta.url).href;
 }

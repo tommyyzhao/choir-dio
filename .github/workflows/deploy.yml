@@ -55,16 +55,17 @@ jobs:
       - name: Build & verify client bundle budget
         if: steps.cf.outputs.configured == 'true'
         run: |
-          ./node_modules/.bin/vite build
-          ./node_modules/.bin/tsx scripts/check-bundle-size.ts --client-only
+          bun scripts/build-client.ts
+          bun scripts/check-bundle-size.ts --client-only
 
       - name: Upload Worker preview version
         if: steps.cf.outputs.configured == 'true'
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          WRANGLER_SEND_METRICS: "false"
         run: |
-          ./node_modules/.bin/wrangler versions upload \
+          bun --bun ./node_modules/.bin/wrangler versions upload \
             --var "BUILD_SHA:${{ github.sha }}" \
             --tag "pr-${{ github.event.pull_request.number }}" \
             --message "PR #${{ github.event.pull_request.number }} (${{ github.sha }})"
@@ -153,22 +154,24 @@ jobs:
       - name: Build & verify client bundle budget
         if: steps.live.outputs.skip != 'true'
         run: |
-          ./node_modules/.bin/vite build
-          ./node_modules/.bin/tsx scripts/check-bundle-size.ts --client-only
+          bun scripts/build-client.ts
+          bun scripts/check-bundle-size.ts --client-only
 
       - name: Apply D1 migrations
         if: steps.live.outputs.skip != 'true' && steps.changes.outputs.run_migrations == 'true'
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-        run: ./node_modules/.bin/wrangler d1 migrations apply DB --remote --force
+          WRANGLER_SEND_METRICS: "false"
+        run: bun --bun ./node_modules/.bin/wrangler d1 migrations apply DB --remote --force
 
       - name: Sync audio samples to R2
         if: steps.live.outputs.skip != 'true' && steps.changes.outputs.sync_samples == 'true'
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-        run: sh deploy/sync-samples.sh
+          WRANGLER_SEND_METRICS: "false"
+        run: bun deploy/sync-samples.ts
 
       - name: Deploy Worker & Static Assets
         id: deploy
@@ -176,8 +179,9 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          WRANGLER_SEND_METRICS: "false"
         run: |
-          DEPLOY_OUT="$(./node_modules/.bin/wrangler deploy --var "BUILD_SHA:${GITHUB_SHA}" | tee /dev/stderr)"
+          DEPLOY_OUT="$(bun --bun ./node_modules/.bin/wrangler deploy --var "BUILD_SHA:${GITHUB_SHA}" | tee /dev/stderr)"
           WORKER_URL="$(printf '%s\n' "${DEPLOY_OUT}" | grep -Eo 'https://[a-zA-Z0-9._-]+workers\.dev' | head -n1 || true)"
           echo "worker_url=${WORKER_URL}" >> "${GITHUB_OUTPUT}"
 
@@ -188,4 +192,4 @@ jobs:
           DEPLOYED_URL: ${{ steps.deploy.outputs.worker_url }}
         run: |
           BASE_URL="${CONFIGURED_URL:-${DEPLOYED_URL:-https://spchoir.tz.mt}}"
-          sh deploy/verify-live.sh "${BASE_URL%/}" "${GITHUB_SHA}" dist/client/index.html
+          bun deploy/verify-live.ts "${BASE_URL%/}" "${GITHUB_SHA}" dist/client/index.html

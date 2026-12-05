@@ -1403,11 +1403,14 @@ export async function startPreviewServer(options: PreviewOptions): Promise<Previ
     if (closed) return;
     closed = true;
     await new Promise<void>((resolveClose, rejectClose) => {
-      server.closeAllConnections?.();
       server.close((err) => {
-        if (err) rejectClose(err);
-        else resolveClose();
+        if (err && (err as NodeJS.ErrnoException).code !== "ERR_SERVER_NOT_RUNNING") {
+          rejectClose(err);
+        } else {
+          resolveClose();
+        }
       });
+      server.closeAllConnections?.();
     });
   };
 

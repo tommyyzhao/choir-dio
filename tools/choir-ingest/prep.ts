@@ -71,9 +71,9 @@ Write one JSON file per hymn/anthem into \`${manifest.songsDir}/<slug>.json\` in
 
 ## Verify, Audit & Publish Commands
 \`\`\`bash
-pnpm ingest verify "${join(outDir, manifest.songsDir)}" --fix-hints
-pnpm ingest preview "${outDir}"
-pnpm ingest publish "${outDir}" --service "${manifest.serviceLabel}" --date YYYY-MM-DD --current --local
+bun run ingest verify "${join(outDir, manifest.songsDir)}" --fix-hints
+bun run ingest preview "${outDir}"
+bun run ingest publish "${outDir}" --service "${manifest.serviceLabel}" --date YYYY-MM-DD --current --local
 \`\`\`
 `;
 }

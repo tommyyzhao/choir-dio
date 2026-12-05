@@ -1,6 +1,6 @@
+import { afterEach, describe, expect, it, vi } from "bun:test";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { resolve } from "node:path";
-import { afterEach, describe, expect, it, vi } from "vitest";
 import type { SongScore } from "../../src/shared/baml.js";
 import {
   AUDIO_SAMPLE_FORMAT,

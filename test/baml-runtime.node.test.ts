@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "bun:test";
 import { PartName } from "../src/shared/baml.js";
 import { bamlNode } from "../src/shared/baml-node.js";
 

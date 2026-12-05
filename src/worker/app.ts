@@ -12,7 +12,10 @@ import { ChoirRepository } from "./storage.js";
 
 export interface WorkerAppDeps {
   emailSender?: EmailSender;
-  oauthFetch?: typeof fetch;
+  oauthFetch?: (
+    input: Parameters<typeof fetch>[0],
+    init?: Parameters<typeof fetch>[1],
+  ) => Promise<Response>;
   baml?: BamlRuntime;
   cache?: Cache;
 }

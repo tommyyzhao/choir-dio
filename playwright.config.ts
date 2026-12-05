@@ -36,7 +36,7 @@ export default defineConfig({
     ? undefined
     : {
         command:
-          "./node_modules/.bin/wrangler dev --local --port 8787 --ip 127.0.0.1 --local-upstream 127.0.0.1:8787 --show-interactive-dev-session false",
+          "WRANGLER_SEND_METRICS=false ./node_modules/.bin/wrangler dev --local --port 8787 --ip 127.0.0.1 --local-upstream 127.0.0.1:8787 --show-interactive-dev-session false",
         url: "http://127.0.0.1:8787/api/health",
         reuseExistingServer: !process.env.CI,
         timeout: 120_000,

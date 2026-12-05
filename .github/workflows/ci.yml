@@ -24,8 +24,8 @@ jobs:
       - name: Setup workspace
         uses: ./.github/actions/setup-workspace
 
-      - name: Run checks, Vitest & bundle budgets
-        run: sh deploy/check.sh --require-worker
+      - name: Run parallel checks, tests & bundle budgets
+        run: bun deploy/check.ts --require-worker
 
   e2e:
     name: Playwright E2E Smoke
@@ -53,7 +53,7 @@ jobs:
         uses: actions/cache@v6
         with:
           path: ~/.cache/ms-playwright
-          key: playwright-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
+          key: playwright-${{ runner.os }}-${{ hashFiles('bun.lock') }}
 
       - name: Install Playwright Chromium (fallback)
         if: steps.browser.outputs.system_chrome != 'true'
@@ -65,18 +65,12 @@ jobs:
           fi
 
       - name: Build client & seed local D1/R2
+        env:
+          WRANGLER_SEND_METRICS: "false"
         run: |
-          build_log="$(mktemp)"
-          trap 'rm -f "${build_log}"' EXIT
-          ./node_modules/.bin/vite build > "${build_log}" 2>&1 &
-          build_pid=$!
+          bun scripts/build-client.ts
           ./node_modules/.bin/wrangler d1 migrations apply DB --local --force
-          ./node_modules/.bin/tsx tools/choir-ingest/cli.ts publish fixtures --service "Advent 2" --date 2026-12-06 --current --local
-          if ! wait "${build_pid}"; then
-            cat "${build_log}" >&2
-            exit 1
-          fi
-          cat "${build_log}"
+          bun tools/choir-ingest/cli.ts publish fixtures --service "Advent 2" --date 2026-12-06 --current --local
 
       - name: Run Playwright smoke tests
         run: ./node_modules/.bin/playwright test

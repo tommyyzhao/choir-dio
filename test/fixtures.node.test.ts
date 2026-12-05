@@ -1,6 +1,6 @@
+import { describe, expect, it } from "bun:test";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { describe, expect, it } from "vitest";
 import type { SongScore } from "../src/shared/baml.js";
 import { bamlNode } from "../src/shared/baml-node.js";
 

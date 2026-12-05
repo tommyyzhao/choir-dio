@@ -1,9 +1,9 @@
 name: Setup Workspace
-description: Setup pnpm, Node.js, cached BAML toolchain, workspace deps, and generated BAML SDKs.
+description: Setup Bun, Node.js, cached BAML toolchain, workspace deps, and generated BAML SDKs.
 
 inputs:
   with-node:
-    description: Install pnpm, Node.js, and workspace dependencies
+    description: Install Bun, Node.js, and workspace dependencies
     required: false
     default: "true"
   baml-gen:
@@ -14,18 +14,26 @@ inputs:
 runs:
   using: composite
   steps:
-    - name: Setup pnpm
+    - name: Setup Bun
       if: inputs.with-node == 'true'
-      uses: pnpm/action-setup@v6
+      uses: oven-sh/setup-bun@v2
       with:
-        version: "11"
+        bun-version: "1.3.11"
+
+    - name: Cache Bun install cache
+      if: inputs.with-node == 'true'
+      uses: actions/cache@v6
+      with:
+        path: ~/.bun/install/cache
+        key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
+        restore-keys: |
+          bun-${{ runner.os }}-
 
     - name: Setup Node.js
       if: inputs.with-node == 'true'
       uses: actions/setup-node@v7
       with:
         node-version: "24"
-        cache: pnpm
 
     - name: Cache BAML toolchain
       uses: actions/cache@v6
@@ -68,7 +76,7 @@ runs:
           baml generate > "${baml_log}" 2>&1 &
           baml_pid=$!
         fi
-        pnpm install --frozen-lockfile --prefer-offline
+        bun install --frozen-lockfile
         if [[ -n "${baml_pid}" ]]; then
           if ! wait "${baml_pid}"; then
             cat "${baml_log}" >&2

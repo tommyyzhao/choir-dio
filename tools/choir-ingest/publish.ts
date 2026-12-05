@@ -30,7 +30,10 @@ export interface PublishOptions {
 }
 
 export interface PublishDeps {
-  fetchFn?: typeof fetch;
+  fetchFn?: (
+    input: Parameters<typeof fetch>[0],
+    init?: Parameters<typeof fetch>[1],
+  ) => Promise<Response>;
   runCommand?: CommandRunner;
   r2Bucket?: string;
   d1Binding?: string;

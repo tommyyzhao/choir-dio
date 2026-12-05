@@ -13,13 +13,14 @@
     "esModuleInterop": true,
     "skipLibCheck": true,
     "noEmit": true,
-    "types": ["node", "@cloudflare/workers-types"]
+    "types": ["node", "bun", "@cloudflare/workers-types"]
   },
   "include": [
     "src/**/*.ts",
     "src/**/*.tsx",
     "test/**/*.ts",
     "scripts/**/*.ts",
+    "deploy/**/*.ts",
     "tools/**/*.ts",
     "playwright.config.ts",
     "vite.config.ts",

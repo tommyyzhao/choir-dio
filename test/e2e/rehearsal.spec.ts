@@ -231,6 +231,10 @@ test.describe("choir-dio E2E rehearsal smoke", () => {
       await assertZeroHorizontalOverflow(page, `Home (${vp.name})`);
     }
     await page.setViewportSize({ width: 390, height: 844 });
+    // Let ResizeObserver settle onto the portrait 390x844 dimensions after the viewport loop.
+    await page.evaluate(
+      () => new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r()))),
+    );
 
     // Mobile scroll stability: single persistent aura layer never resizes on toolbar-sized height jitter,
     // and search input stays >=16px so iOS Safari never auto-zooms.

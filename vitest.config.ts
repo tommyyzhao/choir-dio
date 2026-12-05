@@ -5,13 +5,6 @@ export default defineConfig({
   test: {
     projects: [
       {
-        test: {
-          name: "node",
-          environment: "node",
-          include: ["test/**/*.node.test.ts", "src/**/*.node.test.ts"],
-        },
-      },
-      {
         plugins: [
           cloudflareTest({
             wrangler: { configPath: "./wrangler.jsonc" },

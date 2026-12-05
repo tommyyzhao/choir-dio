@@ -1,8 +1,8 @@
+import { describe, expect, it } from "bun:test";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { describe, expect, it } from "vitest";
 import { PartName, type SongScore } from "../../src/shared/baml.js";
-import { ClientSession } from "../../src/web/state/session.js";
+import { ClientSession, type FetchLike } from "../../src/web/state/session.js";
 
 function createMemoryStorage(): Storage {
   const map = new Map<string, string>();
@@ -39,7 +39,7 @@ describe("ClientSession persistence, offline recap, and account claim", () => {
 
   it("persists anon_client_id, preferred_part, and anonymous runs across reloads", async () => {
     const storage = createMemoryStorage();
-    const offlineFetch: typeof fetch = async () => {
+    const offlineFetch: FetchLike = async () => {
       throw new Error("offline");
     };
 
@@ -112,7 +112,7 @@ describe("ClientSession persistence, offline recap, and account claim", () => {
     const calls: { url: string; method: string; body?: unknown }[] = [];
     let authenticated = false;
 
-    const mockFetch: typeof fetch = async (input, init) => {
+    const mockFetch: FetchLike = async (input, init) => {
       const url = typeof input === "string" ? input : input.toString();
       const method = init?.method ?? "GET";
       const body = typeof init?.body === "string" ? JSON.parse(init.body) : undefined;

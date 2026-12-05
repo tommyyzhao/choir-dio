@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "bun:test";
 import { bamlNode } from "../../src/shared/baml-node.js";
 import { type AccompanimentReference, midiToHz } from "../../src/shared/player-contracts.js";
 import { WorkletPitchTracker } from "../../src/web/pitch/tracker.js";

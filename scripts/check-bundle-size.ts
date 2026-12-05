@@ -2,6 +2,13 @@ import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { extname, join, relative } from "node:path";
 import { gzipSync } from "node:zlib";
 
+function fastGzipSize(buf: Buffer): number {
+  if (typeof Bun !== "undefined" && typeof Bun.gzipSync === "function") {
+    return Bun.gzipSync(new Uint8Array(buf)).byteLength;
+  }
+  return gzipSync(buf).byteLength;
+}
+
 interface FileMeasurement {
   path: string;
   rawBytes: number;
@@ -56,7 +63,7 @@ function measureFiles(rootDir: string, paths: string[]): FileMeasurement[] {
     return {
       path: relative(rootDir, filePath),
       rawBytes: content.byteLength,
-      gzipBytes: gzipSync(content).byteLength,
+      gzipBytes: fastGzipSize(content),
     };
   });
 }
@@ -94,20 +101,26 @@ function printTable(rows: BudgetRow[]): void {
   }
 }
 
-function main(): void {
-  const args = new Set(process.argv.slice(2));
-  const clientOnly = args.has("--client-only");
-  const requireWorker = args.has("--require-worker");
+export interface BudgetCheckOptions {
+  clientOnly?: boolean;
+  requireWorker?: boolean;
+  rootDir?: string;
+}
+
+export function runBundleBudgetCheck(options: BudgetCheckOptions = {}): boolean {
+  const clientOnly = Boolean(options.clientOnly);
+  const requireWorker = Boolean(options.requireWorker);
+  const rootDir = options.rootDir ?? process.cwd();
 
   if (clientOnly && requireWorker) {
     console.error("Cannot pass both --client-only and --require-worker.");
-    process.exit(2);
+    return false;
   }
 
-  const clientDir = join(process.cwd(), "dist", "client");
+  const clientDir = join(rootDir, "dist", "client");
   if (!existsSync(clientDir)) {
-    console.error("Missing dist/client directory. Run `pnpm build` first.");
-    process.exit(1);
+    console.error("Missing dist/client directory. Run `bun run build` first.");
+    return false;
   }
 
   const clientFiles = collectFiles(clientDir);
@@ -122,7 +135,7 @@ function main(): void {
 
   if (jsMeasured.length === 0) {
     console.error("No built JS files found under dist/client.");
-    process.exit(1);
+    return false;
   }
 
   const mainJs = jsMeasured.reduce((largest, item) =>
@@ -131,7 +144,7 @@ function main(): void {
   const totalJsGzip = jsMeasured.reduce((sum, item) => sum + item.gzipBytes, 0);
   const totalCssGzip = cssMeasured.reduce((sum, item) => sum + item.gzipBytes, 0);
 
-  const samplesDir = join(process.cwd(), "public", "samples");
+  const samplesDir = join(rootDir, "public", "samples");
   const samplesExist = existsSync(samplesDir);
   const sampleFiles = samplesExist ? collectFiles(samplesDir) : [];
   const totalSamplesRaw = sampleFiles.reduce((sum, filePath) => sum + statSync(filePath).size, 0);
@@ -173,7 +186,7 @@ function main(): void {
     },
   ];
 
-  const dryRunDir = join(process.cwd(), ".wrangler", "dry-run");
+  const dryRunDir = join(rootDir, ".wrangler", "dry-run");
   if (clientOnly) {
     rows.push({
       label: "Worker bundle gzip (.wrangler/dry-run)",
@@ -214,9 +227,19 @@ function main(): void {
   const hasFailure = rows.some((row) => row.status === "FAIL");
   if (hasFailure) {
     console.error("\nBundle size budget check FAILED.");
-    process.exit(1);
+    return false;
   }
   console.log("\nAll checked bundle budgets passed.");
+  return true;
 }
 
-main();
+if (import.meta.main) {
+  const args = new Set(process.argv.slice(2));
+  const ok = runBundleBudgetCheck({
+    clientOnly: args.has("--client-only"),
+    requireWorker: args.has("--require-worker"),
+  });
+  if (!ok) {
+    process.exit(1);
+  }
+}

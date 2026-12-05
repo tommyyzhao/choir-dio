@@ -52,9 +52,14 @@ export interface StagePreferences {
   scaffoldMode: ScaffoldMode;
 }
 
+export type FetchLike = (
+  input: Parameters<typeof fetch>[0],
+  init?: Parameters<typeof fetch>[1],
+) => Promise<Response>;
+
 export interface ClientSessionOptions {
   storage?: Storage | null;
-  fetchFn?: typeof fetch;
+  fetchFn?: FetchLike;
   baseUrl?: string;
 }
 
@@ -268,7 +273,7 @@ export function buildEmptyPulse(
  */
 export class ClientSession {
   private readonly storage: Storage;
-  private readonly fetchFn: typeof fetch;
+  private readonly fetchFn: FetchLike;
   private readonly baseUrl: string;
   private readonly listeners = new Set<() => void>();
   private readonly songDetailCache = new Map<string, SongDetailResponse>();
