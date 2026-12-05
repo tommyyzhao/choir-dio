@@ -6,14 +6,10 @@ import {
   setActivePalette,
 } from "./palettes.js";
 
-export type DesignStyleId =
-  | "stained-sunlight"
-  | "stained-rose-window"
-  | "stained-clerestory"
-  | "cathedral-glass";
+export type DesignStyleId = "stained-sunlight" | "cathedral-glass";
 
 export type IconFamily = "critters";
-export type AuraMode = "sunlit-caustics" | "rose-window" | "clerestory-mist" | "stained-caustics";
+export type AuraMode = "sunlit-caustics" | "stained-caustics";
 
 export const CRITTER_NICKNAMES: Record<PartName, string> = {
   Soprano: "Lark",
@@ -64,13 +60,13 @@ export interface DesignStyleSpec {
   canvasTheme: StageCanvasTheme;
 }
 
-export const DEFAULT_LIGHT_STYLE_ID: DesignStyleId = "stained-sunlight";
+export const CANONICAL_LIGHT_STYLE_ID: DesignStyleId = "stained-sunlight";
 export const CANONICAL_DARK_STYLE_ID: DesignStyleId = "cathedral-glass";
+export const DEFAULT_LIGHT_STYLE_ID: DesignStyleId = CANONICAL_LIGHT_STYLE_ID;
 
 const STYLE_STORAGE_KEY = "choir_dio_design_style_id";
-const LIGHT_STYLE_STORAGE_KEY = "choir_dio_light_style_id";
 
-const BASE_LIGHT_CANVAS_THEME: StageCanvasTheme = {
+export const LIGHT_STAGE_CANVAS_THEME: StageCanvasTheme = {
   isDark: false,
   background: "#FBF8F3",
   linen: "#F2ECE3",
@@ -94,33 +90,6 @@ const BASE_LIGHT_CANVAS_THEME: StageCanvasTheme = {
   lyricHighlightBg: "rgba(190, 70, 104, 0.15)",
   labelHaloFill: "rgba(255, 253, 249, 0.94)",
   labelHaloBorder: "rgba(216, 202, 190, 0.85)",
-};
-
-const SUNLIT_CANVAS_THEME: StageCanvasTheme = BASE_LIGHT_CANVAS_THEME;
-export const LIGHT_STAGE_CANVAS_THEME: StageCanvasTheme = SUNLIT_CANVAS_THEME;
-
-const ROSE_WINDOW_CANVAS_THEME: StageCanvasTheme = {
-  ...BASE_LIGHT_CANVAS_THEME,
-  background: "#F9F7FC",
-  linen: "#EFEAF6",
-  border: "#DDD3E8",
-  gridFifth: "rgba(123, 63, 146, 0.20)",
-  gridTonic: "rgba(190, 70, 104, 0.28)",
-  nowLine: "rgba(123, 63, 146, 0.78)",
-  labelHaloFill: "rgba(255, 252, 255, 0.94)",
-  labelHaloBorder: "rgba(208, 194, 224, 0.85)",
-};
-
-const CLERESTORY_CANVAS_THEME: StageCanvasTheme = {
-  ...BASE_LIGHT_CANVAS_THEME,
-  background: "#F6F8FA",
-  linen: "#EBF0F4",
-  border: "#D5DFE8",
-  gridFifth: "rgba(15, 118, 123, 0.18)",
-  gridTonic: "rgba(42, 75, 141, 0.26)",
-  nowLine: "rgba(15, 118, 123, 0.76)",
-  labelHaloFill: "rgba(255, 255, 255, 0.94)",
-  labelHaloBorder: "rgba(202, 214, 226, 0.85)",
 };
 
 const CATHEDRAL_CANVAS_THEME: StageCanvasTheme = {
@@ -153,7 +122,7 @@ export const DESIGN_STYLES: readonly DesignStyleSpec[] = [
   {
     id: "stained-sunlight",
     name: "Sunlit Stained Glass",
-    tagline: "Morning nave · Warm alabaster · Prismatic sunbeams",
+    tagline: "Canonical light · Warm alabaster · Prismatic sunbeams",
     summary:
       "Warm sunlit stone washed in rose, teal, and honey-gold stained-glass light with frosted leaded cards.",
     tone: "light",
@@ -164,39 +133,7 @@ export const DESIGN_STYLES: readonly DesignStyleSpec[] = [
     themeColor: "#FBF8F3",
     partNicknames: CRITTER_NICKNAMES,
     palette: getVesperPalette("light"),
-    canvasTheme: SUNLIT_CANVAS_THEME,
-  },
-  {
-    id: "stained-rose-window",
-    name: "Rose Window Prism",
-    tagline: "Luminous opal · Concentric jewel halos · Amethyst lead",
-    summary:
-      "Airy opal glass framed by shimmering rose-window refractions and luminous jewel-tinted bevels.",
-    tone: "light",
-    iconFamily: "critters",
-    auraMode: "rose-window",
-    auraIntensity: 0.82,
-    backdropRgb: [249 / 255, 247 / 255, 252 / 255],
-    themeColor: "#F9F7FC",
-    partNicknames: CRITTER_NICKNAMES,
-    palette: getVesperPalette("light"),
-    canvasTheme: ROSE_WINDOW_CANVAS_THEME,
-  },
-  {
-    id: "stained-clerestory",
-    name: "Clerestory Mist",
-    tagline: "Whisper-quiet daylight · Dew limestone · Feathered haze",
-    summary:
-      "Ultra-soft high-key daylight caustics on cool cathedral stone for serene, distraction-free reading.",
-    tone: "light",
-    iconFamily: "critters",
-    auraMode: "clerestory-mist",
-    auraIntensity: 0.7,
-    backdropRgb: [246 / 255, 248 / 255, 250 / 255],
-    themeColor: "#F6F8FA",
-    partNicknames: CRITTER_NICKNAMES,
-    palette: getVesperPalette("light"),
-    canvasTheme: CLERESTORY_CANVAS_THEME,
+    canvasTheme: LIGHT_STAGE_CANVAS_THEME,
   },
   {
     id: "cathedral-glass",
@@ -218,18 +155,36 @@ export const DESIGN_STYLES: readonly DesignStyleSpec[] = [
 
 const LEGACY_STYLE_MIGRATIONS: Record<string, DesignStyleId> = {
   "dusk-echo": CANONICAL_DARK_STYLE_ID,
-  "vesper-aura": DEFAULT_LIGHT_STYLE_ID,
-  "kawaii-chime": DEFAULT_LIGHT_STYLE_ID,
-  "soft-enamel": DEFAULT_LIGHT_STYLE_ID,
+  "vesper-aura": CANONICAL_LIGHT_STYLE_ID,
+  "kawaii-chime": CANONICAL_LIGHT_STYLE_ID,
+  "soft-enamel": CANONICAL_LIGHT_STYLE_ID,
+  "stained-rose-window": CANONICAL_LIGHT_STYLE_ID,
+  "stained-clerestory": CANONICAL_LIGHT_STYLE_ID,
 };
 
-const DEFAULT_FALLBACK_STYLE = DESIGN_STYLES[0] as DesignStyleSpec;
-export const DEFAULT_DESIGN_STYLE: DesignStyleSpec = DEFAULT_FALLBACK_STYLE;
+const LIGHT_STYLE = DESIGN_STYLES[0] as DesignStyleSpec;
+const DARK_STYLE = DESIGN_STYLES[1] as DesignStyleSpec;
+export const DEFAULT_DESIGN_STYLE: DesignStyleSpec = LIGHT_STYLE;
 
 export function getDesignStyleById(id: string | null | undefined): DesignStyleSpec {
-  if (!id) return DEFAULT_DESIGN_STYLE;
+  if (!id) return resolveSystemDesignStyle();
   const normalized = LEGACY_STYLE_MIGRATIONS[id] ?? id;
-  return DESIGN_STYLES.find((s) => s.id === normalized) ?? DEFAULT_DESIGN_STYLE;
+  return DESIGN_STYLES.find((s) => s.id === normalized) ?? LIGHT_STYLE;
+}
+
+export function resolveSystemDesignStyle(): DesignStyleSpec {
+  try {
+    if (
+      typeof window !== "undefined" &&
+      typeof window.matchMedia === "function" &&
+      window.matchMedia("(prefers-color-scheme: dark)").matches
+    ) {
+      return DARK_STYLE;
+    }
+  } catch {
+    // Fallback cleanly to light mode in non-DOM test environments.
+  }
+  return LIGHT_STYLE;
 }
 
 function readStorage(key: string): string | null {
@@ -253,7 +208,15 @@ function writeStorage(key: string, value: string): void {
   }
 }
 
-let activeStyle: DesignStyleSpec = getDesignStyleById(readStorage(STYLE_STORAGE_KEY));
+function resolveInitialStyle(): DesignStyleSpec {
+  const stored = readStorage(STYLE_STORAGE_KEY);
+  if (stored) {
+    return getDesignStyleById(stored);
+  }
+  return resolveSystemDesignStyle();
+}
+
+let activeStyle: DesignStyleSpec = resolveInitialStyle();
 const styleListeners = new Set<(style: DesignStyleSpec) => void>();
 
 export function applyDesignStyleToDocument(style: DesignStyleSpec = activeStyle): void {
@@ -271,13 +234,8 @@ export function getActiveDesignStyle(): DesignStyleSpec {
   return activeStyle;
 }
 
-export function setActiveDesignStyle(id: DesignStyleId | string): DesignStyleSpec {
-  const next = getDesignStyleById(id);
+function commitActiveStyle(next: DesignStyleSpec): DesignStyleSpec {
   activeStyle = next;
-  writeStorage(STYLE_STORAGE_KEY, next.id);
-  if (next.tone === "light") {
-    writeStorage(LIGHT_STYLE_STORAGE_KEY, next.id);
-  }
   setActivePalette(next.palette.id);
   applyDesignStyleToDocument(next);
   for (const listener of styleListeners) {
@@ -286,14 +244,15 @@ export function setActiveDesignStyle(id: DesignStyleId | string): DesignStyleSpe
   return next;
 }
 
+export function setActiveDesignStyle(id: DesignStyleId | string): DesignStyleSpec {
+  const next = getDesignStyleById(id);
+  writeStorage(STYLE_STORAGE_KEY, next.id);
+  return commitActiveStyle(next);
+}
+
 export function toggleDesignTone(): DesignStyleSpec {
-  if (activeStyle.tone === "dark") {
-    const preferredLight = getDesignStyleById(readStorage(LIGHT_STYLE_STORAGE_KEY));
-    const targetId = preferredLight.tone === "light" ? preferredLight.id : DEFAULT_LIGHT_STYLE_ID;
-    return setActiveDesignStyle(targetId);
-  }
-  writeStorage(LIGHT_STYLE_STORAGE_KEY, activeStyle.id);
-  return setActiveDesignStyle(CANONICAL_DARK_STYLE_ID);
+  const nextId = activeStyle.tone === "dark" ? CANONICAL_LIGHT_STYLE_ID : CANONICAL_DARK_STYLE_ID;
+  return setActiveDesignStyle(nextId);
 }
 
 export function subscribeDesignStyle(listener: (style: DesignStyleSpec) => void): () => void {
@@ -301,4 +260,17 @@ export function subscribeDesignStyle(listener: (style: DesignStyleSpec) => void)
   return () => {
     styleListeners.delete(listener);
   };
+}
+
+// Track live OS theme changes automatically when the user has not explicitly overridden the theme.
+if (typeof window !== "undefined" && typeof window.matchMedia === "function") {
+  try {
+    const colorSchemeMq = window.matchMedia("(prefers-color-scheme: dark)");
+    colorSchemeMq.addEventListener?.("change", (event) => {
+      if (readStorage(STYLE_STORAGE_KEY)) return;
+      commitActiveStyle(event.matches ? DARK_STYLE : LIGHT_STYLE);
+    });
+  } catch {
+    // Ignore media-query listener failures in constrained environments.
+  }
 }

@@ -333,9 +333,7 @@ export function computeDiatonicGrid(
     if (!pcs.includes(pc)) continue;
     const role: DiatonicGridLine["role"] = pc === tonicPc ? "do" : pc === fifthPc ? "sol" : "scale";
     const noteName = MIDI_LABELS[midi] ?? midiToNoteName(midi);
-    const label =
-      role === "do" ? `Do · ${noteName}` : role === "sol" ? `Sol · ${noteName}` : noteName;
-    lines.push({ midi, pitchClass: pc, role, label });
+    lines.push({ midi, pitchClass: pc, role, label: noteName });
   }
   return lines;
 }
@@ -595,19 +593,9 @@ export class PitchRollRenderer {
   private scrubPreviewBeat = 0;
   private lastRenderedBeat = 0;
 
-  // Pre-allocated text & width caches for zero-GC label rendering
-  private tonicDoLabels: string[] = Array.from(
-    { length: 128 },
-    (_, m) => `Do · ${MIDI_LABELS[m] ?? ""}`,
-  );
-  private fifthSolLabels: string[] = Array.from(
-    { length: 128 },
-    (_, m) => `Sol · ${MIDI_LABELS[m] ?? ""}`,
-  );
-  private readonly tonicDoWidths = new Float32Array(128);
-  private readonly fifthSolWidths = new Float32Array(128);
+  // Pre-allocated width caches for zero-GC pure note-name label rendering
+  private readonly noteLabelWidths = new Float32Array(128);
   private readonly measureLabelWidths = new Float32Array(512);
-  private lastTonicPc = -1;
 
   constructor(canvas: CanvasElementLike, options: PitchRollRendererOptions = {}) {
     const ctx = canvas.getContext("2d");
@@ -633,15 +621,6 @@ export class PitchRollRenderer {
         const pc = pcs[i];
         if (pc !== undefined && pc >= 0 && pc < 12) {
           this.diatonicPcMask[pc] = 1;
-        }
-      }
-      if (score.key_tonic_pc !== this.lastTonicPc) {
-        this.lastTonicPc = score.key_tonic_pc;
-        for (let m = 0; m < 128; m++) {
-          this.tonicDoLabels[m] = `Do · ${MIDI_LABELS[m] ?? ""}`;
-          this.fifthSolLabels[m] = `Sol · ${MIDI_LABELS[m] ?? ""}`;
-          this.tonicDoWidths[m] = 0;
-          this.fifthSolWidths[m] = 0;
         }
       }
     }
@@ -1224,7 +1203,7 @@ export class PitchRollRenderer {
       ctx.fillText(label, x + 6, stageTop + 8.5);
     }
 
-    // Left-edge Do/Sol solfège labels with subtle frosted pill halo
+    // Left-edge pure note-name pills on tonic & fifth anchor lines (zero solfège)
     const minLabelY = stageTop + 22;
     const maxLabelY = stageBottom - 9;
     for (let i = 0; i < this.gridCount; i++) {
@@ -1233,15 +1212,13 @@ export class PitchRollRenderer {
       const midi = this.gridMidis[i] ?? 60;
       const y = this.midiToScreenY(midi, stageTop, stageBottom, minMidi, maxMidi);
       const labelY = Math.max(minLabelY, Math.min(maxLabelY, y - 7));
-      const label =
-        role === 1 ? (this.tonicDoLabels[midi] ?? "") : (this.fifthSolLabels[midi] ?? "");
+      const label = MIDI_LABELS[midi] ?? "";
       if (!label) continue;
 
-      const widths = role === 1 ? this.tonicDoWidths : this.fifthSolWidths;
-      let textW = widths[midi] ?? 0;
+      let textW = this.noteLabelWidths[midi] ?? 0;
       if (textW <= 0) {
         textW = ctx.measureText(label).width;
-        widths[midi] = textW;
+        this.noteLabelWidths[midi] = textW;
       }
 
       drawRoundedBar(ctx, 4, labelY - 6.5, textW + 8, 13, 4);

@@ -113,9 +113,10 @@ describe("PitchRollRenderer math & rendering", () => {
     const doLine = lines.find((l) => l.midi === 64);
     const solLine = lines.find((l) => l.midi === 59);
     expect(doLine?.role).toBe("do");
-    expect(doLine?.label).toContain("Do");
+    expect(doLine?.label).toBe("E4");
     expect(solLine?.role).toBe("sol");
-    expect(solLine?.label).toContain("Sol");
+    expect(solLine?.label).toBe("B3");
+    expect(lines.some((l) => l.label.includes("Do") || l.label.includes("Sol"))).toBe(false);
   });
 
   it("offsets measure barlines cleanly by pickup_beats", () => {
@@ -203,7 +204,8 @@ describe("PitchRollRenderer math & rendering", () => {
     expect(counts.lineStrokes).toBeGreaterThan(10);
     expect(counts.fills).toBeGreaterThan(5);
     expect(counts.fillTexts.some((t) => t.includes("man-"))).toBe(true);
-    expect(counts.fillTexts.some((t) => t.startsWith("Do ·") || t.startsWith("Sol ·"))).toBe(true);
+    expect(counts.fillTexts.some((t) => t === "E3" || t === "B3" || t === "E4")).toBe(true);
+    expect(counts.fillTexts.some((t) => t.startsWith("Do") || t.startsWith("Sol"))).toBe(false);
 
     // Consecutive frame on the same score incurs zero measureText calls (cached Float32Array widths)
     const measuresBeforeSteadyFrame = counts.measureCalls;

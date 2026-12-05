@@ -78,7 +78,11 @@ describe("Vector SVG Sheet Music Engraver", () => {
     const notes = withLyrics.systems.flatMap((s) => s.notes);
     expect(notes.some((n) => n.part === PartName.Tenor && n.isMyPart)).toBe(true);
     expect(notes.some((n) => n.part === PartName.Soprano && !n.isMyPart)).toBe(true);
-    expect(withLyrics.systems.some((s) => s.lyrics.length > 0)).toBe(true);
+    const allLyrics = withLyrics.systems.flatMap((s) => s.lyrics);
+    expect(allLyrics.length).toBeGreaterThan(0);
+    // All verses are visualized together with only the active verse bolded
+    expect(allLyrics.some((l) => l.verseNumber === 1 && !l.isActiveVerse)).toBe(true);
+    expect(allLyrics.some((l) => l.verseNumber === 2 && l.isActiveVerse)).toBe(true);
 
     const suppressedScore: SongScore = { ...tallis, lyrics_enabled: false };
     const noLyrics = engraveSheetMusic(suppressedScore, {

@@ -14,9 +14,15 @@ export interface NearestSampleMatch {
 export type SampleBankFetchLike = (input: string) => Promise<Response>;
 
 const TIMBRE_BASE_GAIN: Record<TimbreId, number> = {
-  piano: 0.9,
+  piano: 0.94,
   pad: 0.72,
 };
+
+/** Maps MIDI pitch (C2..C6) gently across the stereo piano soundstage (-0.22 left .. +0.22 right). */
+function pianoRegisterPan(midi: number): number {
+  const norm = Math.max(0, Math.min(1, (midi - 36) / 48));
+  return (norm * 2 - 1) * 0.22;
+}
 
 function resolveSampleAssetUrl(entryUrl: string, timbre: TimbreId, sampleBaseUrl: string): string {
   const cleanBase = sampleBaseUrl.replace(/\/+$/, "");
@@ -234,6 +240,7 @@ function scheduleSampledVoice(
     context,
     destination,
     timbre,
+    midi,
     startTimeSec,
     durationSec,
     gain,
@@ -248,10 +255,13 @@ function scheduleSampledVoice(
 
   const env = context.createGain();
   const baseGain = gain * TIMBRE_BASE_GAIN[timbre];
-  const attackSec = timbre === "piano" ? 0.004 : 0.06;
-  const releaseSec = timbre === "piano" ? 0.14 : 0.18;
+  // Real Salamander C5 recordings already carry authentic acoustic hammer attack & string decay.
+  // Keep attack razor-clean (2ms anti-click) and hold unity through noteEnd so we never double-decay
+  // or create a gain jump at release; then apply a realistic felt-damper release tail.
+  const attackSec = timbre === "piano" ? 0.0025 : 0.055;
+  const releaseSec = timbre === "piano" ? 0.22 : 0.2;
   const noteEnd = startTimeSec + durationSec;
-  const stopSec = noteEnd + releaseSec + 0.03;
+  const stopSec = noteEnd + releaseSec + 0.035;
 
   // Guard against exceeding sample duration at sped-up playback rates by looping sustain on pads.
   const bufferPlayableSec = buffer.duration / Math.max(0.25, playbackRate);
@@ -263,16 +273,20 @@ function scheduleSampledVoice(
 
   env.gain.setValueAtTime(0.0001, startTimeSec);
   env.gain.linearRampToValueAtTime(baseGain, startTimeSec + attackSec);
-  if (timbre === "piano") {
-    // Piano naturally decays slightly across sustained notes while holding presence.
-    const sustainLevel = Math.max(baseGain * 0.48, 0.001);
-    env.gain.setTargetAtTime(sustainLevel, startTimeSec + attackSec, Math.max(0.45, durationSec));
-  }
-  env.gain.setValueAtTime(baseGain * (timbre === "piano" ? 0.65 : 1.0), noteEnd);
+  env.gain.setValueAtTime(baseGain, Math.max(startTimeSec + attackSec, noteEnd));
   env.gain.exponentialRampToValueAtTime(0.0001, noteEnd + releaseSec);
 
-  source.connect(env);
-  env.connect(destination);
+  let panner: StereoPannerNode | null = null;
+  if (timbre === "piano" && typeof context.createStereoPanner === "function") {
+    panner = context.createStereoPanner();
+    panner.pan.setValueAtTime(pianoRegisterPan(midi), startTimeSec);
+    source.connect(env);
+    env.connect(panner);
+    panner.connect(destination);
+  } else {
+    source.connect(env);
+    env.connect(destination);
+  }
 
   let stopped = false;
   const cleanup = () => {
@@ -282,8 +296,8 @@ function scheduleSampledVoice(
       const now = context.currentTime;
       env.gain.cancelScheduledValues(now);
       env.gain.setValueAtTime(Math.max(env.gain.value, 0.0001), now);
-      env.gain.exponentialRampToValueAtTime(0.0001, now + 0.018);
-      source.stop(now + 0.025);
+      env.gain.exponentialRampToValueAtTime(0.0001, now + 0.022);
+      source.stop(now + 0.03);
     } catch {
       // Node may already have stopped.
     }
@@ -292,6 +306,7 @@ function scheduleSampledVoice(
     stopped = true;
     source.disconnect();
     env.disconnect();
+    panner?.disconnect();
   };
   registerStopHandle(cleanup);
 

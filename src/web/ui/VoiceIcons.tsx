@@ -15,119 +15,190 @@ export interface VoiceIconProps {
 function renderCritter(part: PartName): ComponentChildren {
   switch (part) {
     case "Soprano":
-      // Chubby songbird Lark + floating note spark
+      // Expressive Singing Lark: bold crown crest, open singing beak, swept tail & arched wing
       return (
         <>
+          {/* Tail feathers fanning left */}
+          <path d="M2.2 18.2L9.2 19.6L3.4 23.4L8.6 22.4Z" fill="currentColor" opacity="0.88" />
+          {/* Crown feather crest */}
           <path
-            d="M7 17.5C5.5 14 7.5 9.2 12 8.2C11.2 6.8 12.6 5.4 14 6.5C15.5 7.5 18 8.8 19.6 11.4C21.2 14 20.5 19 17.2 21C13.6 23.2 8.2 21.8 7 17.5Z"
+            d="M12.2 9.4C12.8 4.6 16.4 2.4 19.6 4.4C17.6 5.6 17.5 7.4 18.6 8.6Z"
             fill="currentColor"
           />
+          {/* Plump songbird head + body */}
           <path
-            d="M19.8 11.8L23 11.3L20.3 13.7Z"
+            d="M7.6 20.6C6.4 15.8 9.2 10.6 14.4 9.2C18.6 8.1 22.8 10.6 23.6 14.8C24.5 19.6 21.8 25.4 16.4 26.8C11.8 28 8.6 24.8 7.6 20.6Z"
             fill="currentColor"
-            opacity="0.88"
-            stroke-linejoin="round"
           />
-          <path d="M5 13.5L7.6 15.2L4.6 16.5Z" fill="currentColor" opacity="0.82" />
+          {/* Open joyful singing beak */}
+          <path d="M22.8 12.2L29.2 10.2L23.5 14.2Z" fill="currentColor" />
+          <path d="M23.3 14.4L28.2 15.6L22.6 16.4Z" fill="currentColor" opacity="0.85" />
+          {/* Sculpted arched wing highlight */}
           <path
-            d="M10.2 15.5C10.8 13.5 13.8 13.2 15.2 15.2C14.2 18 11 18.2 10.2 15.5Z"
+            d="M10.8 19.2C11.8 15.6 16.4 15.2 18.8 18.2C17.4 22.4 12.4 22.8 10.8 19.2Z"
             fill="var(--critter-shine, #FFFFFF)"
-            opacity="0.34"
+            opacity="0.46"
           />
-          <circle cx="16.4" cy="11.6" r="1.2" fill="var(--critter-eye, #1E2233)" />
-          <circle cx="16.8" cy="11.2" r="0.4" fill="var(--critter-shine, #FFFFFF)" />
-          <ellipse cx="15.3" cy="13.5" rx="1.35" ry="0.85" fill="#FDA4AF" opacity="0.72" />
+          {/* Bright eye + catchlight + warm rosy cheek */}
+          <circle cx="19.2" cy="13.2" r="1.75" fill="var(--critter-eye, #1E2233)" />
+          <circle cx="19.8" cy="12.6" r="0.62" fill="var(--critter-shine, #FFFFFF)" />
+          <ellipse cx="17.8" cy="15.8" rx="1.7" ry="1.05" fill="#FDA4AF" opacity="0.78" />
+          {/* Tiny floating eighth-note spark */}
           <path
-            d="M21.2 7.5V4.4L23.8 3.9"
+            d="M27.4 7.6V3.6L30.2 2.9"
             stroke="currentColor"
+            stroke-width="1.5"
+            stroke-linecap="round"
+            fill="none"
+          />
+          <circle cx="26.3" cy="8.1" r="1.35" fill="currentColor" />
+        </>
+      );
+
+    case "Alto":
+      // Serene Peace Dove: lifted feathered wing, fanned wedge tail, curved breast & olive sprig
+      return (
+        <>
+          {/* Raised graceful back wing with scalloped feather contour */}
+          <path
+            d="M13.6 14.4C10.2 9.4 6.2 6.4 4.2 7.8C3.2 8.6 4.4 11.4 6.6 13.4C4.8 13.8 5.2 15.8 7.8 16.8Z"
+            fill="currentColor"
+            opacity="0.86"
+          />
+          {/* Classic fanned wedge tail */}
+          <path d="M2.6 22.2L9.8 19.2L9.2 24.4L3.8 25.4Z" fill="currentColor" opacity="0.82" />
+          {/* Sculpted swan-curved dove body & proud chest */}
+          <path
+            d="M8.6 21.8C8.4 17.6 11.4 13.4 15.4 11.2C17.2 8.2 20.6 7.4 23.2 9.4C25.2 11 25.4 14.2 23.8 16.8C23.8 21.8 19.8 26.6 14 26.8C10.8 26.9 8.7 24.6 8.6 21.8Z"
+            fill="currentColor"
+          />
+          {/* Soft folded inner wing highlight */}
+          <path
+            d="M11.6 19.6C13 15.8 17.8 15.4 19.6 19C17.8 22.8 13 23 11.6 19.6Z"
+            fill="var(--critter-shine, #FFFFFF)"
+            opacity="0.48"
+          />
+          {/* Dainty beak */}
+          <path d="M24.2 11.6L27.8 12.6L24.1 13.9Z" fill="currentColor" />
+          {/* Iconic tiny olive leaf sprig held in beak */}
+          <path
+            d="M26.8 13.1C28.4 14.4 29.4 16.2 29.8 17.8"
+            stroke="currentColor"
+            stroke-width="1.2"
+            stroke-linecap="round"
+            fill="none"
+            opacity="0.85"
+          />
+          <ellipse
+            cx="28.6"
+            cy="15.2"
+            rx="1.8"
+            ry="1"
+            transform="rotate(-28 28.6 15.2)"
+            fill="currentColor"
+            opacity="0.82"
+          />
+          {/* Serene smiling closed eye + cheek */}
+          <path
+            d="M19.8 11.6C20.5 10.6 22 10.6 22.7 11.6"
+            stroke="var(--critter-eye, #1E2233)"
+            stroke-width="1.65"
+            stroke-linecap="round"
+            fill="none"
+          />
+          <ellipse cx="21.4" cy="14" rx="1.6" ry="1" fill="#FDA4AF" opacity="0.74" />
+        </>
+      );
+
+    case "Tenor":
+      // Unmistakable Clever Fox: tall pointed ears, flared cheek tufts, crisp muzzle mask & nose tip
+      return (
+        <>
+          {/* Tall iconic pointed triangular fox ears */}
+          <path d="M5.6 14.2L4.2 3.2L13.2 8.8Z" fill="currentColor" stroke-linejoin="round" />
+          <path d="M26.4 14.2L27.8 3.2L18.8 8.8Z" fill="currentColor" stroke-linejoin="round" />
+          {/* Bright inner ear triangles */}
+          <path
+            d="M7.1 12.2L6.2 6.2L11.2 9.4Z"
+            fill="var(--critter-shine, #FFFFFF)"
+            opacity="0.52"
+          />
+          <path
+            d="M24.9 12.2L25.8 6.2L20.8 9.4Z"
+            fill="var(--critter-shine, #FFFFFF)"
+            opacity="0.52"
+          />
+          {/* Wide diamond fox head with unmistakable pointed cheek ruffs & tapering snout */}
+          <path
+            d="M16 8.2C20.4 8.2 24.4 10.4 26.2 14L29 17.6L25.6 20.4C23.8 24.2 19.6 27.6 16 28.2C12.4 27.6 8.2 24.2 6.4 20.4L3 17.6L5.8 14C7.6 10.4 11.6 8.2 16 8.2Z"
+            fill="currentColor"
+          />
+          {/* Signature white fox cheek-ruff & snout mask */}
+          <path
+            d="M4.6 17.8C7.6 16.4 11.4 17.6 16 21.2C20.6 17.6 24.4 16.4 27.4 17.8L25.2 20.6C23.4 24.1 19.5 27.3 16 27.9C12.5 27.3 8.6 24.1 6.8 20.6Z"
+            fill="var(--critter-shine, #FFFFFF)"
+            opacity="0.62"
+          />
+          {/* Expressive alert eyes + catchlights */}
+          <circle cx="11.6" cy="15.8" r="1.65" fill="var(--critter-eye, #1E2233)" />
+          <circle cx="20.4" cy="15.8" r="1.65" fill="var(--critter-eye, #1E2233)" />
+          <circle cx="12.1" cy="15.2" r="0.55" fill="var(--critter-shine, #FFFFFF)" />
+          <circle cx="20.9" cy="15.2" r="0.55" fill="var(--critter-shine, #FFFFFF)" />
+          {/* Prominent pointed nose right at tip */}
+          <ellipse cx="16" cy="23.2" rx="2.35" ry="1.7" fill="var(--critter-eye, #1E2233)" />
+          <ellipse cx="9.2" cy="18.6" rx="1.6" ry="0.95" fill="#FDA4AF" opacity="0.68" />
+          <ellipse cx="22.8" cy="18.6" rx="1.6" ry="0.95" fill="#FDA4AF" opacity="0.68" />
+        </>
+      );
+
+    case "Bass":
+      // Cozy Warm Bear: big round ears, oversized snout, wide nose, warm smile & choir bow tie
+      return (
+        <>
+          {/* Big iconic round bear ears */}
+          <circle cx="7.4" cy="8.2" r="4.5" fill="currentColor" />
+          <circle cx="24.6" cy="8.2" r="4.5" fill="currentColor" />
+          <circle cx="7.4" cy="8.2" r="2.2" fill="var(--critter-shine, #FFFFFF)" opacity="0.48" />
+          <circle cx="24.6" cy="8.2" r="2.2" fill="var(--critter-shine, #FFFFFF)" opacity="0.48" />
+          {/* Broad cozy rounded bear head */}
+          <ellipse cx="16" cy="16.4" rx="11.4" ry="10.2" fill="currentColor" />
+          {/* Oversized lighter bear muzzle */}
+          <ellipse
+            cx="16"
+            cy="19.6"
+            rx="5.6"
+            ry="4.3"
+            fill="var(--critter-shine, #FFFFFF)"
+            opacity="0.6"
+          />
+          {/* Friendly round bear eyes + catchlights */}
+          <circle cx="11.2" cy="14" r="1.65" fill="var(--critter-eye, #1E2233)" />
+          <circle cx="20.8" cy="14" r="1.65" fill="var(--critter-eye, #1E2233)" />
+          <circle cx="11.7" cy="13.4" r="0.55" fill="var(--critter-shine, #FFFFFF)" />
+          <circle cx="21.3" cy="13.4" r="0.55" fill="var(--critter-shine, #FFFFFF)" />
+          {/* Bold wide bear nose + gentle smile */}
+          <ellipse cx="16" cy="18.2" rx="2.55" ry="1.7" fill="var(--critter-eye, #1E2233)" />
+          <path
+            d="M16 19.7V21.1M13.6 21.1C14.5 22.3 17.5 22.3 18.4 21.1"
+            stroke="var(--critter-eye, #1E2233)"
             stroke-width="1.35"
             stroke-linecap="round"
             fill="none"
           />
-          <circle cx="20.4" cy="7.9" r="1.1" fill="currentColor" />
-        </>
-      );
-    case "Alto":
-      // Serene plump Dove with closed smiling eye & gentle wing
-      return (
-        <>
+          {/* Neat choir bow tie */}
           <path
-            d="M5.2 17.8C6.6 17 7.6 15.4 8.2 13.2C9.1 9.5 12.6 7.5 16.2 8.5C19.6 9.4 21.4 13 20.6 16.8C19.6 20.8 14.5 22.8 9.8 21.6C7.2 20.9 4.5 19.3 5.2 17.8Z"
+            d="M11.6 26.8L16 25.3L20.4 26.8L19.8 29.4L16 27.9L12.2 29.4Z"
             fill="currentColor"
+            opacity="0.92"
           />
-          <path
-            d="M10.5 14.6C12 11.4 15.8 11.6 16.4 14.8C14.8 17.2 11.6 17.2 10.5 14.6Z"
-            fill="var(--critter-shine, #FFFFFF)"
-            opacity="0.38"
-          />
-          <path d="M20.4 12.6L23 13.4L20.2 14.5Z" fill="currentColor" opacity="0.88" />
-          <path
-            d="M15.8 11.5C16.3 10.8 17.4 10.8 17.9 11.5"
-            stroke="var(--critter-eye, #1E2233)"
-            stroke-width="1.3"
-            stroke-linecap="round"
-            fill="none"
-          />
-          <ellipse cx="17.2" cy="13.4" rx="1.3" ry="0.85" fill="#FDA4AF" opacity="0.7" />
-        </>
-      );
-    case "Tenor":
-      // Friendly rounded Fox with perked ears & cream muzzle
-      return (
-        <>
-          <path d="M7.2 11.5L6.5 5.3L11.8 8.3Z" fill="currentColor" stroke-linejoin="round" />
-          <path d="M20.8 11.5L21.5 5.3L16.2 8.3Z" fill="currentColor" stroke-linejoin="round" />
-          <path d="M8.1 10.2L7.7 7L10.6 8.8Z" fill="var(--critter-shine, #FFFFFF)" opacity="0.4" />
-          <path
-            d="M19.9 10.2L20.3 7L17.4 8.8Z"
-            fill="var(--critter-shine, #FFFFFF)"
-            opacity="0.4"
-          />
-          <ellipse cx="14" cy="15.2" rx="8.2" ry="6.7" fill="currentColor" />
-          <path
-            d="M7.4 16.8C9.2 15.2 11.8 16.2 14 18.2C16.2 16.2 18.8 15.2 20.6 16.8C19.2 20.3 16.5 21.9 14 21.9C11.5 21.9 8.8 20.3 7.4 16.8Z"
-            fill="var(--critter-shine, #FFFFFF)"
-            opacity="0.52"
-          />
-          <circle cx="10.8" cy="13.8" r="1.15" fill="var(--critter-eye, #1E2233)" />
-          <circle cx="17.2" cy="13.8" r="1.15" fill="var(--critter-eye, #1E2233)" />
-          <circle cx="14" cy="16.6" r="1.25" fill="var(--critter-eye, #1E2233)" />
-          <ellipse cx="9.2" cy="15.7" rx="1.25" ry="0.8" fill="#FDA4AF" opacity="0.65" />
-          <ellipse cx="18.8" cy="15.7" rx="1.25" ry="0.8" fill="#FDA4AF" opacity="0.65" />
-        </>
-      );
-    case "Bass":
-      // Cozy Teddy Bear with round ears & bow tie
-      return (
-        <>
-          <circle cx="7.6" cy="9.2" r="3.2" fill="currentColor" />
-          <circle cx="20.4" cy="9.2" r="3.2" fill="currentColor" />
-          <circle cx="7.6" cy="9.2" r="1.6" fill="var(--critter-shine, #FFFFFF)" opacity="0.35" />
-          <circle cx="20.4" cy="9.2" r="1.6" fill="var(--critter-shine, #FFFFFF)" opacity="0.35" />
-          <circle cx="14" cy="15.2" r="7.5" fill="currentColor" />
-          <ellipse
-            cx="14"
-            cy="17.2"
-            rx="3.4"
-            ry="2.5"
-            fill="var(--critter-shine, #FFFFFF)"
-            opacity="0.46"
-          />
-          <circle cx="10.9" cy="13.6" r="1.15" fill="var(--critter-eye, #1E2233)" />
-          <circle cx="17.1" cy="13.6" r="1.15" fill="var(--critter-eye, #1E2233)" />
-          <ellipse cx="14" cy="16.4" rx="1.25" ry="0.88" fill="var(--critter-eye, #1E2233)" />
-          <path
-            d="M11 22.8L14 21.5L17 22.8L16.5 24.4L14 23.2L11.5 24.4Z"
-            fill="currentColor"
-            opacity="0.88"
-          />
+          <circle cx="16" cy="27.2" r="1.15" fill="var(--critter-shine, #FFFFFF)" opacity="0.72" />
         </>
       );
   }
 }
 
 export function VoiceIcon(props: VoiceIconProps) {
-  const size = props.size ?? 22;
+  const size = props.size ?? 26;
   const mood = props.mood ?? "idle";
   const moodClass = mood !== "idle" ? `voice-icon-${mood}` : "";
 
@@ -135,7 +206,7 @@ export function VoiceIcon(props: VoiceIconProps) {
     <svg
       width={size}
       height={size}
-      viewBox="0 0 28 28"
+      viewBox="0 0 32 32"
       aria-hidden="true"
       class={`voice-icon ${moodClass} ${props.class ?? ""}`.trim()}
     >
@@ -213,21 +284,45 @@ export function IconBack(props: UiIconProps) {
   );
 }
 
-export function IconSparkles(props: UiIconProps) {
+export function IconChevronDown(props: UiIconProps) {
   const s = props.size ?? 16;
   return (
     <svg
       width={s}
       height={s}
       viewBox="0 0 20 20"
-      fill="currentColor"
+      fill="none"
       aria-hidden="true"
       class={props.class}
     >
-      <path d="M9.5 2.5L11 7L15.5 8.5L11 10L9.5 14.5L8 10L3.5 8.5L8 7Z" />
       <path
-        d="M15.8 11.5L16.5 13.5L18.5 14.2L16.5 14.9L15.8 16.9L15.1 14.9L13.1 14.2L15.1 13.5Z"
-        opacity="0.82"
+        d="M5.5 7.75L10 12.25L14.5 7.75"
+        stroke="currentColor"
+        stroke-width="1.9"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+      />
+    </svg>
+  );
+}
+
+export function IconSearch(props: UiIconProps) {
+  const s = props.size ?? 16;
+  return (
+    <svg
+      width={s}
+      height={s}
+      viewBox="0 0 20 20"
+      fill="none"
+      aria-hidden="true"
+      class={props.class}
+    >
+      <circle cx="9" cy="9" r="5.2" stroke="currentColor" stroke-width="1.8" />
+      <path
+        d="M13.1 13.1L16.6 16.6"
+        stroke="currentColor"
+        stroke-width="1.9"
+        stroke-linecap="round"
       />
     </svg>
   );
@@ -252,7 +347,7 @@ export function IconSettings(props: UiIconProps) {
 }
 
 export function IconPlay(props: UiIconProps) {
-  const s = props.size ?? 15;
+  const s = props.size ?? 16;
   return (
     <svg
       width={s}
@@ -268,7 +363,7 @@ export function IconPlay(props: UiIconProps) {
 }
 
 export function IconPause(props: UiIconProps) {
-  const s = props.size ?? 15;
+  const s = props.size ?? 16;
   return (
     <svg
       width={s}
@@ -301,32 +396,39 @@ export function IconRestart(props: UiIconProps) {
   );
 }
 
-export function IconNote(props: UiIconProps) {
-  const s = props.size ?? 15;
+/** Unmistakable tuning fork icon representing "Hear starting pitch" reference tone. */
+export function IconTuningFork(props: UiIconProps) {
+  const s = props.size ?? 16;
   return (
     <svg
       width={s}
       height={s}
       viewBox="0 0 20 20"
-      fill="currentColor"
+      fill="none"
       aria-hidden="true"
       class={props.class}
     >
-      <ellipse cx="7.6" cy="14.8" rx="3" ry="2.3" transform="rotate(-18 7.6 14.8)" />
       <path
-        d="M10.1 14.2V4.6L15.4 6.2"
-        fill="none"
+        d="M7.2 3.2V8.8C7.2 10.5 8.4 11.7 10 11.7C11.6 11.7 12.8 10.5 12.8 8.8V3.2M10 11.7V16.8"
         stroke="currentColor"
-        stroke-width="2"
+        stroke-width="1.85"
         stroke-linecap="round"
         stroke-linejoin="round"
+      />
+      <circle cx="10" cy="17.1" r="1.2" fill="currentColor" />
+      <path
+        d="M4.2 5.4C3.5 6.3 3.5 7.7 4.2 8.6M15.8 5.4C16.5 6.3 16.5 7.7 15.8 8.6"
+        stroke="currentColor"
+        stroke-width="1.35"
+        stroke-linecap="round"
+        opacity="0.7"
       />
     </svg>
   );
 }
 
 export function IconLoop(props: UiIconProps) {
-  const s = props.size ?? 15;
+  const s = props.size ?? 16;
   return (
     <svg
       width={s}
@@ -354,7 +456,7 @@ export function IconLoop(props: UiIconProps) {
   );
 }
 
-export function IconVoices(props: UiIconProps) {
+export function IconMic(props: UiIconProps) {
   const s = props.size ?? 16;
   return (
     <svg
@@ -365,21 +467,121 @@ export function IconVoices(props: UiIconProps) {
       aria-hidden="true"
       class={props.class}
     >
-      <circle cx="7.2" cy="7.4" r="2.3" fill="currentColor" opacity="0.88" />
-      <circle cx="12.8" cy="7.4" r="2.3" fill="currentColor" opacity="0.62" />
-      <path
-        d="M3.4 15.2C3.8 12.6 5.4 11.4 7.2 11.4C9 11.4 10.6 12.6 11 15.2"
+      <rect
+        x="7.4"
+        y="3.2"
+        width="5.2"
+        height="8.4"
+        rx="2.6"
         stroke="currentColor"
-        stroke-width="1.8"
-        stroke-linecap="round"
+        stroke-width="1.75"
       />
       <path
-        d="M10.8 14.8C11.3 12.7 12.2 11.6 13.6 11.6C15 11.6 16.1 12.8 16.5 14.8"
+        d="M5 9.8C5 12.6 7.2 14.6 10 14.6C12.8 14.6 15 12.6 15 9.8M10 14.6V17.2M7.6 17.2H12.4"
+        stroke="currentColor"
+        stroke-width="1.75"
+        stroke-linecap="round"
+      />
+    </svg>
+  );
+}
+
+export function IconSplitView(props: UiIconProps) {
+  const s = props.size ?? 15;
+  return (
+    <svg
+      width={s}
+      height={s}
+      viewBox="0 0 20 20"
+      fill="none"
+      aria-hidden="true"
+      class={props.class}
+    >
+      <rect
+        x="3"
+        y="3.5"
+        width="14"
+        height="13"
+        rx="2.4"
+        stroke="currentColor"
+        stroke-width="1.7"
+      />
+      <path d="M10 3.8V16.2" stroke="currentColor" stroke-width="1.6" />
+    </svg>
+  );
+}
+
+export function IconSheetMusic(props: UiIconProps) {
+  const s = props.size ?? 15;
+  return (
+    <svg
+      width={s}
+      height={s}
+      viewBox="0 0 20 20"
+      fill="none"
+      aria-hidden="true"
+      class={props.class}
+    >
+      <path
+        d="M3.2 5.5H16.8M3.2 9.5H16.8M3.2 13.5H11"
+        stroke="currentColor"
+        stroke-width="1.4"
+        stroke-linecap="round"
+        opacity="0.72"
+      />
+      <circle cx="13.8" cy="14.2" r="2.1" fill="currentColor" />
+      <path d="M15.5 14V6.2" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" />
+    </svg>
+  );
+}
+
+export function IconPitchWave(props: UiIconProps) {
+  const s = props.size ?? 15;
+  return (
+    <svg
+      width={s}
+      height={s}
+      viewBox="0 0 20 20"
+      fill="none"
+      aria-hidden="true"
+      class={props.class}
+    >
+      <path
+        d="M3 13.2C5.2 13.2 5.8 6.8 8.4 6.8C11 6.8 11.4 12.8 14 12.8C15.8 12.8 16.4 9.5 17.5 8.8"
+        stroke="currentColor"
+        stroke-width="1.9"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+      />
+      <circle cx="8.4" cy="6.8" r="1.5" fill="currentColor" />
+    </svg>
+  );
+}
+
+export function IconMetronome(props: UiIconProps) {
+  const s = props.size ?? 14;
+  return (
+    <svg
+      width={s}
+      height={s}
+      viewBox="0 0 20 20"
+      fill="none"
+      aria-hidden="true"
+      class={props.class}
+    >
+      <path
+        d="M6.4 16.5L8.6 4.2C8.8 3.5 9.3 3.2 10 3.2C10.7 3.2 11.2 3.5 11.4 4.2L13.6 16.5H6.4Z"
         stroke="currentColor"
         stroke-width="1.6"
-        stroke-linecap="round"
-        opacity="0.65"
+        stroke-linejoin="round"
       />
+      <path
+        d="M10 13.4L14.8 6.6"
+        stroke="currentColor"
+        stroke-width="1.75"
+        stroke-linecap="round"
+      />
+      <circle cx="13.3" cy="8.7" r="1.35" fill="currentColor" />
     </svg>
   );
 }

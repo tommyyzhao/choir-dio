@@ -21,6 +21,33 @@ const STEP_SEMITONES = 3; // Minor 3rd intervals
 const MAX_TOTAL_BYTES = 1_500_000; // Strictly < 1.5 MB
 
 const OUTPUT_ROOT = resolve(process.cwd(), "public/samples");
+const SALAMANDER_BASE_URL = "https://tonejs.github.io/audio/salamander";
+const SALAMANDER_NOTE_BY_MIDI: Record<number, string> = {
+  36: "C2",
+  39: "Ds2",
+  42: "Fs2",
+  45: "A2",
+  48: "C3",
+  51: "Ds3",
+  54: "Fs3",
+  57: "A3",
+  60: "C4",
+  63: "Ds4",
+  66: "Fs4",
+  69: "A4",
+  72: "C5",
+  75: "Ds5",
+  78: "Fs5",
+  81: "A5",
+  84: "C6",
+};
+
+const SALAMANDER_ATTRIBUTION = `Piano samples derived from Salamander Grand Piano (Yamaha C5)
+Recorded by Alexander Holm
+Licensed under Creative Commons Attribution 3.0 Unported (CC-BY 3.0)
+https://creativecommons.org/licenses/by/3.0/
+Source mirror: https://github.com/Tonejs/audio/tree/master/salamander
+`;
 
 interface SampleJob {
   timbre: TimbreId;
@@ -236,12 +263,107 @@ function encodeWav16BitMono(samples: Float32Array, sampleRate: number): Buffer {
   return buf;
 }
 
+async function fetchSalamanderSample(midi: number, scratchDir: string): Promise<string | null> {
+  const noteName = SALAMANDER_NOTE_BY_MIDI[midi];
+  if (!noteName) return null;
+  const url = `${SALAMANDER_BASE_URL}/${noteName}.mp3`;
+  try {
+    const res = await fetch(url);
+    if (!res.ok) return null;
+    const bytes = Buffer.from(await res.arrayBuffer());
+    if (bytes.byteLength < 4096) return null;
+    const rawPath = join(scratchDir, `salamander-${midi}.mp3`);
+    await writeFile(rawPath, bytes);
+    return rawPath;
+  } catch {
+    return null;
+  }
+}
+
 async function encodeSampleToM4a(
   ffmpegPath: string,
   scratchDir: string,
   job: SampleJob,
   timbreDir: string,
-): Promise<{ midi: number; fileBytes: number; url: string }> {
+  allowNetworkSamples: boolean,
+): Promise<{ midi: number; fileBytes: number; url: string; source: "salamander" | "synth" }> {
+  const outName = `${job.midi}.m4a`;
+  const outPath = join(timbreDir, outName);
+
+  if (job.timbre === "piano" && allowNetworkSamples) {
+    const rawMp3Path = await fetchSalamanderSample(job.midi, scratchDir);
+    if (rawMp3Path) {
+      // Master real Yamaha C5 Salamander Grand Piano recording:
+      // 1. Trim leading pre-attack silence so rhythmic hammer onset sits at t=0.
+      // 2. Apply subtle acoustic clarity EQ (clean sub-rumble, gentle 240Hz mud cut, crisp 2.5kHz presence)
+      //    plus register-balanced gain without dynamic pumping, and smooth natural tail fade.
+      const fadeDur = 0.48;
+      const fadeStart = Math.max(0.5, job.durationSec - fadeDur);
+      const pitchNorm = (job.midi - MIN_MIDI) / (MAX_MIDI - MIN_MIDI);
+      // Slight treble presence lift so upper choir voices project crisply on phone speakers
+      const presenceGainDb = (1.6 + pitchNorm * 1.1).toFixed(2);
+      const baseChain = [
+        "silenceremove=start_periods=1:start_threshold=-52dB:start_silence=0.002",
+        "highpass=f=32",
+        "equalizer=f=240:t=q:w=1.2:g=-1.4",
+        `treble=g=${presenceGainDb}:f=2500`,
+        `atrim=0:${job.durationSec.toFixed(3)}`,
+        `afade=t=out:st=${fadeStart.toFixed(3)}:d=${fadeDur.toFixed(3)}:curve=qsin`,
+      ].join(",");
+
+      // Pass 1: measure true peak after EQ/trim so every register normalizes cleanly without pumping.
+      const probe = await execFileAsync(ffmpegPath, [
+        "-v",
+        "info",
+        "-i",
+        rawMp3Path,
+        "-vn",
+        "-af",
+        `${baseChain},volumedetect`,
+        "-f",
+        "null",
+        "-",
+      ]);
+      const peakMatch = /max_volume:\s*(-?\d+(?:\.\d+)?)\s*dB/.exec(probe.stderr);
+      const detectedPeakDb = peakMatch ? Number.parseFloat(peakMatch[1] ?? "-6") : -6;
+      const targetPeakDb = -1.8 + pitchNorm * 0.7; // -1.8 dB bass -> -1.1 dB treble
+      const gainDb = Math.max(-4, Math.min(12, targetPeakDb - detectedPeakDb));
+      const filterChain = `${baseChain},volume=${gainDb.toFixed(2)}dB,alimiter=limit=0.95:attack=2:release=40`;
+
+      await execFileAsync(ffmpegPath, [
+        "-y",
+        "-v",
+        "error",
+        "-i",
+        rawMp3Path,
+        "-vn",
+        "-af",
+        filterChain,
+        "-c:a",
+        "aac",
+        "-profile:a",
+        "aac_low",
+        "-ar",
+        String(SAMPLE_RATE),
+        "-ac",
+        "2",
+        "-b:a",
+        job.bitrate,
+        "-movflags",
+        "+faststart",
+        outPath,
+      ]);
+
+      const info = await stat(outPath);
+      return {
+        midi: job.midi,
+        fileBytes: info.size,
+        url: `/samples/${job.timbre}/${outName}`,
+        source: "salamander",
+      };
+    }
+  }
+
   const pcm =
     job.timbre === "piano"
       ? synthesizePiano(job.midi, job.durationSec)
@@ -249,9 +371,6 @@ async function encodeSampleToM4a(
   const wav = encodeWav16BitMono(pcm, SAMPLE_RATE);
 
   const wavPath = join(scratchDir, `${job.timbre}-${job.midi}.wav`);
-  const outName = `${job.midi}.m4a`;
-  const outPath = join(timbreDir, outName);
-
   await writeFile(wavPath, wav);
   await execFileAsync(ffmpegPath, [
     "-y",
@@ -280,6 +399,7 @@ async function encodeSampleToM4a(
     midi: job.midi,
     fileBytes: info.size,
     url: `/samples/${job.timbre}/${outName}`,
+    source: "synth",
   };
 }
 
@@ -307,6 +427,7 @@ async function runPool<T, R>(
 
 async function generateSamples(): Promise<void> {
   const ffmpegPath = resolveFfmpegPath();
+  const allowNetworkSamples = !process.argv.includes("--synth-only");
   const midiNotes: number[] = [];
   for (let midi = MIN_MIDI; midi <= MAX_MIDI; midi += STEP_SEMITONES) {
     midiNotes.push(midi);
@@ -325,13 +446,13 @@ async function generateSamples(): Promise<void> {
         return {
           timbre,
           midi,
-          durationSec: timbre === "piano" ? 3.2 - pitchNorm * 1.1 : 4.0,
-          bitrate: timbre === "piano" ? "64k" : "56k",
+          durationSec: timbre === "piano" ? 3.8 - pitchNorm * 0.9 : 4.0,
+          bitrate: timbre === "piano" ? "84k" : "56k",
         };
       });
 
       const encoded = await runPool(jobs, 4, (job) =>
-        encodeSampleToM4a(ffmpegPath, scratchDir, job, timbreDir),
+        encodeSampleToM4a(ffmpegPath, scratchDir, job, timbreDir, allowNetworkSamples),
       );
       encoded.sort((a, b) => a.midi - b.midi);
 
@@ -350,13 +471,24 @@ async function generateSamples(): Promise<void> {
       const manifestJson = `${JSON.stringify(manifest, null, 2)}\n`;
       await writeFile(manifestPath, manifestJson, "utf8");
 
+      let extraBytes = 0;
+      if (timbre === "piano" && encoded.some((e) => e.source === "salamander")) {
+        await writeFile(join(timbreDir, "ATTRIBUTION.txt"), SALAMANDER_ATTRIBUTION, "utf8");
+        extraBytes = Buffer.byteLength(SALAMANDER_ATTRIBUTION, "utf8");
+      }
+
       const timbreAudioBytes = encoded.reduce((sum, item) => sum + item.fileBytes, 0);
       const manifestBytes = Buffer.byteLength(manifestJson, "utf8");
-      const timbreTotal = timbreAudioBytes + manifestBytes;
+      const timbreTotal = timbreAudioBytes + manifestBytes + extraBytes;
       totalBytes += timbreTotal;
 
+      const salamanderCount = encoded.filter((e) => e.source === "salamander").length;
+      const sourceNote =
+        timbre === "piano"
+          ? ` (${salamanderCount}/${encoded.length} Yamaha C5 Salamander Grand)`
+          : "";
       console.log(
-        `[samples] ${timbre}: ${encoded.length} notes, ${(timbreTotal / 1024).toFixed(1)} KiB`,
+        `[samples] ${timbre}: ${encoded.length} notes, ${(timbreTotal / 1024).toFixed(1)} KiB${sourceNote}`,
       );
     }
 

@@ -1,24 +1,37 @@
 import { useEffect } from "preact/hooks";
+import type { PartName, SongScore } from "../../shared/baml.js";
 import type { PitchZoomMode, TimbreId } from "../../shared/player-contracts.js";
+import { formatVersePreview } from "../notation/engraver.js";
+import type { DesignStyleSpec } from "../theme/styles.js";
+import { LiquidPartPicker } from "./LiquidPartPicker.js";
+
+export interface SettingsSectionPill {
+  label: string;
+  startBeat: number;
+  phraseIndex: number;
+}
 
 export interface SettingsPopoverProps {
   open: boolean;
+  score: SongScore | null;
+  myPart: PartName;
+  designStyle: DesignStyleSpec;
+  activeVerseNumber: number;
+  activePhraseIndex: number;
+  sectionPills: readonly SettingsSectionPill[];
   timbre: TimbreId;
   tempoScale: number;
   countInEnabled: boolean;
   zoomMode: PitchZoomMode;
+  onSelectPart: (part: PartName) => void;
+  onSelectVerse: (verseNumber: number) => void;
+  onJumpSection: (phraseIndex: number) => void;
   onChangeTimbre: (timbre: TimbreId) => void;
   onChangeTempo: (tempoScale: number) => void;
   onToggleCountIn: (enabled: boolean) => void;
   onChangeZoom: (zoomMode: PitchZoomMode) => void;
   onClose: () => void;
 }
-
-const TEMPO_OPTIONS: readonly { label: string; value: number }[] = [
-  { label: "75%", value: 0.75 },
-  { label: "85%", value: 0.85 },
-  { label: "100%", value: 1 },
-];
 
 export function SettingsPopover(props: SettingsPopoverProps) {
   useEffect(() => {
@@ -34,10 +47,31 @@ export function SettingsPopover(props: SettingsPopoverProps) {
 
   if (!props.open) return null;
 
+  const defaultBpm = Math.max(40, Math.round(props.score?.default_bpm ?? 92));
+  const minBpm = Math.max(40, Math.round(defaultBpm * 0.55));
+  const maxBpm = Math.min(180, Math.round(defaultBpm * 1.35));
+  const currentBpm = Math.max(minBpm, Math.min(maxBpm, Math.round(defaultBpm * props.tempoScale)));
+  const isTempoModified = currentBpm !== defaultBpm;
+
+  const setBpm = (nextBpm: number) => {
+    const clamped = Math.max(minBpm, Math.min(maxBpm, Math.round(nextBpm)));
+    props.onChangeTempo(clamped / defaultBpm);
+  };
+
+  const verses = props.score?.is_strophic ? (props.score.verses ?? []) : [];
+  const showVerses = verses.length > 1;
+  const showSections = Boolean(
+    props.score && !props.score.is_strophic && props.sectionPills.length > 0,
+  );
+
   return (
     <div
       class="modal-backdrop"
-      style={{ background: "transparent", alignItems: "flex-start", justifyContent: "flex-end" }}
+      style={{
+        background: "rgba(16, 17, 25, 0.24)",
+        alignItems: "flex-start",
+        justifyContent: "flex-end",
+      }}
     >
       <button
         type="button"
@@ -53,11 +87,11 @@ export function SettingsPopover(props: SettingsPopoverProps) {
       >
         <div class="sheet-header">
           <h2 class="sheet-title" style={{ fontSize: "17px" }}>
-            Settings
+            Rehearsal Settings
           </h2>
           <button
             type="button"
-            class="btn btn-ghost"
+            class="btn btn-ghost btn-icon-round"
             aria-label="Close settings"
             onClick={props.onClose}
           >
@@ -66,19 +100,138 @@ export function SettingsPopover(props: SettingsPopoverProps) {
         </div>
 
         <div class="setting-group">
-          <span class="setting-label">Sound</span>
-          <fieldset class="dock-segmented" aria-label="Timbre">
+          <span class="setting-label">Your Voice Part</span>
+          <LiquidPartPicker
+            selectedPart={props.myPart}
+            style={props.designStyle}
+            onSelect={props.onSelectPart}
+            testIdPrefix="my-part"
+            ariaLabel="Your Voice Part"
+            ariaLabelPrefix="Your Part "
+            compact
+          />
+        </div>
+
+        <div class="setting-group">
+          <div class="setting-label-row">
+            <span class="setting-label">Metronome Tempo</span>
+            <div class="bpm-header-right">
+              <strong class="bpm-value-readout" data-testid="settings-bpm-value">
+                {currentBpm} BPM
+              </strong>
+              {isTempoModified && (
+                <button
+                  type="button"
+                  class="bpm-reset-btn"
+                  data-testid="bpm-reset-btn"
+                  onClick={() => props.onChangeTempo(1)}
+                >
+                  Reset ({defaultBpm})
+                </button>
+              )}
+            </div>
+          </div>
+          <div class="bpm-slider-row">
             <button
               type="button"
-              class={`dock-seg-btn ${props.timbre === "piano" ? "dock-seg-btn-active" : ""}`}
+              class="bpm-nudge-btn"
+              aria-label="Decrease tempo by 2 BPM"
+              onClick={() => setBpm(currentBpm - 2)}
+            >
+              −
+            </button>
+            <input
+              type="range"
+              class="bpm-slider"
+              aria-label="Tempo in beats per minute"
+              data-testid="bpm-slider"
+              min={minBpm}
+              max={maxBpm}
+              step={1}
+              value={currentBpm}
+              onInput={(e) => setBpm(Number((e.target as HTMLInputElement).value))}
+            />
+            <button
+              type="button"
+              class="bpm-nudge-btn"
+              aria-label="Increase tempo by 2 BPM"
+              onClick={() => setBpm(currentBpm + 2)}
+            >
+              +
+            </button>
+          </div>
+          <div class="bpm-scale-ticks" aria-hidden="true">
+            <span>{minBpm}</span>
+            <span>Default · {defaultBpm}</span>
+            <span>{maxBpm}</span>
+          </div>
+        </div>
+
+        {showVerses && (
+          <div class="setting-group">
+            <span class="setting-label">Active Verse</span>
+            <fieldset class="settings-verse-list" aria-label="Verses">
+              {verses.map((v) => {
+                const active = props.activeVerseNumber === v.verse_number;
+                const snippet = props.score?.lyrics_enabled ? formatVersePreview(v, 5) : "";
+                return (
+                  <button
+                    key={`v-${v.verse_number}`}
+                    type="button"
+                    class={`settings-verse-btn ${active ? "settings-verse-btn-active" : ""}`}
+                    aria-pressed={active}
+                    data-testid={`verse-btn-${v.verse_number}`}
+                    onClick={() => props.onSelectVerse(v.verse_number)}
+                  >
+                    <span class="verse-pill-num">Verse {v.verse_number}</span>
+                    {snippet && <span class="verse-pill-snippet">{snippet}</span>}
+                  </button>
+                );
+              })}
+            </fieldset>
+          </div>
+        )}
+
+        {showSections && (
+          <div class="setting-group">
+            <span class="setting-label">Jump to Section</span>
+            <fieldset class="settings-section-pills" aria-label="Sections">
+              {props.sectionPills.map((sec) => {
+                const isActive = props.activePhraseIndex === sec.phraseIndex;
+                return (
+                  <button
+                    key={`${sec.phraseIndex}-${sec.label}`}
+                    type="button"
+                    class={`section-pill ${isActive ? "section-pill-active" : ""}`}
+                    aria-pressed={isActive}
+                    data-testid={`section-pill-${sec.phraseIndex}`}
+                    onClick={() => {
+                      props.onJumpSection(sec.phraseIndex);
+                      props.onClose();
+                    }}
+                  >
+                    {sec.label}
+                  </button>
+                );
+              })}
+            </fieldset>
+          </div>
+        )}
+
+        <div class="setting-group">
+          <span class="setting-label">Instrument</span>
+          <fieldset class="segmented-track" aria-label="Timbre">
+            <button
+              type="button"
+              class={`segmented-item ${props.timbre === "piano" ? "segmented-item-active" : ""}`}
               aria-pressed={props.timbre === "piano"}
               onClick={() => props.onChangeTimbre("piano")}
             >
-              Piano
+              Grand Piano
             </button>
             <button
               type="button"
-              class={`dock-seg-btn ${props.timbre === "pad" ? "dock-seg-btn-active" : ""}`}
+              class={`segmented-item ${props.timbre === "pad" ? "segmented-item-active" : ""}`}
               aria-pressed={props.timbre === "pad"}
               onClick={() => props.onChangeTimbre("pad")}
             >
@@ -88,31 +241,11 @@ export function SettingsPopover(props: SettingsPopoverProps) {
         </div>
 
         <div class="setting-group">
-          <span class="setting-label">Tempo</span>
-          <fieldset class="dock-segmented" aria-label="Tempo">
-            {TEMPO_OPTIONS.map((opt) => {
-              const active = Math.abs(props.tempoScale - opt.value) < 0.01;
-              return (
-                <button
-                  key={opt.label}
-                  type="button"
-                  class={`dock-seg-btn ${active ? "dock-seg-btn-active" : ""}`}
-                  aria-pressed={active}
-                  onClick={() => props.onChangeTempo(opt.value)}
-                >
-                  {opt.label}
-                </button>
-              );
-            })}
-          </fieldset>
-        </div>
-
-        <div class="setting-group">
           <span class="setting-label">Count-in</span>
-          <fieldset class="dock-segmented" aria-label="Count-in">
+          <fieldset class="segmented-track" aria-label="Count-in">
             <button
               type="button"
-              class={`dock-seg-btn ${props.countInEnabled ? "dock-seg-btn-active" : ""}`}
+              class={`segmented-item ${props.countInEnabled ? "segmented-item-active" : ""}`}
               aria-pressed={props.countInEnabled}
               onClick={() => props.onToggleCountIn(true)}
             >
@@ -120,7 +253,7 @@ export function SettingsPopover(props: SettingsPopoverProps) {
             </button>
             <button
               type="button"
-              class={`dock-seg-btn ${!props.countInEnabled ? "dock-seg-btn-active" : ""}`}
+              class={`segmented-item ${!props.countInEnabled ? "segmented-item-active" : ""}`}
               aria-pressed={!props.countInEnabled}
               onClick={() => props.onToggleCountIn(false)}
             >
@@ -130,11 +263,11 @@ export function SettingsPopover(props: SettingsPopoverProps) {
         </div>
 
         <div class="setting-group">
-          <span class="setting-label">Pitch Range</span>
-          <fieldset class="dock-segmented" aria-label="Zoom">
+          <span class="setting-label">Pitch Guide Range</span>
+          <fieldset class="segmented-track" aria-label="Zoom">
             <button
               type="button"
-              class={`dock-seg-btn ${props.zoomMode === "my-part" ? "dock-seg-btn-active" : ""}`}
+              class={`segmented-item ${props.zoomMode === "my-part" ? "segmented-item-active" : ""}`}
               aria-pressed={props.zoomMode === "my-part"}
               onClick={() => props.onChangeZoom("my-part")}
             >
@@ -142,7 +275,7 @@ export function SettingsPopover(props: SettingsPopoverProps) {
             </button>
             <button
               type="button"
-              class={`dock-seg-btn ${props.zoomMode === "full-satb" ? "dock-seg-btn-active" : ""}`}
+              class={`segmented-item ${props.zoomMode === "full-satb" ? "segmented-item-active" : ""}`}
               aria-pressed={props.zoomMode === "full-satb"}
               onClick={() => props.onChangeZoom("full-satb")}
             >

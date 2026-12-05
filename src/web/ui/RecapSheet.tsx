@@ -1,3 +1,4 @@
+import { useEffect } from "preact/hooks";
 import type { Phrase, PhraseScore, RecapSummary, ServiceSetSong } from "../../shared/baml.js";
 import { getPartColors, type PartPaletteScheme } from "../theme/palettes.js";
 import type { IconFamily } from "../theme/styles.js";
@@ -28,6 +29,19 @@ function heatmapToneClass(ps: PhraseScore): string {
  */
 export function RecapSheet(props: RecapSheetProps) {
   const { recap, nextSundaySong } = props;
+  const open = Boolean(recap?.mic_enabled);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        props.onClose();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [open, props.onClose]);
+
   if (!recap?.mic_enabled) return null;
 
   const weakestIndex = recap.weakest_phrase_idx;
@@ -73,7 +87,7 @@ export function RecapSheet(props: RecapSheetProps) {
               <VoiceIcon
                 family={props.iconFamily ?? "critters"}
                 part={recap.part}
-                size={32}
+                size={38}
                 mood="in-pocket"
               />
             </div>

@@ -61,7 +61,7 @@ export function LiquidPartPicker(props: LiquidPartPickerProps) {
               <VoiceIcon
                 family={props.style.iconFamily}
                 part={part}
-                size={props.compact ? 16 : 19}
+                size={props.compact ? 24 : 28}
                 mood={active ? "active" : "idle"}
               />
               <span class="liquid-part-text">

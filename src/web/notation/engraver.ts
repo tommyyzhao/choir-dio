@@ -5,7 +5,6 @@ import {
   type PartName,
   type ScaleMode,
   type SongScore,
-  type SyllableAnchor,
   type VerseLyrics,
 } from "../../shared/baml.js";
 
@@ -115,6 +114,9 @@ export interface EngravedTie {
 
 export interface EngravedLyric {
   text: string;
+  verseNumber: number;
+  isActiveVerse: boolean;
+  isVerseNumber?: boolean;
   startBeat: number;
   endBeat: number;
   x: number;
@@ -440,11 +442,9 @@ function buildMeasures(score: SongScore, maxBeats?: number): MeasureWindow[] {
   return list;
 }
 
-function buildSyllableLyrics(score: SongScore, activeVerseNumber: number): SyllableAnchor[] {
+function buildAllVersesLyrics(score: SongScore): VerseLyrics[] {
   if (!score.lyrics_enabled || score.verses.length === 0) return [];
-  const verse: VerseLyrics | undefined =
-    score.verses.find((v) => v.verse_number === activeVerseNumber) ?? score.verses[0];
-  return verse ? verse.syllables : [];
+  return [...score.verses].sort((a, b) => a.verse_number - b.verse_number);
 }
 
 /**
@@ -477,14 +477,17 @@ export function formatVersePreview(verse: VerseLyrics, maxWords = 5): string {
  */
 export function engraveSheetMusic(score: SongScore, options: EngraveOptions): EngravedSheet {
   const mode = options.mode;
-  const layout: NotationLayout = mode === "thumbnail" ? "part" : (options.layout ?? "part");
+  const layout: NotationLayout = mode === "thumbnail" ? "part" : (options.layout ?? "grand");
   const myPart = options.myPart;
   const stepGap = mode === "thumbnail" ? STEP_GAP_THUMB : STEP_GAP_FULL;
   const staffHeight = stepGap * 8;
-  const staffSpanGap = stepGap * 14.5;
+  const staffSpanGap = stepGap * 13.5;
   const keySig = resolveKeySignature(score.key_tonic_pc, score.mode);
-  const syllables =
-    mode === "full" ? buildSyllableLyrics(score, options.activeVerseNumber ?? 1) : [];
+  const allVerses = mode === "full" ? buildAllVersesLyrics(score) : [];
+  const resolvedActiveVerse =
+    allVerses.find((v) => v.verse_number === (options.activeVerseNumber ?? 1))?.verse_number ??
+    allVerses[0]?.verse_number ??
+    1;
   const beatsPerMeasure = Math.max(1, score.beats_per_measure);
 
   const rawMeasures = buildMeasures(score, options.maxBeats);
@@ -517,8 +520,9 @@ export function engraveSheetMusic(score: SongScore, options: EngraveOptions): En
   }
 
   const systems: EngravedSystem[] = [];
-  let yCursor = mode === "thumbnail" ? 18 : 16;
-  const systemSpacing = mode === "thumbnail" ? 10 : 32;
+  let yCursor = mode === "thumbnail" ? 18 : 14;
+  const systemSpacing = mode === "thumbnail" ? 10 : 22;
+  const lyricLineGap = 12.5;
   const lastMeasureNum = visibleMeasures[visibleMeasures.length - 1]?.measureNumber ?? 0;
 
   // Prepare per-measure accidental state across the whole score cleanly per staff+step
@@ -541,8 +545,9 @@ export function engraveSheetMusic(score: SongScore, options: EngraveOptions): En
       ? timeSigX + (mode === "thumbnail" ? 18 : 22)
       : keySigX + keySigWidth + 10;
 
-    const topPadding = mode === "thumbnail" ? 14 : 20;
-    const lyricSpace = syllables.length > 0 ? 22 : mode === "full" ? 12 : 10;
+    const topPadding = mode === "thumbnail" ? 14 : 18;
+    const lyricSpace =
+      allVerses.length > 0 ? 8 + allVerses.length * lyricLineGap : mode === "full" ? 10 : 10;
     const upperBottomY = yCursor + topPadding + staffHeight;
     const lowerBottomY = upperBottomY + staffSpanGap + staffHeight;
 
@@ -926,24 +931,53 @@ export function engraveSheetMusic(score: SongScore, options: EngraveOptions): En
       }
     }
 
-    // Syllable lyric placement below lowest staff
-    if (syllables.length > 0) {
+    // Stacked multi-verse syllable lyric placement tightly aligned below lowest staff
+    if (allVerses.length > 0) {
       const sysStartBeat = engravedMeasures[0]?.startBeat ?? 0;
       const sysEndBeat = engravedMeasures[engravedMeasures.length - 1]?.endBeat ?? 0;
-      const lyricY = lowestStaffBottomY + (layout === "grand" ? 22 : 20);
-      for (let si = 0; si < syllables.length; si++) {
-        const syl = syllables[si];
-        if (!syl) continue;
-        if (syl.start_beat < sysStartBeat - 0.001 || syl.start_beat >= sysEndBeat - 0.001) continue;
-        const nextSylBeat = syllables[si + 1]?.start_beat ?? score.total_beats;
-        const endBeat = Math.min(sysEndBeat, nextSylBeat);
-        engravedLyrics.push({
-          text: syl.hyphen_next ? `${syl.text}-` : syl.text,
-          startBeat: syl.start_beat,
-          endBeat,
-          x: beatToXInSystem(syl.start_beat),
-          y: lyricY,
-        });
+      const baseLyricY = lowestStaffBottomY + (layout === "grand" ? 18 : 17);
+      const showVerseNumbers = allVerses.length > 1;
+
+      for (let vi = 0; vi < allVerses.length; vi++) {
+        const verse = allVerses[vi];
+        if (!verse) continue;
+        const isActiveVerse = verse.verse_number === resolvedActiveVerse;
+        const lyricY = baseLyricY + vi * lyricLineGap;
+        const vSyllables = verse.syllables;
+        let hasAnyInSystem = false;
+
+        for (let si = 0; si < vSyllables.length; si++) {
+          const syl = vSyllables[si];
+          if (!syl) continue;
+          if (syl.start_beat < sysStartBeat - 0.001 || syl.start_beat >= sysEndBeat - 0.001) {
+            continue;
+          }
+          hasAnyInSystem = true;
+          const nextSylBeat = vSyllables[si + 1]?.start_beat ?? score.total_beats;
+          const endBeat = Math.min(sysEndBeat, nextSylBeat);
+          engravedLyrics.push({
+            text: syl.hyphen_next ? `${syl.text}-` : syl.text,
+            verseNumber: verse.verse_number,
+            isActiveVerse,
+            startBeat: syl.start_beat,
+            endBeat,
+            x: beatToXInSystem(syl.start_beat),
+            y: lyricY,
+          });
+        }
+
+        if (showVerseNumbers && hasAnyInSystem) {
+          engravedLyrics.push({
+            text: `${verse.verse_number}.`,
+            verseNumber: verse.verse_number,
+            isActiveVerse,
+            isVerseNumber: true,
+            startBeat: sysStartBeat,
+            endBeat: sysEndBeat,
+            x: Math.max(leftX + 12, firstContentStartX - 4),
+            y: lyricY,
+          });
+        }
       }
     }
 

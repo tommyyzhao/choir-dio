@@ -506,6 +506,53 @@ export function collectScheduledSlices(params: {
   return slices;
 }
 
+/**
+ * Generates a compact stereo warm-sanctuary early-reflections + hall tail impulse response.
+ * Deterministic PRNG ensures zero runtime network fetches and consistent acoustics.
+ */
+function buildSanctuaryImpulse(ctx: AudioContext): AudioBuffer | null {
+  if (typeof ctx.createBuffer !== "function") return null;
+  const sampleRate = ctx.sampleRate || 44_100;
+  const durationSec = 0.72;
+  const length = Math.max(1024, Math.floor(sampleRate * durationSec));
+  const buffer = ctx.createBuffer(2, length, sampleRate);
+
+  const earlyTaps: readonly [number, number, number][] = [
+    [0.011, 0.55, 0.38],
+    [0.019, 0.36, 0.52],
+    [0.029, 0.4, 0.28],
+    [0.043, 0.24, 0.34],
+  ];
+
+  for (let ch = 0; ch < 2; ch++) {
+    const data = buffer.getChannelData(ch);
+    let seed = ch === 0 ? 0x2f6e2b1 : 0x5c4a19d;
+    let lp = 0;
+    for (let i = 0; i < length; i++) {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+      const white = (seed / 4_294_967_296) * 2 - 1;
+      const t = i / sampleRate;
+      // Progressive high-frequency air damping across the wooden chapel tail
+      const damp = Math.min(0.92, 0.45 + t * 0.65);
+      lp = lp * damp + white * (1 - damp);
+      const decay = Math.exp(-t * 5.6);
+      // Pre-delay 14ms so dry hammer transients stay razor-crisp
+      const diffuse = t > 0.014 ? lp * decay * 0.24 : 0;
+      data[i] = diffuse;
+    }
+
+    for (const [sec, gainL, gainR] of earlyTaps) {
+      const idx = Math.floor(sec * sampleRate);
+      if (idx > 0 && idx < length - 2) {
+        const g = ch === 0 ? gainL : gainR;
+        data[idx] = (data[idx] ?? 0) + g * 0.42;
+        data[idx + 1] = (data[idx + 1] ?? 0) + g * 0.18;
+      }
+    }
+  }
+  return buffer;
+}
+
 export class WebAudioEngine implements AudioEngine {
   private config: AudioEngineConfig;
   private readonly deps: WebAudioEngineDeps;
@@ -513,6 +560,8 @@ export class WebAudioEngine implements AudioEngine {
   private prepared: PreparedScore | null = null;
   private audioCtx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
+  private busInput: AudioNode | null = null;
+  private reverbSendGain: GainNode | null = null;
   private partGains: Record<PartName, GainNode> | null = null;
   private loopbackDest: MediaStreamAudioDestinationNode | null = null;
   private loopbackPeerA: RTCPeerConnection | null = null;
@@ -642,6 +691,13 @@ export class WebAudioEngine implements AudioEngine {
     this.applyPartGainsSmoothly();
 
     if (this.config.timbre !== prevTimbre || this.config.sampleBaseUrl !== prevBaseUrl) {
+      if (this.audioCtx && this.reverbSendGain) {
+        this.reverbSendGain.gain.setTargetAtTime(
+          this.config.timbre === "piano" ? 0.16 : 0.1,
+          this.audioCtx.currentTime,
+          0.03,
+        );
+      }
       const ready = this.sampleBank.hasDecodedSamples(this.config.timbre);
       this.samplesLoaded = ready;
       this.samplesUsingSynthFallback = !ready;
@@ -831,18 +887,19 @@ export class WebAudioEngine implements AudioEngine {
     await this.decodeCachedTimbreIfNeeded(this.config.timbre, ctx);
 
     const midi = findStartingMidiForPart(this.prepared, part, beat);
-    if (midi === null || !this.masterGain) return;
+    const dest = this.busInput ?? this.masterGain;
+    if (midi === null || !dest) return;
 
     const whenSec = ctx.currentTime + 0.01;
     const result = triggerMusicalNote({
       context: ctx,
-      destination: this.masterGain,
+      destination: dest,
       bank: this.sampleBank,
       timbre: this.config.timbre,
       midi,
       startTimeSec: whenSec,
-      durationSec: 1.05,
-      gain: 0.9,
+      durationSec: 1.15,
+      gain: 0.92,
       registerStopHandle: (stopFn) => this.trackStopHandle(stopFn),
     });
     if (!result.usedSynthFallback && !this.samplesLoaded) {
@@ -991,6 +1048,8 @@ export class WebAudioEngine implements AudioEngine {
       }
       this.audioCtx = null;
       this.masterGain = null;
+      this.busInput = null;
+      this.reverbSendGain = null;
       this.partGains = null;
     }
   }
@@ -1018,20 +1077,60 @@ export class WebAudioEngine implements AudioEngine {
     try {
       const ctx = factory();
       const master = ctx.createGain();
-      master.gain.setValueAtTime(0.9, ctx.currentTime);
+      master.gain.setValueAtTime(0.92, ctx.currentTime);
       master.connect(ctx.destination);
       this.masterConnectedToDest = true;
+
+      // Soft-knee bus compressor prevents 4-part chord clipping while preserving warm piano dynamics.
+      let busInput: AudioNode = master;
+      if (typeof ctx.createDynamicsCompressor === "function") {
+        const comp = ctx.createDynamicsCompressor();
+        comp.threshold.setValueAtTime(-9, ctx.currentTime);
+        comp.knee.setValueAtTime(18, ctx.currentTime);
+        comp.ratio.setValueAtTime(3, ctx.currentTime);
+        comp.attack.setValueAtTime(0.004, ctx.currentTime);
+        comp.release.setValueAtTime(0.14, ctx.currentTime);
+        comp.connect(master);
+        busInput = comp;
+      }
+
+      // Parallel subtle wooden rehearsal-hall reverb so acoustic grand piano breathes naturally
+      // without softening dry attack transients needed for rhythm & YIN pitch tracking.
+      let reverbSend: GainNode | null = null;
+      if (typeof ctx.createConvolver === "function") {
+        const impulse = buildSanctuaryImpulse(ctx);
+        if (impulse) {
+          reverbSend = ctx.createGain();
+          reverbSend.gain.setValueAtTime(
+            this.config.timbre === "piano" ? 0.16 : 0.1,
+            ctx.currentTime,
+          );
+          const hpf = ctx.createBiquadFilter();
+          hpf.type = "highpass";
+          hpf.frequency.setValueAtTime(180, ctx.currentTime);
+          const convolver = ctx.createConvolver();
+          convolver.buffer = impulse;
+          reverbSend.connect(hpf);
+          hpf.connect(convolver);
+          convolver.connect(busInput);
+        }
+      }
 
       const partGains = {} as Record<PartName, GainNode>;
       for (const part of PART_NAMES) {
         const node = ctx.createGain();
         node.gain.setValueAtTime(computePartGain(part, this.config), ctx.currentTime);
-        node.connect(master);
+        node.connect(busInput);
+        if (reverbSend) {
+          node.connect(reverbSend);
+        }
         partGains[part] = node;
       }
 
       this.audioCtx = ctx;
       this.masterGain = master;
+      this.busInput = busInput;
+      this.reverbSendGain = reverbSend;
       this.partGains = partGains;
       return ctx;
     } catch {

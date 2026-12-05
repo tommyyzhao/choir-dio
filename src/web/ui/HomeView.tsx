@@ -13,7 +13,7 @@ import { type DesignStyleSpec, toggleDesignTone } from "../theme/styles.js";
 import { AcousticAura, createInitialAuraReactiveState } from "./AcousticAura.js";
 import { LiquidPartPicker } from "./LiquidPartPicker.js";
 import { SheetMusicThumbnail } from "./SheetMusicView.js";
-import { IconMoon, IconSparkles, IconSun } from "./VoiceIcons.js";
+import { IconMoon, IconSearch, IconSun } from "./VoiceIcons.js";
 
 export interface HomeViewProps {
   session: ClientSession;
@@ -26,7 +26,6 @@ export interface HomeViewProps {
   error: string | null;
   onSelectSong: (slug: string, part?: PartName) => void;
   onOpenAuth: () => void;
-  onOpenDesignContest: () => void;
 }
 
 export function HomeView(props: HomeViewProps) {
@@ -204,29 +203,14 @@ export function HomeView(props: HomeViewProps) {
             class="btn btn-liquid btn-icon-round theme-tone-btn"
             aria-label={
               designStyle.tone === "dark"
-                ? "Switch to Stained-Glass Light theme"
-                : "Switch to Stained-Glass Dark theme"
+                ? "Switch to Sunlit Stained Glass light theme"
+                : "Switch to Stained-Glass Caustics dark theme"
             }
-            title={
-              designStyle.tone === "dark"
-                ? "Switch to Stained-Glass Light"
-                : "Switch to Stained-Glass Dark"
-            }
+            title={designStyle.tone === "dark" ? "Light theme" : "Dark theme"}
             data-testid="theme-tone-toggle"
             onClick={() => toggleDesignTone()}
           >
             {designStyle.tone === "dark" ? <IconSun size={18} /> : <IconMoon size={18} />}
-          </button>
-
-          <button
-            type="button"
-            class="btn btn-liquid style-studio-pill"
-            aria-label="Open Vibe Studio"
-            data-testid="design-contest-link"
-            onClick={props.onOpenDesignContest}
-          >
-            <IconSparkles />
-            <span>Vibe</span>
           </button>
 
           <button
@@ -374,10 +358,11 @@ export function HomeView(props: HomeViewProps) {
           )}
         </div>
 
-        <div class="search-box-wrap" style={{ marginBottom: "12px" }}>
+        <div class="search-field" style={{ marginBottom: "12px" }}>
+          <IconSearch class="search-field-icon" size={16} />
           <input
             type="search"
-            class="search-input"
+            class="search-input search-input-with-icon"
             placeholder="Search library…"
             aria-label="Search library"
             data-testid="archive-search-input"

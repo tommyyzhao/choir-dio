@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "preact/hooks";
 import type { PartName } from "../../shared/baml.js";
 import { getPartColors } from "../theme/palettes.js";
-import type { AuraMode, DesignStyleSpec } from "../theme/styles.js";
+import type { DesignStyleSpec } from "../theme/styles.js";
 
 export interface AuraReactiveState {
   energy: number;
@@ -14,7 +14,7 @@ export interface AuraReactiveState {
 
 export function createInitialAuraReactiveState(): AuraReactiveState {
   return {
-    energy: 0.12,
+    energy: 0.14,
     resonance: 0,
     tempoPhase: 0,
     touchX: 0.5,
@@ -43,6 +43,7 @@ void main() {
 }
 `;
 
+// Monotonically integrated CPU uPhase prevents wave-phase rewinding or shimmering when playback pauses/resumes.
 const FRAGMENT_SHADER = `#version 300 es
 precision highp float;
 
@@ -50,8 +51,8 @@ in vec2 vUv;
 out vec4 fragColor;
 
 uniform vec2 uResolution;
-uniform float uTime;
-uniform float uMode;
+uniform float uPhase;
+uniform float uTouchTime;
 uniform float uIsDark;
 uniform float uIntensity;
 uniform vec3 uBackColor;
@@ -61,7 +62,6 @@ uniform vec3 uTertiaryColor;
 uniform vec3 uWarmGlow;
 uniform float uEnergy;
 uniform float uResonance;
-uniform float uTempoPhase;
 uniform vec2 uTouch;
 uniform float uTouchPulse;
 
@@ -94,96 +94,57 @@ float causticField(vec2 uv, float aspect, float t, float scale, float sharp) {
 
 void main() {
   float aspect = uResolution.x / max(1.0, uResolution.y);
-  float phase = uTime * (0.72 + 0.42 * uEnergy) + uTempoPhase * 0.28;
-  float warp = 0.03 + 0.015 * sin(uTime * 0.36);
+  float phase = uPhase;
+  float warp = 0.03 + 0.014 * sin(phase * 0.48);
 
   // Pole-free top & bottom acoustic halos
-  float ringFreq = mix(19.0, 22.0, step(0.5, uMode) * (1.0 - step(1.5, uMode)));
-  float topRings = ringField(vUv, vec2(0.5, 1.04), aspect, ringFreq, phase, warp);
-  float botRings = ringField(vUv, vec2(0.5, -0.04), aspect, ringFreq * 0.95, phase * 0.9 + 1.1, warp);
+  float topRings = ringField(vUv, vec2(0.5, 1.04), aspect, 19.0, phase, warp);
+  float botRings = ringField(vUv, vec2(0.5, -0.04), aspect, 18.0, phase * 0.9 + 1.1, warp);
 
-  // Prismatic stained-glass caustics with tiny dispersion offset
-  float scale = 2.75;
-  float sharp = 1.62;
-  if (uMode > 0.5 && uMode < 1.5) {
-    scale = 3.05;
-    sharp = 1.55;
-  } else if (uMode > 1.5 && uMode < 2.5) {
-    scale = 2.05;
-    sharp = 1.25;
-  } else if (uMode > 2.5) {
-    scale = 2.7;
-    sharp = 1.72;
-  }
-
+  // Prismatic stained-glass caustics with tiny chromatic dispersion offset
+  float scale = mix(2.75, 2.7, uIsDark);
+  float sharp = mix(1.62, 1.72, uIsDark);
   float cMain = causticField(vUv, aspect, phase * 0.85, scale, sharp);
   float cPrism = causticField(vUv + vec2(0.014, -0.018), aspect, phase * 0.85 + 0.22, scale * 1.04, sharp);
 
-  // Interactive water ripple on pointer tap/move
+  // Interactive gentle water ripple on pointer tap
   vec2 dt = vUv - uTouch;
   dt.x *= aspect;
   float dr = sqrt(dot(dt, dt) + 0.002);
-  float touchWave = (0.5 + 0.5 * cos(dr * 26.0 - uTime * 3.2)) * exp(-dr * dr * 9.5) * uTouchPulse;
+  float touchWave = (0.5 + 0.5 * cos(dr * 26.0 - uTouchTime * 3.2)) * exp(-dr * dr * 9.5) * uTouchPulse;
 
-  // Cathedral diagonal light envelope (softest in middle reading lane)
+  // Cathedral diagonal light envelope (calmest through the middle reading lane)
   float diag = clamp((vUv.y - 0.5) * 0.85 + (0.5 - vUv.x) * 0.55, -1.0, 1.0);
   float sunWash = smoothstep(0.06, 0.72, abs(diag)) * 0.78 + 0.22;
   float midCalm = smoothstep(0.05, 0.44, abs(vUv.y - 0.5));
-
   float halos = topRings + botRings * 1.05;
-  float glassField = 0.0;
-  if (uMode < 0.5) {
-    // 0: Sunlit Stained Glass (diagonal sunbeams + prismatic caustics)
-    glassField = cMain * sunWash * 0.95 + halos * 0.42 + touchWave * 0.75;
-  } else if (uMode < 1.5) {
-    // 1: Rose Window Prism (concentric rose-window rings + jewel facets)
-    glassField = halos * 0.78 + cMain * 0.58 + touchWave * 0.75;
-  } else if (uMode < 2.5) {
-    // 2: Clerestory Mist (whisper-quiet high-key daylight glass wash)
-    glassField = (cMain * 0.55 + halos * 0.46) * (0.45 + 0.55 * midCalm) + touchWave * 0.6;
-  } else {
-    // 3: Stained-Glass Caustics (Canonical Dark)
-    glassField = cMain * 0.85 + halos * 0.72 + touchWave * 0.8;
-  }
+
+  float lightGlass = cMain * sunWash * 0.95 + halos * 0.42 + touchWave * 0.75;
+  float darkGlass = cMain * 0.85 + halos * 0.72 + touchWave * 0.8;
+  float glassField = mix(lightGlass, darkGlass, uIsDark);
 
   vec3 sunGold = vec3(0.95, 0.78, 0.44);
-  float bandMix = clamp(vUv.y * 0.58 + 0.16 * sin(vUv.x * 3.8 + uTime * 0.3), 0.0, 1.0);
+  float bandMix = clamp(vUv.y * 0.58 + 0.16 * sin(vUv.x * 3.8 + phase * 0.4), 0.0, 1.0);
   vec3 prismBase = mix(uSecondaryColor, uPrimaryColor, bandMix);
   vec3 prismEdge = mix(uTertiaryColor, sunGold, clamp(0.28 + 0.42 * sin(vUv.x * 4.2 + phase * 0.35), 0.0, 1.0));
   vec3 prismTint = mix(prismBase, prismEdge, clamp(cPrism * 0.65, 0.0, 0.85));
   vec3 resTint = mix(prismTint, uWarmGlow, clamp(uResonance * 0.68, 0.0, 0.68));
 
-  vec3 col = uBackColor;
-  if (uIsDark > 0.5) {
-    float auraStrength = (0.34 + 0.24 * uEnergy) * uIntensity * (0.42 + 0.58 * midCalm);
-    vec3 glowCol = resTint * (1.16 + 0.3 * uResonance);
-    col = mix(col, glowCol, clamp(glassField * auraStrength, 0.0, 0.86));
-    float crest = smoothstep(0.62, 1.05, cMain * 0.72 + halos * 0.45) * 0.24 * uIntensity;
-    col += mix(uTertiaryColor, uWarmGlow, 0.32 + 0.45 * uResonance) * crest;
-  } else {
-    float auraStrength = (0.25 + 0.14 * uEnergy) * uIntensity * (0.36 + 0.64 * midCalm);
-    vec3 sunlitColor = mix(resTint, vec3(1.0, 0.985, 0.96), 0.32);
-    col = mix(col, sunlitColor, clamp(glassField * auraStrength, 0.0, 0.48));
-    float crest = smoothstep(0.66, 1.05, cMain * 0.72 + cPrism * 0.38) * 0.12 * uIntensity;
-    col = mix(col, mix(prismEdge, vec3(1.0), 0.36), crest);
-  }
+  // Blend light and dark renders smoothly by uIsDark so theme toggles cross-fade without flashing
+  float darkStrength = (0.34 + 0.18 * uEnergy) * uIntensity * (0.42 + 0.58 * midCalm);
+  vec3 darkCol = mix(uBackColor, resTint * (1.16 + 0.26 * uResonance), clamp(glassField * darkStrength, 0.0, 0.86));
+  float darkCrest = smoothstep(0.62, 1.05, cMain * 0.72 + halos * 0.45) * 0.24 * uIntensity;
+  darkCol += mix(uTertiaryColor, uWarmGlow, 0.32 + 0.45 * uResonance) * darkCrest;
 
-  fragColor = vec4(col, 1.0);
+  float lightStrength = (0.25 + 0.11 * uEnergy) * uIntensity * (0.36 + 0.64 * midCalm);
+  vec3 sunlitColor = mix(resTint, vec3(1.0, 0.985, 0.96), 0.32);
+  vec3 lightCol = mix(uBackColor, sunlitColor, clamp(glassField * lightStrength, 0.0, 0.48));
+  float lightCrest = smoothstep(0.66, 1.05, cMain * 0.72 + cPrism * 0.38) * 0.12 * uIntensity;
+  lightCol = mix(lightCol, mix(prismEdge, vec3(1.0), 0.36), lightCrest);
+
+  fragColor = vec4(mix(lightCol, darkCol, uIsDark), 1.0);
 }
 `;
-
-function modeToIndex(mode: AuraMode): number {
-  switch (mode) {
-    case "sunlit-caustics":
-      return 0;
-    case "rose-window":
-      return 1;
-    case "clerestory-mist":
-      return 2;
-    case "stained-caustics":
-      return 3;
-  }
-}
 
 function compileShader(
   gl: WebGL2RenderingContext,
@@ -295,8 +256,8 @@ export function AcousticAura(props: AcousticAuraProps) {
 
     const vao = gl.createVertexArray();
     const uResolution = gl.getUniformLocation(program, "uResolution");
-    const uTime = gl.getUniformLocation(program, "uTime");
-    const uMode = gl.getUniformLocation(program, "uMode");
+    const uPhase = gl.getUniformLocation(program, "uPhase");
+    const uTouchTime = gl.getUniformLocation(program, "uTouchTime");
     const uIsDark = gl.getUniformLocation(program, "uIsDark");
     const uIntensity = gl.getUniformLocation(program, "uIntensity");
     const uBackColor = gl.getUniformLocation(program, "uBackColor");
@@ -306,7 +267,6 @@ export function AcousticAura(props: AcousticAuraProps) {
     const uWarmGlow = gl.getUniformLocation(program, "uWarmGlow");
     const uEnergy = gl.getUniformLocation(program, "uEnergy");
     const uResonance = gl.getUniformLocation(program, "uResonance");
-    const uTempoPhase = gl.getUniformLocation(program, "uTempoPhase");
     const uTouch = gl.getUniformLocation(program, "uTouch");
     const uTouchPulse = gl.getUniformLocation(program, "uTouchPulse");
 
@@ -324,6 +284,10 @@ export function AcousticAura(props: AcousticAuraProps) {
     ];
     let curIntensity = initStyle.auraIntensity;
     let curIsDark = initStyle.tone === "dark" ? 1 : 0;
+    let curEnergy = props.reactiveRef?.current.energy ?? 0.14;
+    let curResonance = props.reactiveRef?.current.resonance ?? 0;
+    let curPhase = 1.8;
+    let touchClock = 0;
 
     let reducedMotion =
       typeof window !== "undefined" &&
@@ -355,19 +319,22 @@ export function AcousticAura(props: AcousticAuraProps) {
       ro.observe(canvas);
     }
 
-    const startMs = performance.now();
+    let lastMs = performance.now();
     let rafId = 0;
     let disposed = false;
 
     const drawFrame = (nowMs: number) => {
       if (!gl || disposed || gl.isContextLost()) return;
+      const dt = Math.max(0, Math.min(0.05, (nowMs - lastMs) * 0.001));
+      lastMs = nowMs;
+
       const { style, part } = targetRef.current;
       const [secPart, tertPart] = getHarmonizingParts(part);
       const pRgb = getPartColors(part, style.palette).rgb;
       const sRgb = getPartColors(secPart, style.palette).rgb;
       const tRgb = getPartColors(tertPart, style.palette).rgb;
 
-      const alpha = reducedMotion ? 1 : 0.08;
+      const alpha = reducedMotion ? 1 : 1 - Math.exp(-dt * 5.2);
       lerp3(curBack, style.backdropRgb, alpha);
       lerp3(curPrimary, pRgb, alpha);
       lerp3(curSecondary, sRgb, alpha);
@@ -376,8 +343,17 @@ export function AcousticAura(props: AcousticAuraProps) {
       curIsDark += ((style.tone === "dark" ? 1 : 0) - curIsDark) * alpha;
 
       const rx = props.reactiveRef?.current;
+      const energyAlpha = reducedMotion ? 1 : 1 - Math.exp(-dt * 2.4);
+      curEnergy += ((rx?.energy ?? 0.14) - curEnergy) * energyAlpha;
+      curResonance += ((rx?.resonance ?? 0) - curResonance) * energyAlpha;
+
+      if (!reducedMotion) {
+        // Monotonic phase integration keeps caustics silk-smooth across pause, resume, and seek.
+        curPhase += dt * (0.56 + 0.18 * curEnergy);
+        touchClock += dt;
+      }
       if (rx && rx.touchPulse > 0.001) {
-        rx.touchPulse *= 0.94;
+        rx.touchPulse *= Math.exp(-dt * 3.8);
       }
 
       gl.viewport(0, 0, bufWidth, bufHeight);
@@ -385,8 +361,8 @@ export function AcousticAura(props: AcousticAuraProps) {
       if (vao) gl.bindVertexArray(vao);
 
       gl.uniform2f(uResolution, bufWidth, bufHeight);
-      gl.uniform1f(uTime, reducedMotion ? 2.4 : (nowMs - startMs) * 0.001);
-      gl.uniform1f(uMode, modeToIndex(style.auraMode));
+      gl.uniform1f(uPhase, reducedMotion ? 2.4 : curPhase);
+      gl.uniform1f(uTouchTime, touchClock);
       gl.uniform1f(uIsDark, curIsDark);
       gl.uniform1f(uIntensity, curIntensity);
       gl.uniform3f(uBackColor, curBack[0], curBack[1], curBack[2]);
@@ -394,9 +370,8 @@ export function AcousticAura(props: AcousticAuraProps) {
       gl.uniform3f(uSecondaryColor, curSecondary[0], curSecondary[1], curSecondary[2]);
       gl.uniform3f(uTertiaryColor, curTertiary[0], curTertiary[1], curTertiary[2]);
       gl.uniform3f(uWarmGlow, 0.34, 0.86, 0.62);
-      gl.uniform1f(uEnergy, rx?.energy ?? 0.14);
-      gl.uniform1f(uResonance, rx?.resonance ?? 0);
-      gl.uniform1f(uTempoPhase, rx?.tempoPhase ?? 0);
+      gl.uniform1f(uEnergy, curEnergy);
+      gl.uniform1f(uResonance, curResonance);
       gl.uniform2f(uTouch, rx?.touchX ?? 0.5, rx?.touchY ?? 0.5);
       gl.uniform1f(uTouchPulse, rx?.touchPulse ?? 0);
 
@@ -413,7 +388,8 @@ export function AcousticAura(props: AcousticAuraProps) {
 
     const kick = () => {
       window.cancelAnimationFrame(rafId);
-      drawFrame(performance.now());
+      lastMs = performance.now();
+      drawFrame(lastMs);
       if (!reducedMotion && !document.hidden) {
         rafId = window.requestAnimationFrame(tick);
       }

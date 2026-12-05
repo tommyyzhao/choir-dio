@@ -20,8 +20,16 @@ export function AuthModal(props: AuthModalProps) {
     if (!props.open) {
       setError(null);
       setBusy(false);
+      return;
     }
-  }, [props.open]);
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        props.onClose();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [props.open, props.onClose]);
 
   if (!props.open) return null;
 

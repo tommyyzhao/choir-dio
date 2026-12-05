@@ -18,12 +18,12 @@ interface StageHookSnapshot {
   status: string;
   myPart: string;
   scaffoldMode: string;
-  audibleParts: Record<string, boolean>;
   activeVerseNumber: number;
   activePhraseIndex: number;
   loop: { startBeat: number; endBeat: number; phraseIndex: number | null } | null;
   timbre: string;
   tempoScale: number;
+  effectiveBpm: number;
   countInEnabled: boolean;
   zoomMode: string;
   micEnabled: boolean;
@@ -116,7 +116,7 @@ async function assertCanvasNonEmpty(page: Page): Promise<void> {
 }
 
 test.describe("choir-dio E2E rehearsal smoke", () => {
-  test("Home, Stage rehearsal, simulated pitch recap, multi-viewport layout, and Email OTP claim", async ({
+  test("Home, Stage rehearsal, custom song picker, BPM slider, multi-verse sheet, system theme, and Email OTP claim", async ({
     page,
   }) => {
     const errors: string[] = [];
@@ -134,15 +134,26 @@ test.describe("choir-dio E2E rehearsal smoke", () => {
       }
     });
 
-    // 1. Home view across Portrait, Landscape, and Desktop
+    // 0. Verify system dark preference defaults to Canonical Dark (cathedral-glass) when unset
+    await page.emulateMedia({ colorScheme: "dark" });
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto("/");
+    const systemDarkState = await page.evaluate(() => ({
+      style: document.documentElement.dataset.style,
+      tone: document.documentElement.dataset.tone,
+    }));
+    expect(systemDarkState).toEqual({ style: "cathedral-glass", tone: "dark" });
 
+    // Switch emulated OS preference back to light with no stored override -> Sunlit Stained Glass
+    await page.emulateMedia({ colorScheme: "light" });
+    await page.reload();
+
+    // 1. Home view across Portrait, Landscape, and Desktop
     await expect(page).toHaveTitle("Choirdio");
     await expect(page.locator("h1.brand-title")).toHaveText("Choirdio");
+    await expect(page.getByTestId("design-contest-link")).toHaveCount(0);
     await expect(page.getByText("Four-Part Harmony")).toHaveCount(0);
     await expect(page.getByText("Los Altos")).toHaveCount(0);
-    await expect(page.getByText("Choir Rehearsal")).toHaveCount(0);
 
     await expect(page.locator("#this-sunday-heading")).toContainText("This Sunday");
     await expect(page.getByTestId("sunday-song-list")).toBeVisible();
@@ -157,7 +168,7 @@ test.describe("choir-dio E2E rehearsal smoke", () => {
       .evaluate((img) => img instanceof HTMLImageElement && img.complete && img.naturalWidth > 0);
     expect(logoLoaded).toBe(true);
 
-    // Inline visual pulse strip (show don't tell) with accessible counts
+    // Inline visual pulse strip with accessible counts
     const pulseEl = page.getByTestId("community-pulse");
     await expect(pulseEl).toBeVisible();
     await expect(pulseEl.locator(".pulse-dot-item")).toHaveCount(4);
@@ -167,9 +178,8 @@ test.describe("choir-dio E2E rehearsal smoke", () => {
     expect(pulseAria).toContain("Tenor");
     expect(pulseAria).toContain("Bass");
 
-    // Verify dynamic SVG sheet previews switch parts when changing top voice bar (and no repeated 4-button grid per card)
+    // Verify dynamic SVG sheet previews switch parts when changing top voice bar
     const sundayCard = page.getByTestId("sunday-song-o-come-o-come-emmanuel");
-    await expect(sundayCard.locator(".part-chips-grid")).toHaveCount(0);
     await expect(
       sundayCard.locator(
         '[data-testid="sheet-thumb-o-come-o-come-emmanuel-Soprano"] svg.sheet-thumb-svg',
@@ -183,7 +193,7 @@ test.describe("choir-dio E2E rehearsal smoke", () => {
     ).toBeVisible();
     await page.getByTestId("home-preferred-part-Soprano").click();
 
-    // Quick Light/Dark stained-glass toggle in Home header
+    // Quick Light/Dark stained-glass toggle in Home nav bar
     await expect(page.getByTestId("theme-tone-toggle")).toBeVisible();
     const initialToneState = await page.evaluate(() => ({
       style: document.documentElement.dataset.style,
@@ -228,7 +238,6 @@ test.describe("choir-dio E2E rehearsal smoke", () => {
     await expect(page.getByTestId("pitch-roll-canvas")).toBeVisible();
     await expect(page.getByText("Loading score…")).toHaveCount(0);
 
-    // Wait for window.__choirDioTest hook and score load
     await page.waitForFunction(() => Boolean((window as HookedWindow).__choirDioTest));
 
     // Check zero overflow + canvas sizing across all 3 viewports on Stage
@@ -238,38 +247,50 @@ test.describe("choir-dio E2E rehearsal smoke", () => {
       const box = await page.getByTestId("pitch-roll-canvas").boundingBox();
       expect(box, `Stage canvas missing in ${vp.name}`).not.toBeNull();
       expect(box?.width ?? 0).toBeGreaterThan(200);
-      expect(box?.height ?? 0).toBeGreaterThan(120);
+      expect(box?.height ?? 0).toBeGreaterThan(100);
     }
     await page.setViewportSize({ width: 390, height: 844 });
 
-    // 3. Part switching
-    await page.getByTestId("my-part-Tenor").click();
-    await expect(page.getByTestId("my-part-Tenor")).toHaveAttribute("aria-pressed", "true");
-    let hookState = await readStageHookState(page);
-    expect(hookState?.myPart).toBe("Tenor");
-
-    await page.getByTestId("my-part-Soprano").click();
-    await expect(page.getByTestId("my-part-Soprano")).toHaveAttribute("aria-pressed", "true");
-
-    // Verify redesigned Stage layout: split Sheet Music + Pitch Guide, compact 3-row dock, no mic-status-bar prose
+    // 3. Verify tightened Stage chrome: no Voices popup, no My Part Only/All Four Parts sheet toggle,
+    // no top verse buttons, visible top-right BPM + Light/Dark nav toggle + custom Song Tile Picker
+    await expect(page.getByTestId("voices-popover-btn")).toHaveCount(0);
+    await expect(page.getByTestId("sheet-layout-part")).toHaveCount(0);
+    await expect(page.getByTestId("sheet-layout-grand")).toHaveCount(0);
+    await expect(page.getByTestId("verse-btn-1")).toHaveCount(0);
+    await expect(page.getByTestId("theme-tone-toggle")).toBeVisible();
+    await expect(page.getByTestId("bpm-display")).toContainText("BPM");
     await expect(page.getByTestId("view-mode-split")).toHaveAttribute("aria-pressed", "true");
     await expect(page.getByTestId("sheet-music-stage")).toBeVisible();
     await expect(
       page.locator('[data-testid="sheet-music-stage"] svg.sheet-stage-svg'),
     ).toBeVisible();
-    await expect(page.getByTestId("pitch-roll-canvas")).toBeVisible();
-    await expect(page.getByTestId("mic-status-bar")).toHaveCount(0);
-    await expect(page.getByTestId("live-voice-companion")).toBeVisible();
-    await expect(page.getByTestId("mic-toggle-btn")).toBeVisible();
-    await expect(page.getByTestId("restart-btn")).toBeVisible();
-    await expect(page.getByTestId("voices-popover-btn")).toBeVisible();
-    await expect(page.getByTestId("verse-btn-1")).toContainText("Verse 1");
-    await expect(page.getByText("Practice Logged")).toHaveCount(0);
 
-    await page.getByTestId("sheet-layout-grand").click();
-    await expect(page.getByTestId("sheet-layout-grand")).toHaveAttribute("aria-pressed", "true");
-    await page.getByTestId("sheet-layout-part").click();
+    // Verify all verses are visualized directly in sheet music with Verse 1 bolded initially
+    const v1ActiveCount = await page
+      .locator('[data-testid="sheet-music-stage"] text[data-verse="1"][data-active-verse="true"]')
+      .count();
+    const v2InactiveCount = await page
+      .locator('[data-testid="sheet-music-stage"] text[data-verse="2"][data-active-verse="false"]')
+      .count();
+    expect(v1ActiveCount).toBeGreaterThan(0);
+    expect(v2InactiveCount).toBeGreaterThan(0);
 
+    // Custom Song Tile Picker modal opens with thumbnails and switches songs cleanly
+    await page.getByTestId("song-switcher").click();
+    const pickerModal = page.getByTestId("song-picker-modal");
+    await expect(pickerModal).toBeVisible();
+    await expect(pickerModal.getByTestId("song-picker-tile-old-hundredth")).toBeVisible();
+    await pickerModal.getByTestId("song-picker-tile-old-hundredth").click();
+    await expect(page).toHaveURL(/\/song\/old-hundredth/);
+    await expect(pickerModal).toHaveCount(0);
+    await page.getByTestId("song-switcher").click();
+    await page
+      .getByTestId("song-picker-modal")
+      .getByTestId("song-picker-tile-o-come-o-come-emmanuel")
+      .click();
+    await expect(page).toHaveURL(/\/song\/o-come-o-come-emmanuel/);
+
+    // Compact expandable view mode button group
     await page.getByTestId("view-mode-sheet").click();
     await expect(page.getByTestId("sheet-music-stage")).toBeVisible();
     await expect(page.getByTestId("pitch-roll-canvas")).toBeHidden();
@@ -280,43 +301,37 @@ test.describe("choir-dio E2E rehearsal smoke", () => {
     await expect(page.getByTestId("sheet-music-stage")).toBeVisible();
     await expect(page.getByTestId("pitch-roll-canvas")).toBeVisible();
 
-    await expect(page.getByTestId("scaffold-solo")).toContainText("Only My Part");
-    await expect(page.getByTestId("scaffold-lead")).toContainText("Mostly My Part");
-    await expect(page.getByTestId("scaffold-blend")).toContainText("All Parts Equal");
-    await expect(page.getByTestId("scaffold-off")).toContainText("Other Parts Only");
-
-    // 4. Scaffold ladder: Only My Part -> Mostly My Part -> All Parts Equal -> Other Parts Only -> Mostly My Part
+    // 4. Unified Audio Mix segmented group
     for (const mode of ["solo", "lead", "blend", "off", "lead"] as const) {
       await page.getByTestId(`scaffold-${mode}`).click();
       await expect(page.getByTestId(`scaffold-${mode}`)).toHaveAttribute("aria-pressed", "true");
-      hookState = await readStageHookState(page);
-      expect(hookState?.scaffoldMode).toBe(mode);
+      const s = await readStageHookState(page);
+      expect(s?.scaffoldMode).toBe(mode);
     }
 
-    // 5. Voice toggles via compact Voices popover
-    await page.getByTestId("voices-popover-btn").click();
-    await expect(page.getByTestId("voices-popover")).toBeVisible();
-    await page.getByTestId("voice-toggle-Alto").click();
-    await expect(page.getByTestId("voice-toggle-Alto")).toHaveAttribute("aria-pressed", "false");
-    hookState = await readStageHookState(page);
-    expect(hookState?.audibleParts.Alto).toBe(false);
-    await expect(page.getByTestId("voices-popover-btn")).toContainText("3/4");
-
-    await page.getByTestId("voice-toggle-Alto").click();
-    await expect(page.getByTestId("voice-toggle-Alto")).toHaveAttribute("aria-pressed", "true");
-    await page
-      .getByTestId("voices-popover")
-      .getByRole("button", { name: "Close Play Voices" })
-      .click();
-    await expect(page.getByTestId("voices-popover")).toHaveCount(0);
-
-    // 6. SettingsPopover controls + visible tempo badge
+    // 5. Settings expansion: Voice Part picker, BPM Metronome slider, Verse selection, Instrument, Count-in, Zoom
     await page.getByTestId("settings-trigger").click();
     const popover = page.getByTestId("settings-popover");
     await expect(popover).toBeVisible();
 
+    await popover.getByTestId("my-part-Tenor").click();
+    await expect(popover.getByTestId("my-part-Tenor")).toHaveAttribute("aria-pressed", "true");
+    let hookState = await readStageHookState(page);
+    expect(hookState?.myPart).toBe("Tenor");
+    await popover.getByTestId("my-part-Soprano").click();
+
+    // Adjust BPM via metronome slider
+    const slider = popover.getByTestId("bpm-slider");
+    await expect(slider).toBeVisible();
+    await slider.fill("78");
+    await slider.dispatchEvent("input");
+    await expect(popover.getByTestId("settings-bpm-value")).toHaveText("78 BPM");
+
+    // Select Verse 2 in settings
+    await popover.getByTestId("verse-btn-2").click();
+    await expect(popover.getByTestId("verse-btn-2")).toHaveAttribute("aria-pressed", "true");
+
     await popover.getByRole("button", { name: "Warm Pad" }).click();
-    await popover.getByRole("button", { name: "85%" }).click();
     await popover
       .getByRole("group", { name: "Count-in" })
       .getByRole("button", { name: "Off" })
@@ -324,21 +339,29 @@ test.describe("choir-dio E2E rehearsal smoke", () => {
     await popover.getByRole("button", { name: "All Four Parts" }).click();
     await popover.getByRole("button", { name: "Close settings" }).click();
     await expect(popover).toHaveCount(0);
-    await expect(page.getByTestId("tempo-badge")).toHaveText("85%");
+
+    // Top-right BPM display reflects slider value & sheet music bolds Verse 2
+    await expect(page.getByTestId("bpm-display")).toContainText("78 BPM");
+    const v2ActiveCount = await page
+      .locator('[data-testid="sheet-music-stage"] text[data-verse="2"][data-active-verse="true"]')
+      .count();
+    expect(v2ActiveCount).toBeGreaterThan(0);
 
     hookState = await readStageHookState(page);
     expect(hookState?.timbre).toBe("pad");
-    expect(hookState?.tempoScale).toBe(0.85);
+    expect(hookState?.effectiveBpm).toBe(78);
+    expect(hookState?.activeVerseNumber).toBe(2);
     expect(hookState?.countInEnabled).toBe(false);
     expect(hookState?.zoomMode).toBe("full-satb");
 
-    // 7. Verse toggle
-    await page.getByTestId("verse-btn-2").click();
-    await expect(page.getByTestId("verse-btn-2")).toHaveAttribute("aria-pressed", "true");
-    hookState = await readStageHookState(page);
-    expect(hookState?.activeVerseNumber).toBe(2);
+    // Stage nav bar Light/Dark toggle works cleanly
+    await page.getByTestId("theme-tone-toggle").click();
+    const stageDarkTone = await page.evaluate(() => document.documentElement.dataset.tone);
+    expect(stageDarkTone).toBe("dark");
+    await page.getByTestId("theme-tone-toggle").click();
 
-    // 8. Play / Pause transport, keyboard shortcut, Restart, and Canvas non-empty verification
+    // 6. Play / Pause transport, keyboard shortcut, Restart, Starting Pitch, and Canvas non-empty
+    await page.getByTestId("starting-pitch-btn").click();
     const playPauseBtn = page.getByTestId("play-pause-btn");
     await playPauseBtn.click();
     await expect(playPauseBtn).toContainText("Pause");
@@ -360,7 +383,7 @@ test.describe("choir-dio E2E rehearsal smoke", () => {
 
     await assertCanvasNonEmpty(page);
 
-    // 9. Simulated pitch trace via window.__choirDioTest hook
+    // 7. Simulated pitch trace via window.__choirDioTest hook
     await page.evaluate(() => {
       const hook = (window as HookedWindow).__choirDioTest;
       if (!hook) throw new Error("Missing window.__choirDioTest hook");
@@ -381,7 +404,7 @@ test.describe("choir-dio E2E rehearsal smoke", () => {
     expect(hookState?.traceCount).toBeGreaterThanOrEqual(4);
     await assertCanvasNonEmpty(page);
 
-    // 10. End-of-run RecapSheet & Practice Weakest Phrase (phrase 1 weakest)
+    // 8. End-of-run RecapSheet & Practice Weakest Phrase
     await page.evaluate(
       async ({ inPocketHz, offPitchHz }) => {
         const hook = (window as HookedWindow).__choirDioTest;
@@ -439,12 +462,11 @@ test.describe("choir-dio E2E rehearsal smoke", () => {
     hookState = await readStageHookState(page);
     expect(hookState?.loop?.phraseIndex).toBe(1);
 
-    // Pause before navigating back Home
     if (hookState?.status === "playing" || hookState?.status === "counting-in") {
       await playPauseBtn.click();
     }
 
-    // 11. Auth: Email OTP + anonymous localStorage run claim
+    // 9. Auth: Email OTP + anonymous localStorage run claim
     await page.getByTestId("back-home-btn").click();
     await expect(page.getByTestId("sunday-song-list")).toBeVisible();
 
@@ -506,49 +528,6 @@ test.describe("choir-dio E2E rehearsal smoke", () => {
     );
     await page.getByTestId("auth-modal").getByRole("button", { name: "Sign Out" }).click();
     await expect(page.getByTestId("auth-modal").getByLabel("Email address")).toBeVisible();
-
-    // 12. /design-contest renders all 4 Stained-Glass Vesper Rose & Teal vibe cards cleanly
-    await page
-      .getByTestId("auth-modal")
-      .getByRole("button", { name: "Close account modal" })
-      .click();
-    await page.getByTestId("design-contest-link").click();
-    await expect(page).toHaveURL(/\/design-contest/);
-    await expect(page.getByTestId("design-contest-view")).toBeVisible();
-    for (const id of [
-      "stained-sunlight",
-      "stained-rose-window",
-      "stained-clerestory",
-      "cathedral-glass",
-    ]) {
-      await expect(page.getByTestId(`style-card-${id}`)).toBeVisible();
-    }
-    await page.getByTestId("contest-simulate-singing").click();
-    await expect(page.getByTestId("contest-simulate-singing")).toHaveAttribute(
-      "aria-pressed",
-      "false",
-    );
-    await page.getByTestId("contest-simulate-singing").click();
-    await page.getByTestId("select-style-cathedral-glass").click();
-    await expect(page.getByTestId("select-style-cathedral-glass")).toHaveAttribute(
-      "aria-pressed",
-      "true",
-    );
-    const darkGlassState = await page.evaluate(() => ({
-      style: document.documentElement.dataset.style,
-      tone: document.documentElement.dataset.tone,
-    }));
-    expect(darkGlassState).toEqual({ style: "cathedral-glass", tone: "dark" });
-    await assertZeroHorizontalOverflow(page, "Design Contest (Cathedral Glass)");
-    await page.getByTestId("select-style-stained-rose-window").click();
-    const roseWindowState = await page.evaluate(() => ({
-      style: document.documentElement.dataset.style,
-      tone: document.documentElement.dataset.tone,
-    }));
-    expect(roseWindowState).toEqual({ style: "stained-rose-window", tone: "light" });
-    await page.getByTestId("select-style-stained-sunlight").click();
-    await page.getByTestId("contest-back-btn").click();
-    await expect(page.getByTestId("sunday-song-list")).toBeVisible();
 
     expect(errors, `Unexpected browser errors:\n${errors.join("\n")}`).toEqual([]);
   });

@@ -7,16 +7,12 @@ import {
   subscribeDesignStyle,
 } from "../theme/styles.js";
 import { AuthModal } from "./AuthModal.js";
-import { DesignContestView } from "./DesignContestView.js";
 import { HomeView } from "./HomeView.js";
 import { StageView } from "./StageView.js";
 
-type AppRoute = { kind: "home" } | { kind: "stage"; slug: string } | { kind: "contest" };
+type AppRoute = { kind: "home" } | { kind: "stage"; slug: string };
 
 function parseLocationRoute(pathname: string): AppRoute {
-  if (/^\/design-contest\/?$/.test(pathname)) {
-    return { kind: "contest" };
-  }
   const match = /^\/song\/([^/]+)\/?$/.exec(pathname);
   if (match?.[1]) {
     try {
@@ -78,10 +74,9 @@ export function App() {
   }, [session]);
 
   useEffect(() => {
-    if (route.kind === "contest") return;
     void refreshHomeData();
     void session.loadMe().catch(() => undefined);
-  }, [refreshHomeData, route.kind, session]);
+  }, [refreshHomeData, session]);
 
   useEffect(() => {
     const onPopState = () => {
@@ -99,13 +94,6 @@ export function App() {
     void refreshHomeData();
   }, [refreshHomeData]);
 
-  const navigateContest = useCallback(() => {
-    if (window.location.pathname !== "/design-contest") {
-      window.history.pushState(null, "", "/design-contest");
-    }
-    setRoute({ kind: "contest" });
-  }, []);
-
   const navigateSong = useCallback(
     (slug: string, part?: PartName) => {
       if (part) {
@@ -122,14 +110,6 @@ export function App() {
 
   const routeKey = route.kind === "stage" ? `stage:${route.slug}` : route.kind;
 
-  if (route.kind === "contest") {
-    return (
-      <div key={routeKey} class="view-stage-transition">
-        <DesignContestView onBack={navigateHome} />
-      </div>
-    );
-  }
-
   if (route.kind === "stage") {
     return (
       <>
@@ -140,6 +120,7 @@ export function App() {
             snapshot={snapshot}
             designStyle={designStyle}
             serviceSet={serviceSet}
+            allSongs={archiveSongs}
             onBack={navigateHome}
             onSwitchSong={(nextSlug) => navigateSong(nextSlug)}
           />
@@ -168,7 +149,6 @@ export function App() {
           error={homeError}
           onSelectSong={navigateSong}
           onOpenAuth={() => setAuthOpen(true)}
-          onOpenDesignContest={navigateContest}
         />
       </div>
       <AuthModal

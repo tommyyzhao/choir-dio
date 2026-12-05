@@ -556,21 +556,26 @@ function renderSystemSvgContent(
         .filter((n) => n.isMyPart)
         .map((note) => renderNote(note, stepGap, activeBeat, layout === "grand", scheme))}
 
-      {/* Verse syllable lyrics aligned cleanly beneath the staff */}
+      {/* All verses stacked tightly beneath the staff; active verse is bolded */}
       {sys.lyrics.map((lyr, idx) => {
         const isCurrent =
+          !lyr.isVerseNumber &&
+          lyr.isActiveVerse &&
           activeBeat !== null &&
           activeBeat >= lyr.startBeat - 0.02 &&
           activeBeat < lyr.endBeat + 0.02;
         return (
           <text
-            key={`${sys.index}-lyr-${idx}-${lyr.startBeat}`}
+            key={`${sys.index}-v${lyr.verseNumber}-lyr-${idx}-${lyr.startBeat}`}
             x={lyr.x}
             y={lyr.y}
-            text-anchor="middle"
-            font-size="9.5"
-            font-weight={isCurrent ? "700" : "500"}
-            fill={isCurrent ? myColors.main : COLOR_INK}
+            text-anchor={lyr.isVerseNumber ? "end" : "middle"}
+            font-size={lyr.isVerseNumber ? "8.5" : "9.5"}
+            font-weight={lyr.isActiveVerse ? "700" : "400"}
+            opacity={lyr.isActiveVerse ? "1" : "0.6"}
+            fill={isCurrent ? myColors.main : lyr.isActiveVerse ? COLOR_INK : COLOR_HARMONY}
+            data-verse={lyr.verseNumber}
+            data-active-verse={lyr.isActiveVerse ? "true" : "false"}
           >
             {lyr.text}
           </text>
@@ -632,7 +637,7 @@ export function SheetMusicThumbnail(props: SheetMusicThumbnailProps) {
           borderColor: partTokens.border,
         }}
       >
-        <VoiceIcon family={iconFamily} part={part} size={13} />
+        <VoiceIcon family={iconFamily} part={part} size={18} />
         <span>{part}</span>
       </div>
       <svg
@@ -668,22 +673,18 @@ export interface SheetMusicStageProps {
   activeVerseNumber: number;
   currentBeat: number;
   loop: LoopRange | null;
-  layout: NotationLayout;
   palette?: PartPaletteScheme;
-  iconFamily?: IconFamily;
-  hideToolbar?: boolean;
-  onChangeLayout: (layout: NotationLayout) => void;
   onSeekBeat: (beat: number) => void;
 }
 
 /**
- * Full synchronized vector SVG sheet music view displayed side-by-side with the Pitch Guide.
+ * Full synchronized vector SVG SATB grand-staff sheet music view displaying all verses
+ * with the active verse bolded and the singer's part highlighted.
  */
 export function SheetMusicStage(props: SheetMusicStageProps) {
-  const { score, myPart, activeVerseNumber, currentBeat, loop, layout } = props;
+  const { score, myPart, activeVerseNumber, currentBeat, loop } = props;
   const scheme = props.palette ?? getActivePalette();
   const partTokens = getPartColors(myPart, scheme);
-  const iconFamily = props.iconFamily ?? "critters";
   const scrollWrapRef = useRef<HTMLDivElement | null>(null);
   const [containerWidth, setContainerWidth] = useState(560);
   const lastScrolledSystemRef = useRef<number>(-1);
@@ -708,11 +709,11 @@ export function SheetMusicStage(props: SheetMusicStageProps) {
     return engraveSheetMusic(score, {
       mode: "full",
       myPart,
-      layout,
+      layout: "grand",
       activeVerseNumber,
       systemWidth: containerWidth,
     });
-  }, [score, myPart, layout, activeVerseNumber, containerWidth]);
+  }, [score, myPart, activeVerseNumber, containerWidth]);
 
   const playhead = useMemo(() => {
     if (!engraved) return null;
@@ -778,38 +779,6 @@ export function SheetMusicStage(props: SheetMusicStageProps) {
       aria-label="Sheet music score"
       data-testid="sheet-music-stage"
     >
-      {!props.hideToolbar && (
-        <div class="sheet-stage-toolbar">
-          <span class="sheet-stage-title">
-            <span class="sheet-stage-part-pill" style={{ color: partTokens.main }}>
-              <VoiceIcon family={iconFamily} part={myPart} size={15} />
-              <strong>{myPart}</strong>
-            </span>
-            {engraved ? ` · ${engraved.beatsPerMeasure}/${engraved.beatUnit}` : ""}
-          </span>
-          <fieldset class="sheet-layout-switch" aria-label="Score layout">
-            <button
-              type="button"
-              class={`sheet-layout-btn ${layout === "part" ? "sheet-layout-btn-active" : ""}`}
-              aria-pressed={layout === "part"}
-              data-testid="sheet-layout-part"
-              onClick={() => props.onChangeLayout("part")}
-            >
-              My Part Only
-            </button>
-            <button
-              type="button"
-              class={`sheet-layout-btn ${layout === "grand" ? "sheet-layout-btn-active" : ""}`}
-              aria-pressed={layout === "grand"}
-              data-testid="sheet-layout-grand"
-              onClick={() => props.onChangeLayout("grand")}
-            >
-              All Four Parts
-            </button>
-          </fieldset>
-        </div>
-      )}
-
       <div ref={scrollWrapRef} class="sheet-stage-scroll">
         {!engraved ? (
           <div class="sheet-stage-empty">Loading sheet music…</div>

@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "preact/hooks";
 import {
   getPartNotes,
-  PART_NAMES,
   type PartName,
   type PitchSample,
   type RecapSummary,
   type ServiceSet,
   type SongScore,
+  type SongSummary,
 } from "../../shared/baml.js";
 import type {
   AccompanimentReference,
@@ -23,10 +23,10 @@ import {
   classifyPitchZone,
   hzToMidiFloat,
   midiToHz,
+  midiToNoteName,
   octaveEquivalentCents,
 } from "../../shared/player-contracts.js";
 import { findPhraseIndexAtBeat, WebAudioEngine } from "../audio/engine.js";
-import { formatVersePreview, type NotationLayout } from "../notation/engraver.js";
 import { WorkletPitchTracker } from "../pitch/tracker.js";
 import { PitchRollRenderer, type PitchRollRenderState } from "../stage/renderer.js";
 import {
@@ -35,21 +35,28 @@ import {
   scoreSamplesLocally,
 } from "../state/session.js";
 import { getPartColors } from "../theme/palettes.js";
-import type { DesignStyleSpec } from "../theme/styles.js";
+import { type DesignStyleSpec, toggleDesignTone } from "../theme/styles.js";
 import { AcousticAura, createInitialAuraReactiveState } from "./AcousticAura.js";
-import { LiquidPartPicker } from "./LiquidPartPicker.js";
 import { RecapSheet } from "./RecapSheet.js";
 import { SettingsPopover } from "./SettingsPopover.js";
 import { SheetMusicStage } from "./SheetMusicView.js";
+import { SongPickerModal } from "./SongPickerModal.js";
 import {
   IconBack,
+  IconChevronDown,
   IconLoop,
-  IconNote,
+  IconMetronome,
+  IconMic,
+  IconMoon,
   IconPause,
+  IconPitchWave,
   IconPlay,
   IconRestart,
   IconSettings,
-  IconVoices,
+  IconSheetMusic,
+  IconSplitView,
+  IconSun,
+  IconTuningFork,
   VoiceIcon,
   type VoiceIconMood,
 } from "./VoiceIcons.js";
@@ -63,6 +70,7 @@ export interface StageViewProps {
   snapshot: ClientSessionSnapshot;
   designStyle: DesignStyleSpec;
   serviceSet: ServiceSet | null;
+  allSongs: SongSummary[];
   onBack: () => void;
   onSwitchSong: (slug: string) => void;
 }
@@ -79,18 +87,17 @@ export interface ChoirDioTestHook {
     status: PlaybackTransportStatus;
     myPart: PartName;
     scaffoldMode: ScaffoldMode;
-    audibleParts: VoiceToggleMap;
     activeVerseNumber: number;
     activePhraseIndex: number;
     loop: LoopRange | null;
     timbre: TimbreId;
     tempoScale: number;
+    effectiveBpm: number;
     countInEnabled: boolean;
     zoomMode: PitchZoomMode;
     micEnabled: boolean;
     micState: MicStatusState;
     viewMode: StageViewMode;
-    sheetLayout: NotationLayout;
     traceCount: number;
     recapOpen: boolean;
     bleedHintVisible: boolean;
@@ -103,11 +110,18 @@ declare global {
   }
 }
 
+const ALL_AUDIBLE: VoiceToggleMap = {
+  Soprano: true,
+  Alto: true,
+  Tenor: true,
+  Bass: true,
+};
+
 const AUDIO_MIX_OPTIONS: readonly { id: ScaffoldMode; label: string }[] = [
   { id: "solo", label: "Only My Part" },
   { id: "lead", label: "Mostly My Part" },
-  { id: "blend", label: "All Parts Equal" },
-  { id: "off", label: "Other Parts Only" },
+  { id: "blend", label: "All Equal" },
+  { id: "off", label: "Other Parts" },
 ];
 
 const VIEW_MODE_OPTIONS: readonly { id: StageViewMode; label: string }[] = [
@@ -115,6 +129,17 @@ const VIEW_MODE_OPTIONS: readonly { id: StageViewMode; label: string }[] = [
   { id: "sheet", label: "Sheet Music" },
   { id: "pitch", label: "Pitch Guide" },
 ];
+
+function renderViewModeIcon(id: StageViewMode) {
+  switch (id) {
+    case "split":
+      return <IconSplitView size={15} />;
+    case "sheet":
+      return <IconSheetMusic size={15} />;
+    case "pitch":
+      return <IconPitchWave size={15} />;
+  }
+}
 
 function resolveStagePhraseIndex(score: SongScore | null, beat: number): number {
   if (!score || score.phrases.length === 0) return 0;
@@ -148,7 +173,8 @@ function findTargetNoteAtBeat(
       };
     }
   }
-  const fallback = notes[0];
+  const upcoming = notes.find((n) => n.start_beat >= beat);
+  const fallback = upcoming ?? notes[0];
   return fallback
     ? { midi: fallback.midi, phraseIndex: fallback.phrase_index, msSinceOnset: 150 }
     : null;
@@ -192,15 +218,8 @@ function classifyMicError(err: unknown): MicStatusState {
   return "unavailable";
 }
 
-function defaultSheetLayout(): NotationLayout {
-  if (typeof window !== "undefined" && window.innerWidth >= 768) {
-    return "grand";
-  }
-  return "part";
-}
-
 export function StageView(props: StageViewProps) {
-  const { slug, session, snapshot, designStyle, serviceSet } = props;
+  const { slug, session, snapshot, designStyle, serviceSet, allSongs } = props;
   const palette = designStyle.palette;
 
   const [score, setScore] = useState<SongScore | null>(
@@ -212,18 +231,11 @@ export function StageView(props: StageViewProps) {
   const [displayBeat, setDisplayBeat] = useState(0);
   const [myPart, setMyPart] = useState<PartName>(snapshot.preferredPart);
   const [scaffoldMode, setScaffoldMode] = useState<ScaffoldMode>(snapshot.prefs.scaffoldMode);
-  const [audibleParts, setAudibleParts] = useState<VoiceToggleMap>({
-    Soprano: true,
-    Alto: true,
-    Tenor: true,
-    Bass: true,
-  });
   const [timbre, setTimbre] = useState<TimbreId>(snapshot.prefs.timbre);
   const [tempoScale, setTempoScale] = useState<number>(snapshot.prefs.tempoScale);
   const [countInEnabled, setCountInEnabled] = useState<boolean>(snapshot.prefs.countInEnabled);
   const [zoomMode, setZoomMode] = useState<PitchZoomMode>(snapshot.prefs.zoomMode);
   const [viewMode, setViewMode] = useState<StageViewMode>("split");
-  const [sheetLayout, setSheetLayout] = useState<NotationLayout>(() => defaultSheetLayout());
   const [activeVerseNumber, setActiveVerseNumber] = useState(1);
   const [activePhraseIndex, setActivePhraseIndex] = useState(0);
   const [loop, setLoop] = useState<LoopRange | null>(null);
@@ -232,7 +244,8 @@ export function StageView(props: StageViewProps) {
   const [micBlockedDismissed, setMicBlockedDismissed] = useState(false);
   const [bleedRecommended, setBleedRecommended] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [voicesOpen, setVoicesOpen] = useState(false);
+  const [songPickerOpen, setSongPickerOpen] = useState(false);
+  const [pitchCueActive, setPitchCueActive] = useState(false);
   const [recap, setRecap] = useState<RecapSummary | null>(null);
   const [scrubLabel, setScrubLabel] = useState<string | null>(null);
   const [statusToast, setStatusToast] = useState<string | null>(null);
@@ -242,6 +255,7 @@ export function StageView(props: StageViewProps) {
   }>({ mood: "idle", label: null });
 
   const auraReactiveRef = useRef(createInitialAuraReactiveState());
+  const pitchCueTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pitchLiveRef = useRef<{
     zone: PitchFrame["zone"] | null;
     lastFrameAtSec: number;
@@ -284,7 +298,7 @@ export function StageView(props: StageViewProps) {
     currentBeat: 0,
     myPart,
     zoomMode,
-    audibleParts,
+    audibleParts: ALL_AUDIBLE,
     activeVerseNumber,
     activePhraseIndex,
     loop,
@@ -302,7 +316,6 @@ export function StageView(props: StageViewProps) {
     slug,
     myPart,
     scaffoldMode,
-    audibleParts,
     activeVerseNumber,
     activePhraseIndex,
     loop,
@@ -313,7 +326,6 @@ export function StageView(props: StageViewProps) {
     micEnabled,
     micState,
     viewMode,
-    sheetLayout,
     palette,
     designStyle,
     recapOpen: false,
@@ -325,7 +337,6 @@ export function StageView(props: StageViewProps) {
     slug,
     myPart,
     scaffoldMode,
-    audibleParts,
     activeVerseNumber,
     activePhraseIndex,
     loop,
@@ -336,7 +347,6 @@ export function StageView(props: StageViewProps) {
     micEnabled,
     micState,
     viewMode,
-    sheetLayout,
     palette,
     designStyle,
     recapOpen: recap !== null,
@@ -492,7 +502,7 @@ export function StageView(props: StageViewProps) {
       countInEnabled: liveRefs.current.countInEnabled,
       myPart: liveRefs.current.myPart,
       scaffoldMode: liveRefs.current.scaffoldMode,
-      audibleParts: liveRefs.current.audibleParts,
+      audibleParts: ALL_AUDIBLE,
       loop: null,
       sampleBaseUrl: "/samples",
     });
@@ -583,17 +593,14 @@ export function StageView(props: StageViewProps) {
       }
 
       const aura = auraReactiveRef.current;
-      const targetEnergy = playingNow ? (livePitch.zone ? 0.92 : 0.48) : 0.14;
-      const targetResonance = livePitch.zone === "in-pocket" ? 1 : 0;
-      aura.energy += (targetEnergy - aura.energy) * 0.08;
-      aura.resonance += (targetResonance - aura.resonance) * 0.08;
-      aura.tempoPhase = snap.beat;
+      aura.energy = playingNow ? (livePitch.zone ? 0.85 : 0.42) : 0.14;
+      aura.resonance = livePitch.zone === "in-pocket" ? 1 : 0;
 
       const rs = renderStateRef.current;
       rs.currentBeat = snap.beat;
       rs.myPart = liveRefs.current.myPart;
       rs.zoomMode = liveRefs.current.zoomMode;
-      rs.audibleParts = liveRefs.current.audibleParts;
+      rs.audibleParts = ALL_AUDIBLE;
       rs.activeVerseNumber = liveRefs.current.activeVerseNumber;
       rs.activePhraseIndex = phraseIdx;
       rs.loop = liveRefs.current.loop;
@@ -615,6 +622,7 @@ export function StageView(props: StageViewProps) {
 
     return () => {
       window.cancelAnimationFrame(rafId);
+      if (pitchCueTimerRef.current) clearTimeout(pitchCueTimerRef.current);
       unsubTracker();
       unsubSongEnd();
       unsubState();
@@ -725,7 +733,7 @@ export function StageView(props: StageViewProps) {
       audioEngineRef.current?.updateConfig({
         myPart: liveRefs.current.myPart,
         scaffoldMode: liveRefs.current.scaffoldMode,
-        audibleParts: liveRefs.current.audibleParts,
+        audibleParts: ALL_AUDIBLE,
         timbre: liveRefs.current.timbre,
         tempoScale: liveRefs.current.tempoScale,
         countInEnabled: liveRefs.current.countInEnabled,
@@ -847,24 +855,24 @@ export function StageView(props: StageViewProps) {
       },
       getState: () => {
         const snap = audioEngineRef.current?.getPlaybackSnapshot();
+        const baseBpm = scoreRef.current?.default_bpm ?? 92;
         return {
           slug: liveRefs.current.slug,
           currentBeat: snap?.beat ?? 0,
           status: snap?.status ?? "stopped",
           myPart: liveRefs.current.myPart,
           scaffoldMode: liveRefs.current.scaffoldMode,
-          audibleParts: { ...liveRefs.current.audibleParts },
           activeVerseNumber: liveRefs.current.activeVerseNumber,
           activePhraseIndex: liveRefs.current.activePhraseIndex,
           loop: liveRefs.current.loop,
           timbre: liveRefs.current.timbre,
           tempoScale: liveRefs.current.tempoScale,
+          effectiveBpm: Math.round(baseBpm * liveRefs.current.tempoScale),
           countInEnabled: liveRefs.current.countInEnabled,
           zoomMode: liveRefs.current.zoomMode,
           micEnabled: liveRefs.current.micEnabled,
           micState: liveRefs.current.micState,
           viewMode: liveRefs.current.viewMode,
-          sheetLayout: liveRefs.current.sheetLayout,
           traceCount: rendererRef.current?.getTraceCount() ?? 0,
           recapOpen: liveRefs.current.recapOpen,
           bleedHintVisible: liveRefs.current.bleedHintVisible,
@@ -874,39 +882,7 @@ export function StageView(props: StageViewProps) {
     return () => {
       delete window.__choirDioTest;
     };
-  }, [finishRun]);
-
-  const sundaySwitcherOptions = useMemo(() => {
-    const entries = serviceSet
-      ? [...serviceSet.songs].sort((a, b) => a.sort_order - b.sort_order)
-      : [];
-    const exists = entries.some((e) => e.song_slug === slug);
-    if (!exists && score) {
-      return [
-        ...entries,
-        {
-          song_slug: score.slug,
-          sort_order: entries.length + 1,
-          liturgical_role: "Library",
-          song: {
-            slug: score.slug,
-            title: score.title,
-            tune_name: score.tune_name ?? null,
-            composer: score.composer ?? null,
-            key_tonic_pc: score.key_tonic_pc,
-            mode: score.mode,
-            default_bpm: score.default_bpm,
-            is_strophic: score.is_strophic,
-            has_lyrics: score.verses.length > 0,
-            verse_count: score.verses.length,
-            phrase_count: score.phrases.length,
-            version: 1,
-          },
-        },
-      ];
-    }
-    return entries;
-  }, [serviceSet, slug, score]);
+  }, [finishRun, recordLivePitchSample]);
 
   const nextSundaySong = useMemo(() => {
     if (!serviceSet || serviceSet.songs.length === 0) return null;
@@ -929,6 +905,12 @@ export function StageView(props: StageViewProps) {
     }
     return pills;
   }, [score]);
+
+  const startingNoteName = useMemo(() => {
+    if (!score) return null;
+    const target = findTargetNoteAtBeat(score, myPart, displayBeat);
+    return target ? midiToNoteName(target.midi) : null;
+  }, [score, myPart, displayBeat]);
 
   const handleTogglePlay = useCallback(async () => {
     const engine = audioEngineRef.current;
@@ -953,6 +935,9 @@ export function StageView(props: StageViewProps) {
     const engine = audioEngineRef.current;
     if (!engine) return;
     const snap = engine.getPlaybackSnapshot();
+    setPitchCueActive(true);
+    if (pitchCueTimerRef.current) clearTimeout(pitchCueTimerRef.current);
+    pitchCueTimerRef.current = setTimeout(() => setPitchCueActive(false), 1100);
     await engine.playStartingPitch(myPart, snap.beat);
   };
 
@@ -1002,10 +987,7 @@ export function StageView(props: StageViewProps) {
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.metaKey || event.ctrlKey || event.altKey) return;
-      if (settingsOpen || voicesOpen || recap !== null) {
-        if (event.key === "Escape") setVoicesOpen(false);
-        return;
-      }
+      if (settingsOpen || songPickerOpen || recap !== null) return;
       const tag = (event.target as HTMLElement | null)?.tagName;
       if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
 
@@ -1036,7 +1018,7 @@ export function StageView(props: StageViewProps) {
     handleTogglePlay,
     recap,
     settingsOpen,
-    voicesOpen,
+    songPickerOpen,
   ]);
 
   const handleJumpToPhrase = (phraseIdx: number, startLoopAndPlay = false) => {
@@ -1103,31 +1085,27 @@ export function StageView(props: StageViewProps) {
     audioEngineRef.current?.updateConfig({ scaffoldMode: mode });
   };
 
-  const handleToggleVoice = (part: PartName) => {
-    const next: VoiceToggleMap = {
-      ...audibleParts,
-      [part]: !audibleParts[part],
-    };
-    setAudibleParts(next);
-    audioEngineRef.current?.updateConfig({ audibleParts: next });
-  };
-
   const bleedBannerVisible = micEnabled && bleedRecommended && !snapshot.bleedHintDismissed;
   const blockedBannerVisible = micState === "blocked" && !micBlockedDismissed;
   const myPartTokens = getPartColors(myPart, palette);
-  const audibleCount = PART_NAMES.filter((part) => audibleParts[part]).length;
-  const tempoModified = Math.abs(tempoScale - 1) >= 0.01;
+  const baseBpm = Math.max(40, Math.round(score?.default_bpm ?? 92));
+  const effectiveBpm = Math.round(baseBpm * tempoScale);
+  const tempoModified = effectiveBpm !== baseBpm;
+  const isPlayingOrCounting = status === "playing" || status === "counting-in";
+
+  const currentSongTitle =
+    score?.title ??
+    serviceSet?.songs.find((s) => s.song_slug === slug)?.song?.title ??
+    allSongs.find((s) => s.slug === slug)?.title ??
+    slug;
 
   const effectiveCompanionMood: VoiceIconMood =
-    companionState.mood !== "idle"
-      ? companionState.mood
-      : status === "playing" || status === "counting-in"
-        ? "singing"
-        : "idle";
+    companionState.mood !== "idle" ? companionState.mood : isPlayingOrCounting ? "singing" : "idle";
 
   return (
     <main class="stage-shell" data-testid="stage-view">
       <AcousticAura style={designStyle} activePart={myPart} reactiveRef={auraReactiveRef} />
+
       <header
         class={`stage-topbar ${status === "playing" ? "stage-topbar-dimmed" : ""}`}
         data-testid="stage-topbar"
@@ -1149,109 +1127,44 @@ export function StageView(props: StageViewProps) {
           aria-hidden="true"
         />
 
-        <select
-          class="stage-song-select"
-          aria-label="Switch song"
+        <button
+          type="button"
+          class="song-picker-trigger"
+          aria-haspopup="dialog"
+          aria-expanded={songPickerOpen}
+          aria-label={`Switch song, current song ${currentSongTitle}`}
           data-testid="song-switcher"
-          value={slug}
-          onChange={(e) => {
-            const nextSlug = (e.target as HTMLSelectElement).value;
-            if (nextSlug && nextSlug !== slug) {
-              props.onSwitchSong(nextSlug);
-            }
-          }}
+          onClick={() => setSongPickerOpen(true)}
         >
-          {sundaySwitcherOptions.length > 0 ? (
-            sundaySwitcherOptions.map((entry) => (
-              <option key={entry.song_slug} value={entry.song_slug}>
-                {entry.song?.title ?? entry.song_slug}
-              </option>
-            ))
-          ) : (
-            <option value={slug}>{score?.title ?? slug}</option>
-          )}
-        </select>
+          <span class="song-picker-trigger-title">{currentSongTitle}</span>
+          <IconChevronDown class="song-picker-trigger-chevron" size={16} />
+        </button>
 
-        {tempoModified && (
-          <button
-            type="button"
-            class="btn tempo-badge"
-            data-testid="tempo-badge"
-            aria-label={`Tempo ${Math.round(tempoScale * 100)} percent — open settings`}
-            onClick={() => setSettingsOpen(true)}
-          >
-            {Math.round(tempoScale * 100)}%
-          </button>
-        )}
+        <button
+          type="button"
+          class="btn btn-ghost btn-icon-round theme-tone-btn-subtle"
+          aria-label={
+            designStyle.tone === "dark"
+              ? "Switch to Sunlit Stained Glass light theme"
+              : "Switch to Stained-Glass Caustics dark theme"
+          }
+          title={designStyle.tone === "dark" ? "Light theme" : "Dark theme"}
+          data-testid="theme-tone-toggle"
+          onClick={() => toggleDesignTone()}
+        >
+          {designStyle.tone === "dark" ? <IconSun size={18} /> : <IconMoon size={18} />}
+        </button>
 
         <button
           type="button"
           class="btn btn-ghost btn-icon-round"
-          aria-label="Settings"
+          aria-label="Rehearsal settings"
           data-testid="settings-trigger"
           onClick={() => setSettingsOpen(true)}
         >
           <IconSettings />
         </button>
       </header>
-
-      <div class="stage-subbar-wrap">
-        <fieldset class="view-mode-switch" aria-label="View">
-          {VIEW_MODE_OPTIONS.map((opt) => (
-            <button
-              key={opt.id}
-              type="button"
-              class={`section-pill ${viewMode === opt.id ? "section-pill-navy" : ""}`}
-              aria-pressed={viewMode === opt.id}
-              data-testid={`view-mode-${opt.id}`}
-              onClick={() => setViewMode(opt.id)}
-            >
-              {opt.label}
-            </button>
-          ))}
-        </fieldset>
-
-        {score && (score.is_strophic ? score.verses.length > 0 : sectionPills.length > 0) && (
-          <nav class="stage-subbar" aria-label="Verses and sections">
-            {score.is_strophic &&
-              score.verses.map((v) => {
-                const snippet = score.lyrics_enabled ? formatVersePreview(v, 4) : "";
-                return (
-                  <button
-                    key={`v-${v.verse_number}`}
-                    type="button"
-                    class={`section-pill section-pill-verse ${
-                      activeVerseNumber === v.verse_number ? "section-pill-active" : ""
-                    }`}
-                    aria-pressed={activeVerseNumber === v.verse_number}
-                    data-testid={`verse-btn-${v.verse_number}`}
-                    onClick={() => setActiveVerseNumber(v.verse_number)}
-                  >
-                    <span class="verse-pill-num">Verse {v.verse_number}</span>
-                    {snippet && <span class="verse-pill-snippet">{snippet}</span>}
-                  </button>
-                );
-              })}
-
-            {!score.is_strophic &&
-              sectionPills.map((sec) => {
-                const isActive = activePhraseIndex === sec.phraseIndex;
-                return (
-                  <button
-                    key={`${sec.phraseIndex}-${sec.label}`}
-                    type="button"
-                    class={`section-pill ${isActive ? "section-pill-active" : ""}`}
-                    aria-pressed={isActive}
-                    data-testid={`section-pill-${sec.phraseIndex}`}
-                    onClick={() => handleJumpToPhrase(sec.phraseIndex, false)}
-                  >
-                    {sec.label}
-                  </button>
-                );
-              })}
-          </nav>
-        )}
-      </div>
 
       {blockedBannerVisible && (
         <div class="bleed-banner" role="status" data-testid="mic-blocked-banner">
@@ -1271,7 +1184,7 @@ export function StageView(props: StageViewProps) {
         <div class="bleed-banner" role="status" data-testid="bleed-hint-banner">
           <span>
             Speaker echo detected — try <strong>Mostly My Part</strong>,{" "}
-            <strong>Other Parts Only</strong>, or headphones.
+            <strong>Other Parts</strong>, or headphones.
           </span>
           <button
             type="button"
@@ -1284,226 +1197,236 @@ export function StageView(props: StageViewProps) {
         </div>
       )}
 
-      <div class={`stage-workspace stage-workspace-${viewMode}`} data-testid="stage-workspace">
-        {viewMode !== "pitch" && (
-          <SheetMusicStage
-            score={score}
-            myPart={myPart}
-            activeVerseNumber={activeVerseNumber}
-            currentBeat={displayBeat}
-            loop={loop}
-            layout={sheetLayout}
-            palette={palette}
-            iconFamily={designStyle.iconFamily}
-            onChangeLayout={setSheetLayout}
-            onSeekBeat={handleSeekBeat}
-          />
-        )}
-
-        <div
-          ref={canvasWrapRef}
-          class={`stage-canvas-wrap ${viewMode === "sheet" ? "stage-pane-hidden" : ""}`}
-        >
-          <canvas
-            ref={canvasRef}
-            class="stage-canvas"
-            data-testid="pitch-roll-canvas"
-            aria-label="Pitch guide rehearsal stage"
-            onPointerDown={(e) => {
-              const target = e.currentTarget;
-              target.setPointerCapture?.(e.pointerId);
-              const rect = target.getBoundingClientRect();
-              if (rect.width > 0 && rect.height > 0) {
-                auraReactiveRef.current.touchX = (e.clientX - rect.left) / rect.width;
-                auraReactiveRef.current.touchY = 1 - (e.clientY - rect.top) / rect.height;
-                auraReactiveRef.current.touchPulse = 0.85;
-              }
-              const snap = audioEngineRef.current?.getPlaybackSnapshot();
-              rendererRef.current?.handlePointerDown(e.clientX, e.pointerId, snap?.beat ?? 0);
-            }}
-            onPointerMove={(e) => {
-              rendererRef.current?.handlePointerMove(e.clientX, e.pointerId);
-            }}
-            onPointerUp={(e) => {
-              rendererRef.current?.handlePointerUp(e.clientX, e.pointerId);
-            }}
-            onPointerCancel={(e) => {
-              rendererRef.current?.handlePointerCancel(e.pointerId);
-            }}
-          />
-
-          <div
-            class={`live-voice-companion live-voice-${effectiveCompanionMood}`}
-            data-testid="live-voice-companion"
+      <section class="stage-workspace-frame" aria-label="Rehearsal stage">
+        <div class="stage-section-header">
+          <button
+            type="button"
+            class="stage-part-chip"
             style={{
-              borderColor:
-                effectiveCompanionMood === "in-pocket" ? "var(--sage)" : myPartTokens.border,
               color: myPartTokens.main,
+              background: myPartTokens.soft,
+              borderColor: myPartTokens.border,
             }}
+            aria-label={`Practicing ${myPart} — open settings to switch voice or verse`}
+            data-testid="stage-part-badge"
+            onClick={() => setSettingsOpen(true)}
           >
             <VoiceIcon
               family={designStyle.iconFamily}
               part={myPart}
-              size={20}
+              size={22}
               mood={effectiveCompanionMood}
             />
-            {companionState.label && (
-              <span class="live-companion-text">{companionState.label}</span>
+            <span class="stage-part-chip-name">{myPart}</span>
+            {score && (
+              <span class="stage-part-chip-meta">
+                {score.beats_per_measure}/{score.beat_unit}
+                {score.is_strophic && score.verses.length > 1 ? ` · V${activeVerseNumber}` : ""}
+              </span>
             )}
-          </div>
+          </button>
 
-          {loading && (
-            <div class="scrub-chip" role="status">
-              Loading score…
-            </div>
-          )}
-          {error && (
-            <div class="scrub-chip" role="alert">
-              {error}
-            </div>
-          )}
-          {scrubLabel && (
-            <div class="scrub-chip" data-testid="scrub-preview">
-              {scrubLabel}
-            </div>
-          )}
-          {statusToast && (
-            <div class="stage-status-toast" role="status">
-              {statusToast}
-            </div>
-          )}
-        </div>
-      </div>
+          <div class="stage-section-right">
+            <button
+              type="button"
+              class={`bpm-pill ${tempoModified ? "bpm-pill-modified" : ""}`}
+              data-testid="bpm-display"
+              aria-label={`Tempo ${effectiveBpm} beats per minute — open settings to adjust`}
+              onClick={() => setSettingsOpen(true)}
+            >
+              <IconMetronome size={13} />
+              <span>{effectiveBpm} BPM</span>
+            </button>
 
-      {voicesOpen && (
-        <div class="voices-popover-backdrop">
-          <button
-            type="button"
-            class="modal-backdrop-dismiss"
-            aria-label="Close voice mute menu"
-            onClick={() => setVoicesOpen(false)}
-          />
-          <div
-            class="voices-popover"
-            role="dialog"
-            aria-label="Play Voices"
-            data-testid="voices-popover"
-          >
-            <div class="voices-popover-header">
-              <span class="setting-label">Play Voices</span>
-              <button
-                type="button"
-                class="btn btn-ghost"
-                aria-label="Close Play Voices"
-                onClick={() => setVoicesOpen(false)}
-              >
-                ✕
-              </button>
-            </div>
-            <div class="voices-popover-grid">
-              {PART_NAMES.map((part) => {
-                const audible = audibleParts[part];
-                const tokens = getPartColors(part, palette);
-                const silencedByMix =
-                  (scaffoldMode === "solo" && part !== myPart) ||
-                  (scaffoldMode === "off" && part === myPart);
+            <fieldset class="view-mode-group" aria-label="Stage view mode">
+              {VIEW_MODE_OPTIONS.map((opt) => {
+                const active = viewMode === opt.id;
                 return (
                   <button
-                    key={part}
+                    key={opt.id}
                     type="button"
-                    class={`dock-seg-btn part-seg-btn ${audible ? "part-seg-btn-active" : "dock-seg-btn-muted"}`}
-                    aria-pressed={audible}
-                    aria-label={`Play ${part} voice`}
-                    title={silencedByMix ? `${part} (silenced by Audio Mix)` : part}
-                    data-testid={`voice-toggle-${part}`}
-                    style={
-                      audible
-                        ? {
-                            background: silencedByMix ? tokens.soft : tokens.main,
-                            borderColor: tokens.main,
-                            color: silencedByMix ? tokens.main : "#FFFFFF",
-                            opacity: silencedByMix ? 0.65 : 1,
-                          }
-                        : { color: tokens.main, borderColor: tokens.border }
-                    }
-                    onClick={() => handleToggleVoice(part)}
+                    class={`expand-pill ${active ? "expand-pill-active" : ""}`}
+                    aria-pressed={active}
+                    aria-label={opt.label}
+                    title={opt.label}
+                    data-testid={`view-mode-${opt.id}`}
+                    onClick={() => setViewMode(opt.id)}
                   >
-                    <VoiceIcon
-                      family={designStyle.iconFamily}
-                      part={part}
-                      size={16}
-                      mood={audible && !silencedByMix ? "active" : "idle"}
-                    />
-                    <span>{part}</span>
+                    {renderViewModeIcon(opt.id)}
+                    <span class="expand-pill-label">{opt.label}</span>
                   </button>
                 );
               })}
-            </div>
+            </fieldset>
           </div>
         </div>
-      )}
+
+        <div class={`stage-workspace stage-workspace-${viewMode}`} data-testid="stage-workspace">
+          {viewMode !== "pitch" && (
+            <SheetMusicStage
+              score={score}
+              myPart={myPart}
+              activeVerseNumber={activeVerseNumber}
+              currentBeat={displayBeat}
+              loop={loop}
+              palette={palette}
+              onSeekBeat={handleSeekBeat}
+            />
+          )}
+
+          <div
+            ref={canvasWrapRef}
+            class={`stage-canvas-wrap ${viewMode === "sheet" ? "stage-pane-hidden" : ""}`}
+          >
+            <canvas
+              ref={canvasRef}
+              class="stage-canvas"
+              data-testid="pitch-roll-canvas"
+              aria-label="Pitch guide rehearsal stage"
+              onPointerDown={(e) => {
+                const target = e.currentTarget;
+                target.setPointerCapture?.(e.pointerId);
+                const rect = target.getBoundingClientRect();
+                if (rect.width > 0 && rect.height > 0) {
+                  auraReactiveRef.current.touchX = (e.clientX - rect.left) / rect.width;
+                  auraReactiveRef.current.touchY = 1 - (e.clientY - rect.top) / rect.height;
+                  auraReactiveRef.current.touchPulse = 0.85;
+                }
+                const snap = audioEngineRef.current?.getPlaybackSnapshot();
+                rendererRef.current?.handlePointerDown(e.clientX, e.pointerId, snap?.beat ?? 0);
+              }}
+              onPointerMove={(e) => {
+                rendererRef.current?.handlePointerMove(e.clientX, e.pointerId);
+              }}
+              onPointerUp={(e) => {
+                rendererRef.current?.handlePointerUp(e.clientX, e.pointerId);
+              }}
+              onPointerCancel={(e) => {
+                rendererRef.current?.handlePointerCancel(e.pointerId);
+              }}
+            />
+
+            <div
+              class={`live-voice-companion live-voice-${effectiveCompanionMood}`}
+              data-testid="live-voice-companion"
+              style={{
+                borderColor:
+                  effectiveCompanionMood === "in-pocket" ? "var(--sage)" : myPartTokens.border,
+                color: myPartTokens.main,
+              }}
+            >
+              <VoiceIcon
+                family={designStyle.iconFamily}
+                part={myPart}
+                size={24}
+                mood={effectiveCompanionMood}
+              />
+              {companionState.label && (
+                <span class="live-companion-text">{companionState.label}</span>
+              )}
+            </div>
+
+            {loading && (
+              <div class="scrub-chip" role="status">
+                Loading score…
+              </div>
+            )}
+            {error && (
+              <div class="scrub-chip" role="alert">
+                {error}
+              </div>
+            )}
+            {scrubLabel && (
+              <div class="scrub-chip" data-testid="scrub-preview">
+                {scrubLabel}
+              </div>
+            )}
+            {statusToast && (
+              <div class="stage-status-toast" role="status">
+                {statusToast}
+              </div>
+            )}
+          </div>
+        </div>
+      </section>
 
       <section class="stage-dock" aria-label="Rehearsal Controls">
         <div class="dock-row dock-transport">
           <button
             type="button"
-            class="btn btn-compact btn-liquid"
+            class="btn btn-liquid expand-action-btn"
             aria-label="Restart song"
             title="Restart (R)"
             data-testid="restart-btn"
             onClick={handleRestart}
           >
-            <IconRestart />
+            <IconRestart size={16} />
+            <span class="expand-action-label">Restart</span>
           </button>
 
           <button
             type="button"
-            class="btn btn-compact btn-liquid"
-            aria-label="Play starting note"
+            class={`btn btn-liquid expand-action-btn ${pitchCueActive ? "expand-action-expanded btn-active" : ""}`}
+            aria-label={
+              startingNoteName
+                ? `Hear starting pitch ${startingNoteName} for ${myPart}`
+                : `Hear starting pitch for ${myPart}`
+            }
+            title={
+              startingNoteName
+                ? `Hear your starting pitch (${startingNoteName})`
+                : "Hear your starting pitch"
+            }
             data-testid="starting-pitch-btn"
             onClick={handlePlayPitch}
           >
-            <IconNote />
-            <span>Note</span>
+            <IconTuningFork size={16} />
+            <span class="expand-action-label">
+              {startingNoteName ? `Pitch ${startingNoteName}` : "Hear Pitch"}
+            </span>
           </button>
 
           <button
             type="button"
-            class={`btn btn-compact btn-liquid ${loop ? "btn-brass-active" : ""}`}
+            class={`btn btn-liquid expand-action-btn ${loop ? "expand-action-expanded btn-brass-active" : ""}`}
             aria-pressed={loop !== null}
             aria-label={loop ? "Disable phrase loop" : "Loop current phrase"}
             title="Loop phrase (L)"
             data-testid="phrase-loop-btn"
             onClick={handleTogglePhraseLoop}
           >
-            <IconLoop />
-            <span>Loop</span>
+            <IconLoop size={16} />
+            <span class="expand-action-label">Loop</span>
           </button>
 
           <button
             type="button"
-            class={`btn btn-compact btn-liquid ${micEnabled ? "btn-active" : ""}`}
+            class={`btn btn-liquid expand-action-btn ${micEnabled ? "expand-action-expanded btn-active" : ""}`}
             aria-pressed={micEnabled}
             aria-label={micEnabled ? "Turn Off Microphone" : "Turn On Microphone"}
+            title={micEnabled ? "Microphone listening" : "Enable microphone"}
             data-testid="mic-toggle-btn"
             onClick={handleToggleMic}
           >
-            <span
-              class={`mic-dot ${
-                micEnabled
-                  ? "mic-dot-live"
-                  : micState === "blocked"
-                    ? "mic-dot-warn"
-                    : "mic-dot-off"
-              }`}
-              aria-hidden="true"
-            />
-            <span>{micEnabled ? "Mic On" : "Mic"}</span>
+            <span class="mic-icon-wrap">
+              <IconMic size={16} />
+              <span
+                class={`mic-status-badge ${
+                  micEnabled
+                    ? "mic-dot-live"
+                    : micState === "blocked"
+                      ? "mic-dot-warn"
+                      : "mic-dot-off"
+                }`}
+                aria-hidden="true"
+              />
+            </span>
+            <span class="expand-action-label">{micEnabled ? "Mic On" : "Mic"}</span>
           </button>
 
           <button
             type="button"
-            class={`btn btn-primary btn-play btn-liquid-play ${status === "playing" || status === "counting-in" ? "btn-play-live" : ""}`}
+            class={`btn btn-primary btn-play btn-liquid-play ${isPlayingOrCounting ? "btn-play-live" : ""}`}
             style={{
               background: myPartTokens.main,
               borderColor: myPartTokens.main,
@@ -1512,44 +1435,20 @@ export function StageView(props: StageViewProps) {
             data-testid="play-pause-btn"
             onClick={handleTogglePlay}
           >
-            {status === "playing" || status === "counting-in" ? <IconPause /> : <IconPlay />}
-            <span>{status === "playing" || status === "counting-in" ? "Pause" : "Play"}</span>
-          </button>
-        </div>
-
-        <div class="dock-row dock-parts-row">
-          <LiquidPartPicker
-            selectedPart={myPart}
-            style={designStyle}
-            onSelect={handleSelectMyPart}
-            testIdPrefix="my-part"
-            ariaLabel="Your Part"
-            ariaLabelPrefix="Your Part "
-            compact
-          />
-
-          <button
-            type="button"
-            class={`btn btn-compact btn-liquid voices-trigger-btn ${voicesOpen || audibleCount < 4 ? "btn-active" : ""}`}
-            aria-expanded={voicesOpen}
-            aria-label="Play Voices"
-            data-testid="voices-popover-btn"
-            onClick={() => setVoicesOpen((prev) => !prev)}
-          >
-            <IconVoices />
-            <span>Voices{audibleCount < 4 ? ` ${audibleCount}/4` : ""}</span>
+            {isPlayingOrCounting ? <IconPause size={16} /> : <IconPlay size={16} />}
+            <span>{isPlayingOrCounting ? "Pause" : "Play"}</span>
           </button>
         </div>
 
         <div class="dock-row dock-mix-row">
-          <fieldset class="dock-segmented dock-segmented-mix" aria-label="Audio Mix">
+          <fieldset class="segmented-track segmented-track-mix" aria-label="Audio Mix">
             {AUDIO_MIX_OPTIONS.map((opt) => {
               const active = scaffoldMode === opt.id;
               return (
                 <button
                   key={opt.id}
                   type="button"
-                  class={`dock-seg-btn dock-seg-btn-mix ${active ? "dock-seg-btn-brass" : ""}`}
+                  class={`segmented-item segmented-item-mix ${active ? "segmented-item-brass" : ""}`}
                   aria-pressed={active}
                   data-testid={`scaffold-${opt.id}`}
                   onClick={() => handleSelectScaffold(opt.id)}
@@ -1562,12 +1461,38 @@ export function StageView(props: StageViewProps) {
         </div>
       </section>
 
+      <SongPickerModal
+        open={songPickerOpen}
+        currentSlug={slug}
+        myPart={myPart}
+        session={session}
+        snapshot={snapshot}
+        designStyle={designStyle}
+        serviceSet={serviceSet}
+        allSongs={allSongs}
+        onSelectSong={(nextSlug) => {
+          if (nextSlug && nextSlug !== slug) {
+            props.onSwitchSong(nextSlug);
+          }
+        }}
+        onClose={() => setSongPickerOpen(false)}
+      />
+
       <SettingsPopover
         open={settingsOpen}
+        score={score}
+        myPart={myPart}
+        designStyle={designStyle}
+        activeVerseNumber={activeVerseNumber}
+        activePhraseIndex={activePhraseIndex}
+        sectionPills={sectionPills}
         timbre={timbre}
         tempoScale={tempoScale}
         countInEnabled={countInEnabled}
         zoomMode={zoomMode}
+        onSelectPart={handleSelectMyPart}
+        onSelectVerse={(v) => setActiveVerseNumber(v)}
+        onJumpSection={(idx) => handleJumpToPhrase(idx, false)}
         onChangeTimbre={(next) => {
           setTimbre(next);
           session.updatePrefs({ timbre: next });
@@ -1600,13 +1525,12 @@ export function StageView(props: StageViewProps) {
         onPracticeWeakestPhrase={(idx) => handleJumpToPhrase(idx, true)}
         onPracticePhrase={(idx) => handleJumpToPhrase(idx, true)}
         onRunAgain={() => {
-          setLoop(null);
           setRecap(null);
+          setLoop(null);
+          audioEngineRef.current?.updateConfig({ loop: null });
           simulatedSamplesRef.current = [];
           pitchTrackerRef.current?.clearSamples();
           rendererRef.current?.clearTrace();
-          audioEngineRef.current?.updateConfig({ loop: null });
-          audioEngineRef.current?.stop();
           setDisplayBeat(0);
           void audioEngineRef.current?.play(0);
         }}

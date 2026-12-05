@@ -1,0 +1,5 @@
+Piano samples derived from Salamander Grand Piano (Yamaha C5)
+Recorded by Alexander Holm
+Licensed under Creative Commons Attribution 3.0 Unported (CC-BY 3.0)
+https://creativecommons.org/licenses/by/3.0/
+Source mirror: https://github.com/Tonejs/audio/tree/master/salamander
