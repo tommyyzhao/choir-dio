@@ -373,7 +373,7 @@ export class WorkletPitchTracker implements PitchTracker {
             outputChannelCount: [1],
             processorOptions: {
               windowSamples,
-              hopSize: 512,
+              hopSize: 256,
               yinThreshold,
               rmsGate,
               confidenceGate,
@@ -720,7 +720,7 @@ export class WorkletPitchTracker implements PitchTracker {
       detected_hz: frame.detectedHz !== null ? roundTo(frame.detectedHz, 100) : null,
       confidence: roundTo(frame.confidence, 1000),
       phrase_index: frame.phraseIndex,
-      ms_since_note_onset: roundTo(this.currentRef.msSinceNoteOnset, 10),
+      ms_since_note_onset: frame.isOnsetGrace ? 0 : roundTo(this.currentRef.msSinceNoteOnset, 10),
       is_bleed_uncertain: frame.isBleedUncertain,
     });
   }

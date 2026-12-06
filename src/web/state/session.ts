@@ -2,6 +2,7 @@ import {
   type ClaimRunsResponse,
   type EmailOtpStartResponse,
   type EmailOtpVerifyResponse,
+  getPartNotes,
   type HomePulse,
   type HomeResponse,
   isPartName,
@@ -17,6 +18,7 @@ import {
   type RecapSummary,
   type RecordRunResponse,
   type SongDetailResponse,
+  type SongScore,
   type SongSearchResponse,
   type UserProfile,
 } from "../../shared/baml.js";
@@ -140,6 +142,140 @@ export function bestKey(songSlug: string, part: PartName): string {
 
 function roundTenths(value: number): number {
   return Math.round(value * 10) / 10;
+}
+
+const LATENCY_ALIGN_OFFSETS_MS = [0, -35, -70, -105, -140, -180, -220, 35] as const;
+
+/**
+ * Silently calibrates residual per-device audio I/O latency (phone speakers, Android HAL,
+ * Bluetooth earbuds) by picking the single global time shift that best aligns sung frames with
+ * the score's target notes, plus bidirectional ±110ms boundary transition forgiveness.
+ */
+export function alignRecordedSamplesForScoring(
+  samples: readonly PitchSample[],
+  score: SongScore,
+  part: PartName,
+  effectiveBpm: number,
+): PitchSample[] {
+  const notes = getPartNotes(score, part);
+  if (samples.length < 4 || notes.length === 0 || effectiveBpm <= 0) {
+    return samples.slice();
+  }
+
+  const beatsPerSec = effectiveBpm / 60;
+  const msPerBeat = 60_000 / effectiveBpm;
+
+  const lookupTarget = (beat: number) => {
+    let lo = 0;
+    let hi = notes.length - 1;
+    let idx = -1;
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1;
+      const n = notes[mid];
+      if (!n) break;
+      const end = n.start_beat + n.duration_beat;
+      if (beat >= n.start_beat - 1e-6 && beat < end - 1e-6) {
+        idx = mid;
+        break;
+      }
+      if (beat < n.start_beat) {
+        hi = mid - 1;
+      } else {
+        lo = mid + 1;
+      }
+    }
+    if (idx < 0) return null;
+    const note = notes[idx];
+    if (!note) return null;
+    const endBeat = note.start_beat + note.duration_beat;
+    const msSinceOnset = Math.max(0, (beat - note.start_beat) * msPerBeat);
+    const msUntilEnd = Math.max(0, (endBeat - beat) * msPerBeat);
+    let adjMidi: number | null = null;
+    if (msSinceOnset <= 110 && idx > 0) {
+      const prev = notes[idx - 1];
+      if (prev && note.start_beat - (prev.start_beat + prev.duration_beat) <= 0.5) {
+        adjMidi = prev.midi;
+      }
+    } else if (msUntilEnd <= 110 && idx + 1 < notes.length) {
+      const next = notes[idx + 1];
+      if (next && next.start_beat - endBeat <= 0.5) {
+        adjMidi = next.midi;
+      }
+    }
+    return {
+      midi: note.midi,
+      phraseIndex: note.phrase_index,
+      msSinceOnset,
+      msUntilEnd,
+      adjMidi,
+    };
+  };
+
+  let bestOffsetMs = 0;
+  let bestScore = -1;
+
+  for (const offsetMs of LATENCY_ALIGN_OFFSETS_MS) {
+    const deltaBeat = (offsetMs / 1000) * beatsPerSec;
+    let inPocket = 0;
+    let voiced = 0;
+    for (const s of samples) {
+      if (
+        s.detected_hz == null ||
+        s.detected_hz < 50 ||
+        s.detected_hz > 1800 ||
+        s.confidence < 0.5 ||
+        s.is_bleed_uncertain
+      ) {
+        continue;
+      }
+      const target = lookupTarget(s.beat + deltaBeat);
+      if (!target || target.msSinceOnset < ONSET_GRACE_MS || target.msUntilEnd < 75) continue;
+      voiced++;
+      let absCents = Math.abs(octaveEquivalentCents(s.detected_hz, target.midi));
+      if (absCents > CHORAL_POCKET_CENTS && target.adjMidi !== null) {
+        const adjCents = Math.abs(octaveEquivalentCents(s.detected_hz, target.adjMidi));
+        if (adjCents < absCents) absCents = adjCents;
+      }
+      if (absCents <= CHORAL_POCKET_CENTS) {
+        inPocket++;
+      }
+    }
+    if (voiced === 0) continue;
+    // Small tie-breaker favors 0ms when two offsets produce essentially identical accuracy.
+    const metric = inPocket / voiced - Math.abs(offsetMs) * 0.00008;
+    if (metric > bestScore) {
+      bestScore = metric;
+      bestOffsetMs = offsetMs;
+    }
+  }
+
+  const bestDeltaBeat = (bestOffsetMs / 1000) * beatsPerSec;
+  const aligned: PitchSample[] = [];
+  for (const s of samples) {
+    const shiftedBeat = Math.max(0, s.beat + bestDeltaBeat);
+    const target = lookupTarget(shiftedBeat);
+    if (!target) continue;
+    let targetMidi = target.midi;
+    if (
+      s.detected_hz != null &&
+      target.adjMidi !== null &&
+      (target.msSinceOnset <= 110 || target.msUntilEnd <= 110)
+    ) {
+      const curCents = Math.abs(octaveEquivalentCents(s.detected_hz, target.midi));
+      const adjCents = Math.abs(octaveEquivalentCents(s.detected_hz, target.adjMidi));
+      if (curCents > CHORAL_POCKET_CENTS && adjCents <= CHORAL_POCKET_CENTS) {
+        targetMidi = target.adjMidi;
+      }
+    }
+    aligned.push({
+      ...s,
+      beat: Math.round(shiftedBeat * 1000) / 1000,
+      midi_target: targetMidi,
+      phrase_index: target.phraseIndex,
+      ms_since_note_onset: target.msUntilEnd < 75 ? 0 : Math.round(target.msSinceOnset * 10) / 10,
+    });
+  }
+  return aligned.length > 0 ? aligned : samples.slice();
 }
 
 export function scoreSamplesLocally(

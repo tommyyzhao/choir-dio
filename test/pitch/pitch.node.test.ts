@@ -517,4 +517,38 @@ describe("YinWorkletProcessor and WorkletPitchTracker", () => {
     expect(messages.length).toBeGreaterThanOrEqual(4);
     expect(messages.some((m) => m.hz !== null && Math.abs(centsBetween(m.hz, 196)) < 6)).toBe(true);
   });
+
+  it("VibratoCenterSmoother flushes history immediately on 1-semitone melodic steps and forgives ±110ms transitions", () => {
+    const smoother = new VibratoCenterSmoother(65);
+    const c4 = midiToHz(60);
+    const cs4 = midiToHz(61);
+    for (let i = 0; i < 8; i++) {
+      smoother.push(c4, i * 0.006);
+    }
+    // Step up 1 semitone: within 2 hops (~12ms), smoother should flush old-note history and snap to C#4.
+    smoother.push(cs4, 0.054);
+    const snappedHz = smoother.push(cs4, 0.06);
+    expect(snappedHz).not.toBeNull();
+    expect(Math.abs(centsBetween(snappedHz ?? 0, cs4))).toBeLessThan(8);
+
+    // Bidirectional transition grace: early arrival on next note within 110ms of note end counts in-pocket.
+    const proc = new PitchFrameProcessor();
+    const boundaryFrame = proc.process({
+      detection: { hz: cs4, confidence: 0.94, rms: 0.14 },
+      timestampSec: 0.2,
+      beat: 0.95,
+      ref: {
+        activeMidis: [60],
+        accompanimentGain: 0,
+        myPartMidi: 60,
+        phraseIndex: 0,
+        msSinceNoteOnset: 400,
+        msUntilNoteEnd: 60,
+        adjacentPartMidi: 61,
+      },
+      usingLoopbackAec: false,
+    });
+    expect(boundaryFrame.zone).toBe("in-pocket");
+    expect(boundaryFrame.isOnsetGrace).toBe(true);
+  });
 });

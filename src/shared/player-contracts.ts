@@ -49,6 +49,8 @@ export interface AccompanimentReference {
   myPartMidi: number | null;
   phraseIndex: number | null;
   msSinceNoteOnset: number;
+  msUntilNoteEnd?: number;
+  adjacentPartMidi?: number | null;
 }
 
 export interface PitchFrame {

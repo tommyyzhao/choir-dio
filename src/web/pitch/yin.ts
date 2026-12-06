@@ -204,7 +204,8 @@ export class YinDetector {
 }
 
 /**
- * Zero-GC vibrato-center median + EMA pitch smoother (~90ms default).
+ * Zero-GC step-aware vibrato-center median + EMA pitch smoother (~65ms default).
+ * Smooths choral vibrato on steady holds while flushing old-note history immediately on pitch steps.
  */
 export class VibratoCenterSmoother {
   private readonly smoothingSec: number;
@@ -217,7 +218,7 @@ export class VibratoCenterSmoother {
   private lastTimeSec = -1;
   private largeJumpStreak = 0;
 
-  constructor(smoothingMs = 90) {
+  constructor(smoothingMs = 65) {
     this.smoothingSec = Math.max(0.015, smoothingMs / 1000);
   }
 
@@ -231,13 +232,13 @@ export class VibratoCenterSmoother {
 
   push(hz: number | null, timestampSec: number): number | null {
     if (hz === null || hz <= 0 || !Number.isFinite(hz)) {
-      if (this.lastTimeSec >= 0 && timestampSec - this.lastTimeSec > 0.16) {
+      if (this.lastTimeSec >= 0 && timestampSec - this.lastTimeSec > 0.14) {
         this.reset();
       }
       return null;
     }
 
-    if (this.lastTimeSec >= 0 && timestampSec - this.lastTimeSec > 0.16) {
+    if (this.lastTimeSec >= 0 && timestampSec - this.lastTimeSec > 0.14) {
       this.reset();
     }
 
@@ -245,12 +246,29 @@ export class VibratoCenterSmoother {
     const dtSec = this.lastTimeSec >= 0 ? Math.max(0.004, timestampSec - this.lastTimeSec) : 0.016;
     this.lastTimeSec = timestampSec;
 
+    // On a genuine melodic step (> 0.85 semitones persisting for 2 hops), flush the old-note
+    // median buffer and snap immediately so note transitions don't drag 65–90ms behind.
+    if (this.emaMidi !== null && Math.abs(rawMidi - this.emaMidi) > 0.85) {
+      this.largeJumpStreak++;
+      if (this.largeJumpStreak >= 2) {
+        this.histTimes[0] = timestampSec;
+        this.histMidis[0] = rawMidi;
+        this.count = 1;
+        this.writeIndex = 1 % SMOOTHER_CAPACITY;
+        this.emaMidi = rawMidi;
+        this.largeJumpStreak = 0;
+        return 440 * 2 ** ((this.emaMidi - 69) / 12);
+      }
+    } else {
+      this.largeJumpStreak = 0;
+    }
+
     this.histTimes[this.writeIndex] = timestampSec;
     this.histMidis[this.writeIndex] = rawMidi;
     this.writeIndex = (this.writeIndex + 1) % SMOOTHER_CAPACITY;
     if (this.count < SMOOTHER_CAPACITY) this.count++;
 
-    // Collect samples inside the ~90ms vibrato window into pre-allocated scratch array.
+    // Collect samples inside the ~65ms vibrato window into pre-allocated scratch array.
     let activeCount = 0;
     const minTime = timestampSec - this.smoothingSec;
     for (let i = 0; i < this.count; i++) {
@@ -280,16 +298,8 @@ export class VibratoCenterSmoother {
 
     if (this.emaMidi === null) {
       this.emaMidi = medianMidi;
-      this.largeJumpStreak = 0;
-    } else if (Math.abs(rawMidi - this.emaMidi) > 1.8) {
-      this.largeJumpStreak++;
-      if (this.largeJumpStreak >= 2) {
-        this.emaMidi = medianMidi;
-        this.largeJumpStreak = 0;
-      }
-    } else {
-      this.largeJumpStreak = 0;
-      const tau = this.smoothingSec * 0.55;
+    } else if (this.largeJumpStreak === 0) {
+      const tau = this.smoothingSec * 0.45;
       const alpha = 1 - Math.exp(-dtSec / tau);
       this.emaMidi = this.emaMidi + alpha * (medianMidi - this.emaMidi);
     }
@@ -372,7 +382,7 @@ export class PitchFrameProcessor {
   private _bleedHintRecommended = false;
 
   constructor(config?: PitchTrackerConfig) {
-    this.smoother = new VibratoCenterSmoother(config?.smoothingMs ?? 90);
+    this.smoother = new VibratoCenterSmoother(config?.smoothingMs ?? 65);
     this.onsetGraceMs = config?.onsetGraceMs ?? ONSET_GRACE_MS;
     this.pocketCents = config?.pocketCents ?? CHORAL_POCKET_CENTS;
     this.driftCents = config?.driftCents ?? DRIFT_CENTS;
@@ -422,8 +432,10 @@ export class PitchFrameProcessor {
 
     const smoothedHz = this.smoother.push(hz, timestampSec);
     const midiFloat = smoothedHz !== null ? hzToMidiFloat(smoothedHz) : null;
-    const targetMidi = ref.myPartMidi;
-    const isOnsetGrace = targetMidi !== null && ref.msSinceNoteOnset < this.onsetGraceMs;
+    let targetMidi = ref.myPartMidi;
+    const nearRelease = ref.msUntilNoteEnd !== undefined && ref.msUntilNoteEnd < 75;
+    const isOnsetGrace =
+      targetMidi !== null && (ref.msSinceNoteOnset < this.onsetGraceMs || nearRelease);
 
     const isBleedUncertain = evaluateSpeakerBleed(smoothedHz, rms, ref, usingLoopbackAec);
 
@@ -436,10 +448,30 @@ export class PitchFrameProcessor {
       this.sustainedBleedMs = Math.max(0, this.sustainedBleedMs - dtMs * 1.5);
     }
 
-    const centsDelta =
+    let centsDelta =
       smoothedHz !== null && targetMidi !== null
         ? octaveEquivalentCents(smoothedHz, targetMidi)
         : null;
+
+    // Bidirectional transition forgiveness: within ±110ms of a note boundary, matching either the
+    // outgoing or incoming neighbor note counts in-pocket so natural early entrances and breath
+    // transitions are never penalized.
+    const inTransitionBoundary =
+      ref.msSinceNoteOnset <= 110 ||
+      (ref.msUntilNoteEnd !== undefined && ref.msUntilNoteEnd <= 110);
+    if (
+      smoothedHz !== null &&
+      centsDelta !== null &&
+      inTransitionBoundary &&
+      ref.adjacentPartMidi != null &&
+      Math.abs(centsDelta) > this.pocketCents
+    ) {
+      const adjCents = octaveEquivalentCents(smoothedHz, ref.adjacentPartMidi);
+      if (Math.abs(adjCents) <= this.pocketCents) {
+        centsDelta = adjCents;
+        targetMidi = ref.adjacentPartMidi;
+      }
+    }
 
     let zone = classifyPitchZone(centsDelta, isBleedUncertain || smoothedHz === null);
     if (zone !== "uncertain" && centsDelta !== null) {

@@ -924,10 +924,11 @@ export class PitchRollRenderer {
       this.clearInkAndHits();
     }
 
-    // Median-of-3 spike rejection + adaptive trace smoothing so marker & ink ribbon stay calm.
+    // Single-frame spike rejection (median-of-3): rejects 1-frame harmonic glitches while
+    // snapping to genuine steps in 2 hops (~11ms) with zero extra stacked EMA lag.
     let stabilizedMidi = displayMidi;
     if (Number.isFinite(displayMidi)) {
-      if (this.midiWinTimeSec >= 0 && Math.abs(wallSec - this.midiWinTimeSec) > 0.22) {
+      if (this.midiWinTimeSec >= 0 && Math.abs(wallSec - this.midiWinTimeSec) > 0.18) {
         this.midiWinCount = 0;
         this.traceSmoothMidi = Number.NaN;
       }
@@ -941,19 +942,11 @@ export class PitchRollRenderer {
 
       if (this.midiWinCount >= 3) {
         stabilizedMidi = medianOf3(this.midiWin0, this.midiWin1, this.midiWin2);
-      } else if (this.midiWinCount === 2 && Math.abs(this.midiWin1 - this.midiWin2) < 1.2) {
+      } else if (this.midiWinCount === 2 && Math.abs(this.midiWin1 - this.midiWin2) < 0.85) {
         stabilizedMidi = (this.midiWin1 + this.midiWin2) * 0.5;
       }
 
-      if (!Number.isFinite(this.traceSmoothMidi)) {
-        this.traceSmoothMidi = stabilizedMidi;
-      } else {
-        const jump = Math.abs(stabilizedMidi - this.traceSmoothMidi);
-        const alpha =
-          jump >= 1.1 ? 0.72 : jump <= 0.35 ? 0.24 : 0.24 + ((jump - 0.35) / 0.75) * 0.48;
-        this.traceSmoothMidi += (stabilizedMidi - this.traceSmoothMidi) * alpha;
-      }
-
+      this.traceSmoothMidi = stabilizedMidi;
       this.latestDisplayMidi = stabilizedMidi;
       this.latestTargetMidi = frame.targetMidi ?? Number.NaN;
       this.latestCents = frame.centsDelta ?? Number.NaN;
@@ -2032,13 +2025,20 @@ export class PitchRollRenderer {
       const w = Math.max(4, dur * pxPerBeat - gap);
       const cy = this.midiToScreenY(note.midi, stageTop, stageBottom, minMidi, maxMidi);
       const isCurrent = allowActiveAndHits && beat >= shiftedStart && beat <= shiftedEnd;
+      // Subtle lead-in anticipation glow on upcoming target note (~200ms before entrance) so
+      // singer's eye & breath prepare naturally without ever faking the live pitch orb.
+      const beatsUntilStart = shiftedStart - beat;
+      const leadInRatio =
+        !isCurrent && allowActiveAndHits && beatsUntilStart > 0 && beatsUntilStart <= 0.35
+          ? 1 - beatsUntilStart / 0.35
+          : 0;
       const isGolden =
         allowActiveAndHits &&
         note.phrase_index >= 0 &&
         note.phrase_index < this.goldenPhrases.length &&
         this.goldenPhrases[note.phrase_index] === 1;
 
-      // Soft fuzzy glow halo on currently sounding note ribbon or gilded Golden Phrase ribbon
+      // Soft fuzzy glow halo on currently sounding note ribbon, lead-in note, or Golden Phrase
       if (isCurrent) {
         const pad = 4 + (inPocketNow ? 2.5 * pulse : 1.2 * pulse);
         drawRoundedBar(
@@ -2051,6 +2051,20 @@ export class PitchRollRenderer {
         );
         ctx.globalAlpha = inPocketNow ? 0.28 : 0.16;
         ctx.fillStyle = inPocketNow ? theme.sage : colors.main;
+        ctx.fill();
+        ctx.globalAlpha = 1;
+      } else if (leadInRatio > 0) {
+        const lPad = 1.5 + leadInRatio * 2.4;
+        drawRoundedBar(
+          ctx,
+          x - lPad * 0.5,
+          cy - halfPocket - lPad,
+          w + lPad,
+          pocketHeight + lPad * 2,
+          radius + lPad,
+        );
+        ctx.globalAlpha = 0.06 + leadInRatio * 0.1;
+        ctx.fillStyle = colors.main;
         ctx.fill();
         ctx.globalAlpha = 1;
       } else if (isGolden) {
@@ -2318,6 +2332,19 @@ export class PitchRollRenderer {
       const level =
         this.visualRms > 0.0015 ? Math.max(0, Math.min(1, (this.visualRms / 0.12) ** 0.65)) : 0;
 
+      // Instant (~5ms) voicing pulse along the Now Line when RMS rises before YIN locks pitch.
+      if (level > 0.14 && !reducedMotion) {
+        const pulseAlpha = Math.min(0.24, (level - 0.14) * 0.28);
+        ctx.strokeStyle =
+          this.latestZone === 0 ? theme.sage : this.latestZone === 1 ? theme.amber : theme.nowLine;
+        ctx.lineWidth = 6 + level * 4;
+        ctx.globalAlpha = pulseAlpha;
+        ctx.beginPath();
+        ctx.moveTo(nowX, stageTop);
+        ctx.lineTo(nowX, stageBottom);
+        ctx.stroke();
+      }
+
       drawRoundedBar(ctx, meterX, meterY, meterW, meterH, 2.5);
       ctx.fillStyle = theme.labelHaloBorder;
       ctx.globalAlpha = 0.72;
@@ -2359,7 +2386,7 @@ export class PitchRollRenderer {
     // Honest 1:1 smoothed pitch: orb and ink always agree without magnetic target distortion.
     const targetVisualMidi = this.latestDisplayMidi;
 
-    // Frame-rate-independent adaptive 1-Euro smoothing: calm on steady holds, swift on melodic leaps.
+    // Frame-rate-independent snappy 1-Euro glide: calm on steady holds (45ms), instant on steps (16ms).
     const safeDt = Math.max(0.004, dt);
     if (!Number.isFinite(this.visualDisplayMidi)) {
       this.visualDisplayMidi = targetVisualMidi;
@@ -2367,11 +2394,11 @@ export class PitchRollRenderer {
       const deltaMidi = targetVisualMidi - this.visualDisplayMidi;
       const absDelta = Math.abs(deltaMidi);
       const tau =
-        absDelta <= 0.35
-          ? 0.135
-          : absDelta >= 1.2
-            ? 0.032
-            : 0.135 - ((absDelta - 0.35) / 0.85) * (0.135 - 0.032);
+        absDelta <= 0.3
+          ? 0.045
+          : absDelta >= 0.85
+            ? 0.016
+            : 0.045 - ((absDelta - 0.3) / 0.55) * (0.045 - 0.016);
       const alpha = 1 - Math.exp(-safeDt / tau);
       this.visualDisplayMidi += deltaMidi * alpha;
     }
@@ -2380,7 +2407,7 @@ export class PitchRollRenderer {
       if (!Number.isFinite(this.visualCents)) {
         this.visualCents = this.latestCents;
       } else {
-        const cAlpha = 1 - Math.exp(-safeDt / 0.11);
+        const cAlpha = 1 - Math.exp(-safeDt / 0.055);
         this.visualCents += (this.latestCents - this.visualCents) * cAlpha;
       }
     } else {

@@ -31,6 +31,7 @@ import { type PitchTrackerDiagnostics, WorkletPitchTracker } from "../pitch/trac
 import { PitchRollRenderer, type PitchRollRenderState } from "../stage/renderer.js";
 import { computeRunInsights, type NextStepSuggestion, type RunContext } from "../state/insights.js";
 import {
+  alignRecordedSamplesForScoring,
   type ClientSession,
   type ClientSessionSnapshot,
   type RecapSummaryWithInsights,
@@ -626,11 +627,13 @@ export function StageView(props: StageViewProps) {
 
       const part = liveRefs.current.myPart;
       const tracker = pitchTrackerRef.current;
+      const rawTracked = tracker?.getRecordedSamples() ?? [];
+      const effectiveBpm = Math.max(30, currentScore.default_bpm * liveRefs.current.tempoScale);
       const recorded =
         overrideSamples ??
         (simulatedSamplesRef.current.length > 0
           ? simulatedSamplesRef.current
-          : (tracker?.getRecordedSamples() ?? []));
+          : alignRecordedSamplesForScoring(rawTracked, currentScore, part, effectiveBpm));
 
       const useMic = forceMicOn || (liveRefs.current.micEnabled && recorded.length > 0);
       const phraseScores = useMic ? scoreSamplesLocally(recorded, currentScore.phrases) : [];
@@ -777,6 +780,10 @@ export function StageView(props: StageViewProps) {
       return isNaturalForwardAdvance;
     };
 
+    // Total acoustic round-trip delay: YIN half-window (~21ms) + reported output/base latency
+    // + conservative mobile I/O & smoother floor (~45ms).
+    const getMicLatencySec = () => 0.021 + engine.outputLatencySec + 0.045;
+
     const unsubTracker = tracker.onFrame((frame) => {
       const nowSec = typeof performance !== "undefined" ? performance.now() * 0.001 : 0;
       const snap = engine.getPlaybackSnapshot();
@@ -784,11 +791,12 @@ export function StageView(props: StageViewProps) {
       if (isPlayingNow) {
         processVerseAdvanceIfNeeded(snap);
       }
-      // Compensate ~21ms YIN window half-length + audio output latency so trace aligns with beat grid.
       const compensatedBeat =
         isPlayingNow && !tracker.usesDedicatedContext
-          ? engine.beatAtContextTime(frame.timestampSec - 0.021 - engine.outputLatencySec)
-          : snap.beat;
+          ? engine.beatAtContextTime(frame.timestampSec - getMicLatencySec())
+          : isPlayingNow
+            ? engine.beatAtContextTime(snap.contextTimeSec - getMicLatencySec())
+            : snap.beat;
       const alignedFrame =
         Math.abs(compensatedBeat - frame.beat) > 0.005
           ? { ...frame, beat: compensatedBeat }
@@ -862,13 +870,16 @@ export function StageView(props: StageViewProps) {
       prevTickBeat = snap.beat;
 
       if (tracker.isActive) {
-        const acc = engine.getActiveAccompaniment(snap.beat, accScratch);
+        const targetBeat = isActivelyPlaying
+          ? engine.beatAtContextTime(snap.contextTimeSec - getMicLatencySec())
+          : snap.beat;
+        const acc = engine.getActiveAccompaniment(targetBeat, accScratch);
         if (!isActivelyPlaying) {
           // Zero out speaker accompaniment reference when paused/stopped so live tuning is never flagged as bleed.
           acc.accompanimentGain = 0;
           acc.activeMidis.length = 0;
         }
-        tracker.updateTarget(snap.beat, acc, isActivelyPlaying);
+        tracker.updateTarget(targetBeat, acc, isActivelyPlaying);
       }
 
       const nowSec = typeof performance !== "undefined" ? performance.now() * 0.001 : 0;

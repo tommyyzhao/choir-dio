@@ -466,6 +466,8 @@ export function computeAccompanimentAtBeat(
     target.myPartMidi = null;
     target.phraseIndex = null;
     target.msSinceNoteOnset = 0;
+    target.msUntilNoteEnd = undefined;
+    target.adjacentPartMidi = null;
     return target;
   }
 
@@ -482,6 +484,8 @@ export function computeAccompanimentAtBeat(
 
   let myPartMidi: number | null = null;
   let msSinceNoteOnset = 0;
+  let msUntilNoteEnd: number | undefined;
+  let adjacentPartMidi: number | null = null;
   let maxActiveGain = 0;
   const activeMidis = target.activeMidis;
 
@@ -490,18 +494,33 @@ export function computeAccompanimentAtBeat(
     if (!part) continue;
     const notes = parts[part];
     let active: PreparedNoteEvent | undefined;
+    let activeIdx = -1;
+    let nextUpcoming: PreparedNoteEvent | undefined;
     for (let i = 0; i < notes.length; i++) {
       const candidate = notes[i];
       if (!candidate) continue;
       if (beat >= candidate.startBeat - 1e-6 && beat < candidate.endBeat - 1e-6) {
         active = candidate;
+        activeIdx = i;
         break;
       }
       if (candidate.startBeat > beat + 1e-6) {
+        nextUpcoming = candidate;
         break;
       }
     }
-    if (!active) continue;
+    if (!active) {
+      // Allow brief early entrance anticipation (<= 90ms before an upcoming note after a rest).
+      if (part === config.myPart && nextUpcoming) {
+        const msBeforeStart = (nextUpcoming.startBeat - beat) * msPerBeat;
+        if (msBeforeStart <= 90) {
+          myPartMidi = nextUpcoming.note.midi;
+          msSinceNoteOnset = 0;
+          msUntilNoteEnd = (nextUpcoming.effectiveEndBeat - beat) * msPerBeat;
+        }
+      }
+      continue;
+    }
 
     if (part === config.myPart) {
       myPartMidi = active.note.midi;
@@ -510,6 +529,19 @@ export function computeAccompanimentAtBeat(
           ? Math.max(active.effectiveOnsetBeat, loopStart)
           : active.effectiveOnsetBeat;
       msSinceNoteOnset = Math.max(0, (beat - onsetBeat) * msPerBeat);
+      msUntilNoteEnd = Math.max(0, (active.effectiveEndBeat - beat) * msPerBeat);
+
+      if (msSinceNoteOnset <= 110 && activeIdx > 0) {
+        const prev = notes[activeIdx - 1];
+        if (prev && active.startBeat - prev.endBeat <= 0.5 && prev.note.midi !== active.note.midi) {
+          adjacentPartMidi = prev.note.midi;
+        }
+      } else if (msUntilNoteEnd <= 110 && activeIdx + 1 < notes.length) {
+        const next = notes[activeIdx + 1];
+        if (next && next.startBeat - active.endBeat <= 0.5 && next.note.midi !== active.note.midi) {
+          adjacentPartMidi = next.note.midi;
+        }
+      }
     }
 
     const gain = computePartGain(part, config);
@@ -545,6 +577,8 @@ export function computeAccompanimentAtBeat(
   target.myPartMidi = myPartMidi;
   target.phraseIndex = findPhraseIndexAtBeat(score, beat);
   target.msSinceNoteOnset = msSinceNoteOnset;
+  target.msUntilNoteEnd = msUntilNoteEnd;
+  target.adjacentPartMidi = adjacentPartMidi;
   return target;
 }
 

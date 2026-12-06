@@ -2,7 +2,12 @@ import { describe, expect, it } from "bun:test";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { PartName, type SongScore } from "../../src/shared/baml.js";
-import { ClientSession, type FetchLike } from "../../src/web/state/session.js";
+import {
+  alignRecordedSamplesForScoring,
+  ClientSession,
+  type FetchLike,
+  scoreSamplesLocally,
+} from "../../src/web/state/session.js";
 
 function createMemoryStorage(): Storage {
   const map = new Map<string, string>();
@@ -265,5 +270,38 @@ describe("ClientSession persistence, offline recap, and account claim", () => {
     reloaded.setSongTempoScale("o-come-o-come-emmanuel", 1);
     expect(reloaded.getSongTempoScale("o-come-o-come-emmanuel")).toBe(1);
     expect(reloaded.getPrefs().tempoBySlug["o-come-o-come-emmanuel"]).toBeUndefined();
+  });
+
+  it("alignRecordedSamplesForScoring silently compensates 140ms hardware latency on real runs", () => {
+    const effectiveBpm = score.default_bpm;
+    const delayBeats = (0.14 * effectiveBpm) / 60;
+    const notes = score.parts.Soprano.slice(0, 8);
+    // Simulate a singer hitting every note dead-on, recorded 140ms late due to phone/Bluetooth I/O.
+    const delayedSamples = notes.flatMap((n) => {
+      const hz = 440 * 2 ** ((n.midi - 69) / 12);
+      const midBeat = n.start_beat + Math.min(0.45, n.duration_beat * 0.55);
+      return [
+        {
+          beat: midBeat + delayBeats,
+          midi_target: n.midi,
+          detected_hz: hz,
+          confidence: 0.94,
+          phrase_index: n.phrase_index,
+          ms_since_note_onset: 220,
+          is_bleed_uncertain: false,
+        },
+      ];
+    });
+
+    const aligned = alignRecordedSamplesForScoring(
+      delayedSamples,
+      score,
+      PartName.Soprano,
+      effectiveBpm,
+    );
+    const phraseScores = scoreSamplesLocally(aligned, score.phrases);
+    const p0 = phraseScores.find((p) => p.phrase_index === 0);
+    expect(p0?.voiced_frames).toBeGreaterThanOrEqual(4);
+    expect(p0?.accuracy_pct).toBe(100);
   });
 });
