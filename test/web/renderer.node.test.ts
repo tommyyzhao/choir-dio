@@ -408,6 +408,21 @@ describe("PitchRollRenderer math & rendering", () => {
     const maxVisualDeviationSemitones = Math.max(...visualTrack.map((m) => Math.abs(m - 67)));
     expect(maxVisualDeviationSemitones).toBeLessThan(0.25);
 
+    // Natural verse wrap shifts trailing ink smoothly, preserves visual marker (zero blink), and clears hitEnds
+    const visualBeforeWrap = renderer.getVisualDisplayMidi();
+    const traceCountBeforeWrap = renderer.getTraceCount();
+    expect(traceCountBeforeWrap).toBeGreaterThan(0);
+    expect(renderer.getPhraseHitRatio(0, "Soprano")).toBeGreaterThan(0);
+    renderer.handleVerseWrap(48);
+    expect(renderer.getTraceCount()).toBe(traceCountBeforeWrap);
+    expect(renderer.getVisualDisplayMidi()).toBe(visualBeforeWrap);
+    expect(renderer.getPhraseHitRatio(0, "Soprano")).toBe(0);
+
+    // Compact mobile landscape split height (<165px) auto-hides the lyric rail to maximize pitch height
+    renderer.resize(390, 140, 2);
+    expect(renderer.getMetrics("Soprano", "my-part", 1).hasLyricRail).toBe(false);
+    renderer.resize(390, 520, 2);
+
     // Tap-to-seek on canvas (no drag, localX passed) jumps cleanly to tapped beat
     const metrics = renderer.getMetrics("Soprano", "my-part", 1);
     const tapX = metrics.nowX + 4 * metrics.pixelsPerBeat;

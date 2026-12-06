@@ -3,6 +3,7 @@ import type { PartName, ServiceSet, SongScore, SongSummary } from "../../shared/
 import { bestKey, type ClientSession, type ClientSessionSnapshot } from "../state/session.js";
 import { getPartColors } from "../theme/palettes.js";
 import type { DesignStyleSpec } from "../theme/styles.js";
+import { MedalBadge } from "./MedalBadge.js";
 import { SheetMusicThumbnail } from "./SheetMusicView.js";
 import { IconSearch } from "./VoiceIcons.js";
 
@@ -160,7 +161,9 @@ export function SongPickerModal(props: SongPickerModalProps) {
 
   const renderTile = (item: PickerTileEntry) => {
     const isCurrent = item.slug === currentSlug;
-    const best = snapshot.personalBests[bestKey(item.slug, myPart)];
+    const key = bestKey(item.slug, myPart);
+    const best = snapshot.personalBests[key];
+    const mastery = snapshot.mastery[key];
     const previewScore = loadedScores[item.slug] ?? session.getCachedSong(item.slug)?.score ?? null;
 
     return (
@@ -200,7 +203,16 @@ export function SongPickerModal(props: SongPickerModalProps) {
             {item.subtitle && <span class="song-picker-tile-sub">{item.subtitle}</span>}
           </div>
           <div class="song-picker-tile-right">
-            {best !== undefined && <span class="best-badge">{Math.round(best)}%</span>}
+            {mastery && mastery.tier >= 1 ? (
+              <MedalBadge
+                size="card"
+                tier={mastery.tier}
+                accuracyPct={best ?? mastery.bestPct}
+                accentColor={partTokens.main}
+              />
+            ) : (
+              best !== undefined && <span class="best-badge">{Math.round(best)}%</span>
+            )}
             {item.defaultBpm !== null && (
               <span class="song-picker-bpm-chip">{Math.round(item.defaultBpm)} BPM</span>
             )}

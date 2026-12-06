@@ -31,7 +31,7 @@ const DEFAULT_RMS_GATE = 0.008;
 const DEFAULT_CONFIDENCE_GATE = 0.5;
 const DEFAULT_MIN_HZ = 55;
 const DEFAULT_MAX_HZ = 1400;
-const SMOOTHER_CAPACITY = 24;
+const SMOOTHER_CAPACITY = 16;
 
 /**
  * Zero-GC YIN / pYIN pitch detector using pre-allocated CMNDF scratch buffers.
@@ -283,7 +283,7 @@ export class VibratoCenterSmoother {
       this.largeJumpStreak = 0;
     } else if (Math.abs(rawMidi - this.emaMidi) > 1.8) {
       this.largeJumpStreak++;
-      if (this.largeJumpStreak >= 3) {
+      if (this.largeJumpStreak >= 2) {
         this.emaMidi = medianMidi;
         this.largeJumpStreak = 0;
       }
@@ -372,7 +372,7 @@ export class PitchFrameProcessor {
   private _bleedHintRecommended = false;
 
   constructor(config?: PitchTrackerConfig) {
-    this.smoother = new VibratoCenterSmoother(config?.smoothingMs ?? 125);
+    this.smoother = new VibratoCenterSmoother(config?.smoothingMs ?? 90);
     this.onsetGraceMs = config?.onsetGraceMs ?? ONSET_GRACE_MS;
     this.pocketCents = config?.pocketCents ?? CHORAL_POCKET_CENTS;
     this.driftCents = config?.driftCents ?? DRIFT_CENTS;

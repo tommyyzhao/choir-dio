@@ -51,9 +51,13 @@ export interface StoredAnonRun extends PracticeRunInput {
   client_run_id: string;
 }
 
+export type PersistedViewMode = "split" | "sheet" | "pitch";
+
 export interface StagePreferences {
   timbre: TimbreId;
   tempoScale: number;
+  tempoBySlug: Record<string, number>;
+  viewMode: PersistedViewMode;
   countInEnabled: boolean;
   zoomMode: PitchZoomMode;
   scaffoldMode: ScaffoldMode;
@@ -90,6 +94,8 @@ export type RecapSummaryWithInsights = RecapSummary & {
 const DEFAULT_PREFS: StagePreferences = {
   timbre: "piano",
   tempoScale: 1,
+  tempoBySlug: {},
+  viewMode: "split",
   countInEnabled: true,
   zoomMode: "my-part",
   scaffoldMode: "lead",
@@ -392,9 +398,22 @@ export class ClientSession {
       storedMastery && typeof storedMastery === "object" && !Array.isArray(storedMastery)
         ? storedMastery
         : {};
+    const storedPrefs = this.readJson<Partial<StagePreferences>>(STORAGE_KEYS.stagePrefs, {});
+    const storedTempoBySlug =
+      storedPrefs.tempoBySlug &&
+      typeof storedPrefs.tempoBySlug === "object" &&
+      !Array.isArray(storedPrefs.tempoBySlug)
+        ? { ...storedPrefs.tempoBySlug }
+        : {};
+    const storedViewMode: PersistedViewMode =
+      storedPrefs.viewMode === "sheet" || storedPrefs.viewMode === "pitch"
+        ? storedPrefs.viewMode
+        : "split";
     this.prefs = {
       ...DEFAULT_PREFS,
-      ...this.readJson<Partial<StagePreferences>>(STORAGE_KEYS.stagePrefs, {}),
+      ...storedPrefs,
+      tempoBySlug: storedTempoBySlug,
+      viewMode: storedViewMode,
     };
     this.bleedHintDismissed = this.storage.getItem(STORAGE_KEYS.bleedHintDismissed) === "1";
   }
@@ -416,7 +435,7 @@ export class ClientSession {
       mastery: cloneMasteryMap(this.mastery),
       historyRuns: [...this.historyRuns],
       anonRunsCount: this.anonRuns.length,
-      prefs: { ...this.prefs },
+      prefs: { ...this.prefs, tempoBySlug: { ...this.prefs.tempoBySlug } },
       bleedHintDismissed: this.bleedHintDismissed,
     };
   }
@@ -465,14 +484,36 @@ export class ClientSession {
   }
 
   getPrefs(): StagePreferences {
-    return { ...this.prefs };
+    return { ...this.prefs, tempoBySlug: { ...this.prefs.tempoBySlug } };
+  }
+
+  getSongTempoScale(songSlug: string): number {
+    const val = this.prefs.tempoBySlug[songSlug];
+    return typeof val === "number" && Number.isFinite(val) && val >= 0.4 && val <= 2 ? val : 1;
+  }
+
+  setSongTempoScale(songSlug: string, scale: number): void {
+    const clamped = Number.isFinite(scale) ? Math.max(0.4, Math.min(2, scale)) : 1;
+    const nextMap = { ...this.prefs.tempoBySlug };
+    if (Math.abs(clamped - 1) < 0.005) {
+      delete nextMap[songSlug];
+    } else {
+      nextMap[songSlug] = Math.round(clamped * 1000) / 1000;
+    }
+    this.prefs = { ...this.prefs, tempoBySlug: nextMap };
+    this.safeSetItem(STORAGE_KEYS.stagePrefs, JSON.stringify(this.prefs));
+    this.notify();
   }
 
   updatePrefs(patch: Partial<StagePreferences>): StagePreferences {
-    this.prefs = { ...this.prefs, ...patch };
+    this.prefs = {
+      ...this.prefs,
+      ...patch,
+      tempoBySlug: patch.tempoBySlug ? { ...patch.tempoBySlug } : { ...this.prefs.tempoBySlug },
+    };
     this.safeSetItem(STORAGE_KEYS.stagePrefs, JSON.stringify(this.prefs));
     this.notify();
-    return { ...this.prefs };
+    return this.getPrefs();
   }
 
   dismissBleedHint(): void {

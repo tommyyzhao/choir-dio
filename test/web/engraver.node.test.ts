@@ -157,5 +157,28 @@ describe("Vector SVG Sheet Music Engraver", () => {
       nonFinalSheet.systems.flatMap((s) => s.phraseLabels).some((p) => /amen/i.test(p.label)),
     ).toBe(false);
     expect(nonFinalSheet.systems[nonFinalSheet.systems.length - 1]?.endBeat).toBe(48);
+
+    // activeVerseOnly renders only the selected verse lyrics (ideal for mobile split legibility)
+    const activeOnly = engraveSheetMusic(oldHundredth, {
+      mode: "full",
+      myPart: PartName.Soprano,
+      layout: "grand",
+      activeVerseNumber: 2,
+      activeVerseOnly: true,
+      systemWidth: 420,
+    });
+    const activeOnlyLyrics = activeOnly.systems.flatMap((s) => s.lyrics);
+    expect(activeOnlyLyrics.length).toBeGreaterThan(0);
+    expect(activeOnlyLyrics.every((l) => l.verseNumber === 2 && l.isActiveVerse)).toBe(true);
+
+    // Odd 5-measure span balances as [3, 2] so the final system stays spacious rather than crammed
+    const fiveBar = engraveSheetMusic(oldHundredth, {
+      mode: "full",
+      myPart: PartName.Soprano,
+      layout: "grand",
+      systemWidth: 420,
+      maxBeats: 20,
+    });
+    expect(fiveBar.systems.map((s) => s.measures.length)).toEqual([3, 2]);
   });
 });

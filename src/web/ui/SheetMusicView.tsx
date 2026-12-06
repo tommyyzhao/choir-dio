@@ -667,21 +667,27 @@ export interface SheetMusicStageProps {
   activeVerseNumber: number;
   currentBeat: number;
   loop: LoopRange | null;
+  compactSplit?: boolean;
   palette?: PartPaletteScheme;
   onSeekBeat: (beat: number) => void;
 }
 
 /**
- * Full synchronized vector SVG SATB grand-staff sheet music view displaying all verses
- * with the active verse bolded and the singer's part highlighted.
+ * Full synchronized vector SVG SATB grand-staff sheet music view.
+ * Shows only the active verse on compact mobile split views for crisp ~1.0x 2-system legibility,
+ * and all stacked verses on desktop or full Sheet Music mode.
  */
 export function SheetMusicStage(props: SheetMusicStageProps) {
-  const { score, myPart, activeVerseNumber, currentBeat, loop } = props;
+  const { score, myPart, activeVerseNumber, currentBeat, loop, compactSplit = false } = props;
   const scheme = props.palette ?? getActivePalette();
   const partTokens = getPartColors(myPart, scheme);
   const scrollWrapRef = useRef<HTMLDivElement | null>(null);
-  const [containerWidth, setContainerWidth] = useState(520);
+  const [rawWidth, setRawWidth] = useState(520);
   const lastScrolledSystemRef = useRef<number>(-1);
+
+  useEffect(() => {
+    lastScrolledSystemRef.current = -1;
+  }, [score?.slug]);
 
   useEffect(() => {
     const el = scrollWrapRef.current;
@@ -689,9 +695,7 @@ export function SheetMusicStage(props: SheetMusicStageProps) {
     const measure = () => {
       const w = el.clientWidth;
       if (w >= 180) {
-        // Keep a >=480 logical engraving width so every system shows >=2 full bars with crisp spacing
-        // and two systems fit simultaneously on mobile even in split mode.
-        setContainerWidth(Math.min(720, Math.max(480, Math.round(w - 12))));
+        setRawWidth(Math.round(w));
       }
     };
     measure();
@@ -699,6 +703,11 @@ export function SheetMusicStage(props: SheetMusicStageProps) {
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
+
+  const activeVerseOnly = compactSplit && rawWidth < 680;
+  const containerWidth = activeVerseOnly
+    ? Math.min(720, Math.max(448, rawWidth - 12))
+    : Math.min(720, Math.max(460, rawWidth - 12));
 
   const verseMeta = useMemo(() => {
     if (!score?.is_strophic || score.verses.length <= 1) {
@@ -723,11 +732,12 @@ export function SheetMusicStage(props: SheetMusicStageProps) {
       myPart,
       layout: "grand",
       activeVerseNumber,
+      activeVerseOnly,
       systemWidth: containerWidth,
       maxBeats: hideNonFinalAmen ? verseMeta.amenCodaStartBeat : undefined,
       repeatEnd: verseMeta.isNonFinalVerse,
     });
-  }, [score, myPart, activeVerseNumber, containerWidth, verseMeta]);
+  }, [score, myPart, activeVerseNumber, activeVerseOnly, containerWidth, verseMeta]);
 
   const playhead = useMemo(() => {
     if (!engraved) return null;

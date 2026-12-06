@@ -22,6 +22,7 @@ export interface SettingsPopoverProps {
   timbre: TimbreId;
   tempoScale: number;
   countInEnabled: boolean;
+  loopSong: boolean;
   zoomMode: PitchZoomMode;
   onSelectPart: (part: PartName) => void;
   onSelectVerse: (verseNumber: number) => void;
@@ -29,6 +30,7 @@ export interface SettingsPopoverProps {
   onChangeTimbre: (timbre: TimbreId) => void;
   onChangeTempo: (tempoScale: number) => void;
   onToggleCountIn: (enabled: boolean) => void;
+  onToggleLoopSong: (enabled: boolean) => void;
   onChangeZoom: (zoomMode: PitchZoomMode) => void;
   onClose: () => void;
 }
@@ -60,9 +62,7 @@ export function SettingsPopover(props: SettingsPopoverProps) {
 
   const verses = props.score?.is_strophic ? (props.score.verses ?? []) : [];
   const showVerses = verses.length > 1;
-  const showSections = Boolean(
-    props.score && !props.score.is_strophic && props.sectionPills.length > 0,
-  );
+  const showSections = Boolean(props.score && props.sectionPills.length > 1);
 
   return (
     <div
@@ -258,6 +258,30 @@ export function SettingsPopover(props: SettingsPopoverProps) {
               onClick={() => props.onToggleCountIn(false)}
             >
               Off
+            </button>
+          </fieldset>
+        </div>
+
+        <div class="setting-group">
+          <span class="setting-label">Loop Entire Song</span>
+          <fieldset class="segmented-track" aria-label="Loop entire song">
+            <button
+              type="button"
+              class={`segmented-item ${!props.loopSong ? "segmented-item-active" : ""}`}
+              aria-pressed={!props.loopSong}
+              data-testid="loop-song-off"
+              onClick={() => props.onToggleLoopSong(false)}
+            >
+              Off
+            </button>
+            <button
+              type="button"
+              class={`segmented-item ${props.loopSong ? "segmented-item-active" : ""}`}
+              aria-pressed={props.loopSong}
+              data-testid="loop-song-on"
+              onClick={() => props.onToggleLoopSong(true)}
+            >
+              On
             </button>
           </fieldset>
         </div>

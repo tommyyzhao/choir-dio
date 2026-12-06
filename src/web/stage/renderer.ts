@@ -811,14 +811,17 @@ export class PitchRollRenderer {
     this.canvas.height = Math.round(nextH * nextDpr);
   }
 
-  clearTrace(): void {
-    this.traceHead = 0;
-    this.traceCount = 0;
-    this.lastPushedBeat = Number.NEGATIVE_INFINITY;
-    this.lastMoteEmitBeat = Number.NEGATIVE_INFINITY;
-    this.lastInPocketStreakSec = 0;
-    this.moteOffsetX.fill(0);
-    this.moteAge.fill(-1);
+  clearHits(): void {
+    if (!this.prepared) return;
+    for (let p = 0; p < PART_NAMES.length; p++) {
+      const part = PART_NAMES[p];
+      if (part) {
+        this.prepared.partNoteHitEndBeats[part].fill(-1);
+      }
+    }
+  }
+
+  resetMarker(): void {
     this.latestDisplayMidi = Number.NaN;
     this.latestTargetMidi = Number.NaN;
     this.latestCents = Number.NaN;
@@ -836,14 +839,52 @@ export class PitchRollRenderer {
     this.visualCents = Number.NaN;
     this.visualRms = 0;
     this.chevronShown = false;
-    if (this.prepared) {
-      for (let p = 0; p < PART_NAMES.length; p++) {
-        const part = PART_NAMES[p];
-        if (part) {
-          this.prepared.partNoteHitEndBeats[part].fill(-1);
-        }
+  }
+
+  /** Clears ink trail and per-note hit progress without blinking the live pitch marker or RMS meter. */
+  clearInkAndHits(): void {
+    this.traceHead = 0;
+    this.traceCount = 0;
+    this.lastPushedBeat = Number.NEGATIVE_INFINITY;
+    this.lastMoteEmitBeat = Number.NEGATIVE_INFINITY;
+    this.lastInPocketStreakSec = 0;
+    this.moteOffsetX.fill(0);
+    this.moteAge.fill(-1);
+    this.clearHits();
+  }
+
+  /**
+   * Preserves trailing vocal ink, motes, and smooth marker state across a natural strophic verse wrap
+   * by shifting existing trace beats by -prevVerseEndBeat while resetting hit progress for the new verse.
+   */
+  handleVerseWrap(prevVerseEndBeat: number): void {
+    if (!Number.isFinite(prevVerseEndBeat) || prevVerseEndBeat <= 0) {
+      this.clearInkAndHits();
+      return;
+    }
+    const count = this.traceCount;
+    const startIdx = (this.traceHead - count + TRACE_CAPACITY) % TRACE_CAPACITY;
+    for (let k = 0; k < count; k++) {
+      const idx = (startIdx + k) % TRACE_CAPACITY;
+      this.traceBeat[idx] = (this.traceBeat[idx] ?? 0) - prevVerseEndBeat;
+    }
+    if (Number.isFinite(this.lastPushedBeat)) {
+      this.lastPushedBeat -= prevVerseEndBeat;
+    }
+    if (Number.isFinite(this.lastMoteEmitBeat)) {
+      this.lastMoteEmitBeat -= prevVerseEndBeat;
+    }
+    for (let m = 0; m < PitchRollRenderer.MOTE_CAPACITY; m++) {
+      if ((this.moteAge[m] ?? -1) >= 0) {
+        this.moteBeat[m] = (this.moteBeat[m] ?? 0) - prevVerseEndBeat;
       }
     }
+    this.clearHits();
+  }
+
+  clearTrace(): void {
+    this.clearInkAndHits();
+    this.resetMarker();
   }
 
   pushPitchFrame(frame: PitchFrame, isPlaying = true, nowTimeSec?: number): void {
@@ -879,8 +920,8 @@ export class PitchRollRenderer {
             : TRACE_BREAK_ZONE;
 
     if (isPlaying && frame.beat < this.lastPushedBeat - 0.5) {
-      // Loop wrap or backward scrub: start a fresh trace wake.
-      this.clearTrace();
+      // Phrase-loop wrap or backward scrub: start fresh ink wake while keeping live marker steady.
+      this.clearInkAndHits();
     }
 
     // Median-of-3 spike rejection + adaptive trace smoothing so marker & ink ribbon stay calm.
@@ -1037,7 +1078,7 @@ export class PitchRollRenderer {
         const clampedTap = Math.max(0, Math.min(maxBeat, tappedBeat));
         const snappedTap = Math.min(maxBeat, findMagneticSnapBeat(clampedTap, this.prepared.score));
         if (Math.abs(snappedTap - this.dragStartBeat) >= 0.25) {
-          this.clearTrace();
+          this.clearInkAndHits();
           this.onSeek?.(snappedTap);
           return snappedTap;
         }
@@ -1049,7 +1090,7 @@ export class PitchRollRenderer {
     const rawBeat = this.dragStartBeat - dx / pxPerBeat;
     const clampedRaw = Math.max(0, Math.min(maxBeat, rawBeat));
     const snapped = Math.min(maxBeat, findMagneticSnapBeat(clampedRaw, this.prepared.score));
-    this.clearTrace();
+    this.clearInkAndHits();
     this.onScrubStateChange?.(false, null);
     this.onSeek?.(snapped);
     return snapped;
@@ -1833,7 +1874,9 @@ export class PitchRollRenderer {
     // Draw upcoming "Verse N" anchor right at the verse-loop seam
     if (upcomingVerseNumber !== null && beatOffset >= leftBeat - 4 && beatOffset <= rightBeat) {
       const seamX = nowX + (beatOffset - beat) * pxPerBeat;
-      const verseLabel = VERSE_MARKER_LABELS[upcomingVerseNumber] ?? "";
+      const verseLabel =
+        VERSE_MARKER_LABELS[upcomingVerseNumber] ??
+        (upcomingVerseNumber > 0 ? `Verse ${upcomingVerseNumber}` : "");
       if (verseLabel) {
         ctx.strokeStyle = theme.brass;
         ctx.lineWidth = 1.6;
@@ -2312,11 +2355,8 @@ export class PitchRollRenderer {
     const hasTarget = Number.isFinite(this.latestTargetMidi) && Number.isFinite(this.latestCents);
     const isUncertain = this.latestZone === TRACE_BREAK_ZONE;
 
-    // Gentle pocket stabilization keeps steady in-tune singing rock-solid rather than micro-jittering.
-    let targetVisualMidi = this.latestDisplayMidi;
-    if (hasTarget && !isUncertain && Math.abs(this.latestCents) <= 22) {
-      targetVisualMidi = this.latestDisplayMidi * 0.72 + this.latestTargetMidi * 0.28;
-    }
+    // Honest 1:1 smoothed pitch: orb and ink always agree without magnetic target distortion.
+    const targetVisualMidi = this.latestDisplayMidi;
 
     // Frame-rate-independent adaptive 1-Euro smoothing: calm on steady holds, swift on melodic leaps.
     const safeDt = Math.max(0.004, dt);
@@ -2477,7 +2517,7 @@ export class PitchRollRenderer {
   }
 
   private hasVisibleLyricRail(score: SongScore, activeVerseNumber: number): boolean {
-    if (!score.lyrics_enabled) return false;
+    if (!score.lyrics_enabled || this.height < 165) return false;
     const prepared = this.prepared;
     if (prepared?.verses.get(activeVerseNumber)?.texts.length) {
       return true;

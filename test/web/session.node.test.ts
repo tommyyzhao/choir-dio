@@ -240,4 +240,30 @@ describe("ClientSession persistence, offline recap, and account claim", () => {
     expect(session.getSnapshot().authenticated).toBe(false);
     expect(session.getPreferredPart()).toBe(PartName.Bass);
   });
+
+  it("remembers tempo scale per song (defaulting others to 1.0x) and persists stage viewMode", () => {
+    const storage = createMemoryStorage();
+    const session = new ClientSession({ storage });
+
+    expect(session.getSongTempoScale("o-come-o-come-emmanuel")).toBe(1);
+    expect(session.getSongTempoScale("old-hundredth")).toBe(1);
+    expect(session.getPrefs().viewMode).toBe("split");
+
+    session.setSongTempoScale("o-come-o-come-emmanuel", 0.78);
+    session.updatePrefs({ viewMode: "sheet" });
+
+    expect(session.getSongTempoScale("o-come-o-come-emmanuel")).toBe(0.78);
+    expect(session.getSongTempoScale("old-hundredth")).toBe(1);
+
+    // Reloading a fresh ClientSession from the same storage preserves both
+    const reloaded = new ClientSession({ storage });
+    expect(reloaded.getSongTempoScale("o-come-o-come-emmanuel")).toBe(0.78);
+    expect(reloaded.getSongTempoScale("old-hundredth")).toBe(1);
+    expect(reloaded.getPrefs().viewMode).toBe("sheet");
+
+    // Resetting back to 1.0 cleans the per-song override
+    reloaded.setSongTempoScale("o-come-o-come-emmanuel", 1);
+    expect(reloaded.getSongTempoScale("o-come-o-come-emmanuel")).toBe(1);
+    expect(reloaded.getPrefs().tempoBySlug["o-come-o-come-emmanuel"]).toBeUndefined();
+  });
 });

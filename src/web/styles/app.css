@@ -1408,12 +1408,21 @@ a:focus-visible {
   white-space: nowrap;
 }
 
-.stage-part-chip-meta {
+.stage-part-chip-meter,
+.stage-part-chip-verse {
   font-size: 11px;
-  font-weight: 600;
-  opacity: 0.78;
+  font-weight: 700;
+  opacity: 0.82;
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
+}
+
+.stage-part-chip-in-pocket {
+  box-shadow: 0 0 14px rgba(30, 122, 85, 0.28);
+}
+
+.stage-part-chip-radiant {
+  box-shadow: 0 0 16px rgba(217, 155, 38, 0.34);
 }
 
 .stage-section-right {
@@ -1615,31 +1624,6 @@ a:focus-visible {
   cursor: grabbing;
 }
 
-.live-voice-companion {
-  position: absolute;
-  top: 8px;
-  right: 8px;
-  z-index: 3;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  padding: 5px;
-  border-radius: 50%;
-  background: var(--bg-glass);
-  backdrop-filter: var(--glass-blur);
-  -webkit-backdrop-filter: var(--glass-blur);
-  border: 1px solid var(--border-warm);
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.12);
-  pointer-events: none;
-  transition:
-    border-color 0.2s ease,
-    box-shadow 0.2s ease;
-}
-
-.live-voice-in-pocket {
-  box-shadow: 0 0 18px rgba(30, 122, 85, 0.35);
-}
-
 .scrub-chip {
   position: absolute;
   top: 8px;
@@ -1803,12 +1787,12 @@ a:focus-visible {
 
 @media (max-width: 440px) {
   .stage-part-chip {
-    padding: 3px 7px;
-    gap: 0;
+    padding: 3px 8px 3px 6px;
+    gap: 4px;
   }
 
   .stage-part-chip-name,
-  .stage-part-chip-meta {
+  .stage-part-chip-meter {
     display: none;
   }
 

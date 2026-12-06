@@ -835,10 +835,26 @@ function buildSanctuaryImpulse(ctx: AudioContext): AudioBuffer | null {
   return buffer;
 }
 
+// Shared browser singletons keep AudioContext + decoded Salamander sample buffers warm across
+// song switches while StageView still cleanly remounts per song with zero stale state leaks.
+let sharedBrowserAudioContext: AudioContext | null = null;
+const sharedBrowserSampleBanks = new Map<string, SampleBank>();
+
+function getSharedSampleBank(baseUrl: string): SampleBank {
+  let bank = sharedBrowserSampleBanks.get(baseUrl);
+  if (!bank) {
+    bank = new SampleBank({ sampleBaseUrl: baseUrl });
+    sharedBrowserSampleBanks.set(baseUrl, bank);
+  }
+  return bank;
+}
+
 export class WebAudioEngine implements AudioEngine {
   private config: AudioEngineConfig;
   private readonly deps: WebAudioEngineDeps;
-  private readonly sampleBank: SampleBank;
+  private sampleBank: SampleBank;
+  private readonly useSharedSingletons: boolean;
+  private ownsAudioCtx = true;
   private prepared: PreparedScore | null = null;
   private audioCtx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
@@ -887,10 +903,17 @@ export class WebAudioEngine implements AudioEngine {
       loopSong: Boolean(initialConfig?.loopSong),
     };
     this.config.tempoScale = clampTempoScale(this.config.tempoScale);
-    this.sampleBank = new SampleBank({
-      sampleBaseUrl: this.config.sampleBaseUrl,
-      fetchFn: deps?.fetchFn,
-    });
+    this.useSharedSingletons = !deps?.createAudioContext && !deps?.fetchFn;
+    this.sampleBank = this.useSharedSingletons
+      ? getSharedSampleBank(this.config.sampleBaseUrl ?? "/samples")
+      : new SampleBank({
+          sampleBaseUrl: this.config.sampleBaseUrl,
+          fetchFn: deps?.fetchFn,
+        });
+    if (this.sampleBank.hasDecodedSamples(this.config.timbre)) {
+      this.samplesLoaded = true;
+      this.samplesUsingSynthFallback = false;
+    }
     this.attachVisibilityListener();
   }
 
@@ -989,9 +1012,14 @@ export class WebAudioEngine implements AudioEngine {
     }
     if (patch.sampleBaseUrl !== undefined && patch.sampleBaseUrl !== prevBaseUrl) {
       this.config.sampleBaseUrl = patch.sampleBaseUrl;
-      this.sampleBank.setSampleBaseUrl(patch.sampleBaseUrl);
-      this.samplesLoaded = false;
-      this.samplesUsingSynthFallback = true;
+      if (this.useSharedSingletons) {
+        this.sampleBank = getSharedSampleBank(patch.sampleBaseUrl);
+      } else {
+        this.sampleBank.setSampleBaseUrl(patch.sampleBaseUrl);
+      }
+      const ready = this.sampleBank.hasDecodedSamples(this.config.timbre);
+      this.samplesLoaded = ready;
+      this.samplesUsingSynthFallback = !ready;
     }
 
     this.applyPartGainsSmoothly();
@@ -1606,9 +1634,24 @@ export class WebAudioEngine implements AudioEngine {
 
     if (this.audioCtx) {
       try {
-        await this.audioCtx.close();
+        this.masterGain?.disconnect();
+        this.busInput?.disconnect();
+        this.reverbSendGain?.disconnect();
+        this.cadenceBus?.disconnect();
+        if (this.partGains) {
+          for (const part of PART_NAMES) {
+            this.partGains[part]?.disconnect();
+          }
+        }
       } catch {
-        // Ignore already closed contexts.
+        // Ignore already disconnected nodes.
+      }
+      if (this.ownsAudioCtx) {
+        try {
+          await this.audioCtx.close();
+        } catch {
+          // Ignore already closed contexts.
+        }
       }
       this.audioCtx = null;
       this.masterGain = null;
@@ -1629,6 +1672,14 @@ export class WebAudioEngine implements AudioEngine {
     const factory =
       this.deps.createAudioContext ??
       (() => {
+        if (
+          this.useSharedSingletons &&
+          sharedBrowserAudioContext &&
+          sharedBrowserAudioContext.state !== "closed"
+        ) {
+          this.ownsAudioCtx = false;
+          return sharedBrowserAudioContext;
+        }
         const AudioCtx =
           globalThis.AudioContext ??
           (globalThis as unknown as { webkitAudioContext?: typeof AudioContext })
@@ -1636,7 +1687,14 @@ export class WebAudioEngine implements AudioEngine {
         if (!AudioCtx) {
           throw new Error("Web Audio API AudioContext is unavailable in this environment");
         }
-        return new AudioCtx();
+        const created = new AudioCtx();
+        if (this.useSharedSingletons) {
+          sharedBrowserAudioContext = created;
+          this.ownsAudioCtx = false;
+        } else {
+          this.ownsAudioCtx = true;
+        }
+        return created;
       });
 
     try {

@@ -26,7 +26,7 @@ import {
   midiToNoteName,
   octaveEquivalentCents,
 } from "../../shared/player-contracts.js";
-import { findPhraseIndexAtBeat, WebAudioEngine } from "../audio/engine.js";
+import { findAmenCodaStartBeat, findPhraseIndexAtBeat, WebAudioEngine } from "../audio/engine.js";
 import { WorkletPitchTracker } from "../pitch/tracker.js";
 import { PitchRollRenderer, type PitchRollRenderState } from "../stage/renderer.js";
 import { computeRunInsights, type NextStepSuggestion, type RunContext } from "../state/insights.js";
@@ -238,10 +238,10 @@ export function StageView(props: StageViewProps) {
   const [myPart, setMyPart] = useState<PartName>(snapshot.preferredPart);
   const [scaffoldMode, setScaffoldMode] = useState<ScaffoldMode>(snapshot.prefs.scaffoldMode);
   const [timbre, setTimbre] = useState<TimbreId>(snapshot.prefs.timbre);
-  const [tempoScale, setTempoScale] = useState<number>(snapshot.prefs.tempoScale);
+  const [tempoScale, setTempoScale] = useState<number>(() => session.getSongTempoScale(slug));
   const [countInEnabled, setCountInEnabled] = useState<boolean>(snapshot.prefs.countInEnabled);
   const [zoomMode, setZoomMode] = useState<PitchZoomMode>(snapshot.prefs.zoomMode);
-  const [viewMode, setViewMode] = useState<StageViewMode>("split");
+  const [viewMode, setViewMode] = useState<StageViewMode>(snapshot.prefs.viewMode);
   const [activeVerseNumber, setActiveVerseNumber] = useState(1);
   const [activePhraseIndex, setActivePhraseIndex] = useState(0);
   const [loop, setLoop] = useState<LoopRange | null>(null);
@@ -567,7 +567,7 @@ export function StageView(props: StageViewProps) {
       overrideSamples?: PitchSample[],
     ): Promise<RecapSummaryWithInsights | null> => {
       const currentScore = scoreRef.current;
-      if (!currentScore) return null;
+      if (!currentScore || currentScore.slug !== liveRefs.current.slug) return null;
 
       const part = liveRefs.current.myPart;
       const tracker = pitchTrackerRef.current;
@@ -692,10 +692,43 @@ export function StageView(props: StageViewProps) {
       rendererRef.current = renderer;
     }
 
+    let rafId = 0;
+    let lastPhrase = -1;
+    let lastVerse = -1;
+    let lastStatus: PlaybackTransportStatus = "stopped";
+    let lastUiBeat = -999;
+    let prevTickBeat = -1;
+
+    // Shared idempotent verse-advance handler called BEFORE pushPitchFrame and inside tick()
+    // so 10.7ms worklet frames never race ahead of 16ms rAF ticks and wipe hit progress prematurely.
+    const processVerseAdvanceIfNeeded = (snap: PlaybackSnapshot): boolean => {
+      if (snap.verseNumber === undefined || snap.verseNumber === lastVerse) {
+        return false;
+      }
+      const prevVerse = lastVerse;
+      lastVerse = snap.verseNumber;
+      setActiveVerseNumber(snap.verseNumber);
+      const isNaturalForwardAdvance =
+        prevVerse !== -1 && snap.verseNumber > prevVerse && snap.status === "playing";
+      if (isNaturalForwardAdvance) {
+        if (liveRefs.current.micEnabled && lastPhrase >= 0) {
+          celebrateGoldenPhrase(lastPhrase);
+        }
+        rendererRef.current?.resetGoldenPhrases();
+        const currentScore = scoreRef.current;
+        const prevEndBeat = currentScore ? findAmenCodaStartBeat(currentScore) : 0;
+        rendererRef.current?.handleVerseWrap(prevEndBeat);
+      }
+      return isNaturalForwardAdvance;
+    };
+
     const unsubTracker = tracker.onFrame((frame) => {
       const nowSec = typeof performance !== "undefined" ? performance.now() * 0.001 : 0;
       const snap = engine.getPlaybackSnapshot();
       const isPlayingNow = snap.status === "playing";
+      if (isPlayingNow) {
+        processVerseAdvanceIfNeeded(snap);
+      }
       // Compensate ~21ms YIN window half-length + audio output latency so trace aligns with beat grid.
       const compensatedBeat = isPlayingNow
         ? engine.beatAtContextTime(frame.timestampSec - 0.021 - engine.outputLatencySec)
@@ -726,12 +759,6 @@ export function StageView(props: StageViewProps) {
       }
     });
 
-    let rafId = 0;
-    let lastPhrase = -1;
-    let lastVerse = -1;
-    let lastStatus: PlaybackTransportStatus = "stopped";
-    let lastUiBeat = -999;
-    let prevTickBeat = -1;
     const snapScratch = snapScratchRef.current;
     const accScratch = accScratchRef.current;
     const tick = () => {
@@ -742,25 +769,9 @@ export function StageView(props: StageViewProps) {
       }
 
       const isActivelyPlaying = snap.status === "playing";
-      const prevVerseBeforeChange = lastVerse;
-      let verseAdvanced = false;
-      if (snap.verseNumber !== undefined && snap.verseNumber !== lastVerse) {
-        const prevVerse = lastVerse;
-        lastVerse = snap.verseNumber;
-        setActiveVerseNumber(snap.verseNumber);
-        if (prevVerse !== -1 && snap.verseNumber > prevVerse) {
-          verseAdvanced = true;
-        }
-        if (
-          prevVerse !== -1 &&
-          (snap.status === "playing" || snap.status === "counting-in") &&
-          (scoreRef.current?.verses.length ?? 0) > 1
-        ) {
-          showStatusToast(`Verse ${snap.verseNumber}`, 1800);
-        }
-      }
+      const verseAdvanced = processVerseAdvanceIfNeeded(snap);
 
-      if (Math.abs(snap.beat - lastUiBeat) >= 0.05) {
+      if (Math.abs(snap.beat - lastUiBeat) >= 0.12) {
         lastUiBeat = snap.beat;
         setDisplayBeat(snap.beat);
       }
@@ -771,12 +782,12 @@ export function StageView(props: StageViewProps) {
         const prevPhrase = lastPhrase;
         const naturalForwardStep =
           isActivelyPlaying &&
+          !verseAdvanced &&
           prevPhrase >= 0 &&
-          ((phraseIdx > prevPhrase &&
-            prevTickBeat >= 0 &&
-            snap.beat >= prevTickBeat &&
-            snap.beat - prevTickBeat < 1.5) ||
-            (verseAdvanced && prevVerseBeforeChange !== -1));
+          phraseIdx > prevPhrase &&
+          prevTickBeat >= 0 &&
+          snap.beat >= prevTickBeat &&
+          snap.beat - prevTickBeat < 1.5;
         if (naturalForwardStep && liveRefs.current.micEnabled) {
           celebrateGoldenPhrase(prevPhrase);
         }
@@ -864,7 +875,7 @@ export function StageView(props: StageViewProps) {
       audioEngineRef.current = null;
       pitchTrackerRef.current = null;
     };
-  }, [auraReactiveRef, celebrateGoldenPhrase, finishRun, recordLivePitchSample, showStatusToast]);
+  }, [auraReactiveRef, celebrateGoldenPhrase, finishRun, recordLivePitchSample]);
 
   // Ask for microphone permission automatically by default on Rehearsal Stage mount.
   useEffect(() => {
@@ -961,7 +972,12 @@ export function StageView(props: StageViewProps) {
     setLoading(!cached);
     setError(null);
     setRecap(null);
+    const songTempo = session.getSongTempoScale(slug);
+    setTempoScale(songTempo);
+    liveRefs.current.tempoScale = songTempo;
     setLoop(null);
+    setLoopSong(false);
+    liveRefs.current.loopSong = false;
     setStatus("stopped");
     setDisplayBeat(0);
     simulatedSamplesRef.current = [];
@@ -1137,8 +1153,22 @@ export function StageView(props: StageViewProps) {
 
   const sectionPills = useMemo(() => {
     if (!score) return [];
+    let lastVerseNumber = 1;
+    for (const v of score.verses) {
+      if (v.verse_number > lastVerseNumber) lastVerseNumber = v.verse_number;
+    }
+    const hideNonFinalAmen =
+      score.is_strophic &&
+      score.verses.length > 1 &&
+      activeVerseNumber < lastVerseNumber &&
+      findAmenCodaStartBeat(score) < score.total_beats - 0.1;
+    const amenStart = hideNonFinalAmen ? findAmenCodaStartBeat(score) : score.total_beats;
+
     const pills: { label: string; startBeat: number; phraseIndex: number }[] = [];
     for (const phrase of score.phrases) {
+      if (hideNonFinalAmen && phrase.start_beat >= amenStart - 1e-4) {
+        continue;
+      }
       const label = phrase.section_name?.trim() || `Phrase ${phrase.index + 1}`;
       const prev = pills[pills.length - 1];
       if (score.is_strophic && prev && prev.label === label) {
@@ -1147,7 +1177,7 @@ export function StageView(props: StageViewProps) {
       pills.push({ label, startBeat: phrase.start_beat, phraseIndex: phrase.index });
     }
     return pills;
-  }, [score]);
+  }, [score, activeVerseNumber]);
 
   const startingNoteName = useMemo(() => {
     if (!score) return null;
@@ -1189,9 +1219,20 @@ export function StageView(props: StageViewProps) {
 
   const handleSeekBeat = useCallback((beat: number) => {
     const currentScore = scoreRef.current;
-    const clamped = currentScore
-      ? Math.max(0, Math.min(currentScore.total_beats, beat))
-      : Math.max(0, beat);
+    let maxBeat = currentScore ? currentScore.total_beats : Number.POSITIVE_INFINITY;
+    if (currentScore?.is_strophic && currentScore.verses.length > 1) {
+      let lastVerseNumber = 1;
+      for (const v of currentScore.verses) {
+        if (v.verse_number > lastVerseNumber) lastVerseNumber = v.verse_number;
+      }
+      if (liveRefs.current.activeVerseNumber < lastVerseNumber) {
+        const amenStart = findAmenCodaStartBeat(currentScore);
+        if (amenStart < currentScore.total_beats - 0.1) {
+          maxBeat = amenStart;
+        }
+      }
+    }
+    const clamped = currentScore ? Math.max(0, Math.min(maxBeat, beat)) : Math.max(0, beat);
     audioEngineRef.current?.seek(clamped);
     renderStateRef.current.currentBeat = clamped;
     setDisplayBeat(clamped);
@@ -1219,11 +1260,20 @@ export function StageView(props: StageViewProps) {
       audioEngineRef.current?.updateConfig({ loop: null });
       return;
     }
-    setLoopSong((prev) => {
-      const next = !prev;
-      audioEngineRef.current?.updateConfig({ loopSong: next });
-      return next;
-    });
+    const currentScore = scoreRef.current;
+    if (!currentScore || currentScore.phrases.length === 0) return;
+    const snapBeat = audioEngineRef.current?.getPlaybackSnapshot().beat ?? 0;
+    const targetIdx = resolveStagePhraseIndex(currentScore, snapBeat);
+    const phrase =
+      currentScore.phrases.find((p) => p.index === targetIdx) ?? currentScore.phrases[0];
+    if (!phrase) return;
+    const nextLoop: LoopRange = {
+      startBeat: phrase.start_beat,
+      endBeat: phrase.end_beat,
+      phraseIndex: phrase.index,
+    };
+    setLoop(nextLoop);
+    audioEngineRef.current?.updateConfig({ loop: nextLoop });
   }, [loop]);
 
   // Desktop keyboard shortcuts for rehearsal flow.
@@ -1334,7 +1384,7 @@ export function StageView(props: StageViewProps) {
         case "practice-phrase": {
           if (step.nextTempo !== undefined) {
             setTempoScale(step.nextTempo);
-            session.updatePrefs({ tempoScale: step.nextTempo });
+            session.setSongTempoScale(liveRefs.current.slug, step.nextTempo);
             audioEngineRef.current?.updateConfig({ tempoScale: step.nextTempo });
           }
           if (step.nextScaffold !== undefined) {
@@ -1357,7 +1407,7 @@ export function StageView(props: StageViewProps) {
         case "step-up-tempo": {
           if (step.nextTempo !== undefined) {
             setTempoScale(step.nextTempo);
-            session.updatePrefs({ tempoScale: step.nextTempo });
+            session.setSongTempoScale(liveRefs.current.slug, step.nextTempo);
             audioEngineRef.current?.updateConfig({ tempoScale: step.nextTempo });
           }
           startFreshRun();
@@ -1526,11 +1576,16 @@ export function StageView(props: StageViewProps) {
         <div class="stage-section-header">
           <button
             type="button"
-            class="stage-part-chip"
+            class={`stage-part-chip stage-part-chip-${effectiveCompanionMood}`}
             style={{
               color: myPartTokens.main,
               background: myPartTokens.soft,
-              borderColor: myPartTokens.border,
+              borderColor:
+                effectiveCompanionMood === "radiant"
+                  ? "var(--brass)"
+                  : effectiveCompanionMood === "in-pocket"
+                    ? "var(--sage)"
+                    : myPartTokens.border,
             }}
             aria-label={`Practicing ${myPart} — open settings to switch voice or verse`}
             data-testid="stage-part-badge"
@@ -1544,9 +1599,13 @@ export function StageView(props: StageViewProps) {
             />
             <span class="stage-part-chip-name">{myPart}</span>
             {score && (
-              <span class="stage-part-chip-meta">
+              <span class="stage-part-chip-meter">
                 {score.beats_per_measure}/{score.beat_unit}
-                {score.is_strophic && score.verses.length > 1 ? ` · V${activeVerseNumber}` : ""}
+              </span>
+            )}
+            {score?.is_strophic && score.verses.length > 1 && (
+              <span class="stage-part-chip-verse" data-testid="stage-verse-badge">
+                V{activeVerseNumber}
               </span>
             )}
           </button>
@@ -1575,7 +1634,10 @@ export function StageView(props: StageViewProps) {
                     aria-label={opt.label}
                     title={opt.label}
                     data-testid={`view-mode-${opt.id}`}
-                    onClick={() => setViewMode(opt.id)}
+                    onClick={() => {
+                      setViewMode(opt.id);
+                      session.updatePrefs({ viewMode: opt.id });
+                    }}
                   >
                     {renderViewModeIcon(opt.id)}
                     <span class="expand-pill-label">{opt.label}</span>
@@ -1594,6 +1656,7 @@ export function StageView(props: StageViewProps) {
               activeVerseNumber={activeVerseNumber}
               currentBeat={displayBeat}
               loop={loop}
+              compactSplit={viewMode === "split"}
               palette={palette}
               onSeekBeat={handleSeekBeat}
             />
@@ -1631,27 +1694,6 @@ export function StageView(props: StageViewProps) {
                 rendererRef.current?.handlePointerCancel(e.pointerId);
               }}
             />
-
-            <div
-              class={`live-voice-companion live-voice-${effectiveCompanionMood}`}
-              data-testid="live-voice-companion"
-              style={{
-                borderColor:
-                  effectiveCompanionMood === "radiant"
-                    ? "var(--brass)"
-                    : effectiveCompanionMood === "in-pocket"
-                      ? "var(--sage)"
-                      : myPartTokens.border,
-                color: myPartTokens.main,
-              }}
-            >
-              <VoiceIcon
-                family={designStyle.iconFamily}
-                part={myPart}
-                size={24}
-                mood={effectiveCompanionMood}
-              />
-            </div>
 
             {loading && (
               <div class="scrub-chip" role="status">
@@ -1715,27 +1757,15 @@ export function StageView(props: StageViewProps) {
 
           <button
             type="button"
-            class={`btn btn-liquid expand-action-btn ${loop || loopSong ? "expand-action-expanded btn-brass-active" : ""}`}
-            aria-pressed={loop !== null || loopSong}
-            aria-label={
-              loop
-                ? "Disable phrase loop"
-                : loopSong
-                  ? "Disable whole-song loop"
-                  : "Loop entire song"
-            }
-            title={
-              loop
-                ? "Exit phrase loop (L)"
-                : loopSong
-                  ? "Looping whole song (L)"
-                  : "Loop entire song (L)"
-            }
+            class={`btn btn-liquid expand-action-btn ${loop ? "expand-action-expanded btn-brass-active" : ""}`}
+            aria-pressed={loop !== null}
+            aria-label={loop ? "Disable phrase loop" : "Loop current phrase"}
+            title={loop ? "Exit phrase loop (L)" : "Loop current phrase (L)"}
             data-testid="phrase-loop-btn"
             onClick={handleToggleLoop}
           >
             <IconLoop size={16} />
-            <span class="expand-action-label">{loop ? "Phrase Loop" : "Loop Song"}</span>
+            <span class="expand-action-label">{loop ? "Phrase Loop" : "Loop Phrase"}</span>
           </button>
 
           <button
@@ -1830,6 +1860,7 @@ export function StageView(props: StageViewProps) {
         timbre={timbre}
         tempoScale={tempoScale}
         countInEnabled={countInEnabled}
+        loopSong={loopSong}
         zoomMode={zoomMode}
         onSelectPart={handleSelectMyPart}
         onSelectVerse={(v) => {
@@ -1845,13 +1876,17 @@ export function StageView(props: StageViewProps) {
         }}
         onChangeTempo={(next) => {
           setTempoScale(next);
-          session.updatePrefs({ tempoScale: next });
+          session.setSongTempoScale(liveRefs.current.slug, next);
           audioEngineRef.current?.updateConfig({ tempoScale: next });
         }}
         onToggleCountIn={(next) => {
           setCountInEnabled(next);
           session.updatePrefs({ countInEnabled: next });
           audioEngineRef.current?.updateConfig({ countInEnabled: next });
+        }}
+        onToggleLoopSong={(next) => {
+          setLoopSong(next);
+          audioEngineRef.current?.updateConfig({ loopSong: next });
         }}
         onChangeZoom={(next) => {
           setZoomMode(next);

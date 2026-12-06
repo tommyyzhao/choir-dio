@@ -19,6 +19,7 @@ export interface EngraveOptions {
   myPart: PartName;
   layout?: NotationLayout;
   activeVerseNumber?: number;
+  activeVerseOnly?: boolean;
   maxBeats?: number;
   systemWidth?: number;
   repeatEnd?: boolean;
@@ -483,13 +484,17 @@ export function engraveSheetMusic(score: SongScore, options: EngraveOptions): En
   const myPart = options.myPart;
   const stepGap = mode === "thumbnail" ? STEP_GAP_THUMB : STEP_GAP_FULL;
   const staffHeight = stepGap * 8;
-  const staffSpanGap = stepGap * 9.8;
+  const minStaffSpanGap = stepGap * 9.0;
+  const maxStaffSpanGap = stepGap * 13.8;
   const keySig = resolveKeySignature(score.key_tonic_pc, score.mode);
-  const allVerses = mode === "full" ? buildAllVersesLyrics(score) : [];
-  const resolvedActiveVerse =
-    allVerses.find((v) => v.verse_number === (options.activeVerseNumber ?? 1))?.verse_number ??
-    allVerses[0]?.verse_number ??
-    1;
+  const allScoreVerses = mode === "full" ? buildAllVersesLyrics(score) : [];
+  const resolvedActiveVerseObj =
+    allScoreVerses.find((v) => v.verse_number === (options.activeVerseNumber ?? 1)) ??
+    allScoreVerses[0] ??
+    null;
+  const resolvedActiveVerse = resolvedActiveVerseObj?.verse_number ?? 1;
+  const allVerses =
+    options.activeVerseOnly && resolvedActiveVerseObj ? [resolvedActiveVerseObj] : allScoreVerses;
   const beatsPerMeasure = Math.max(1, score.beats_per_measure);
 
   const rawMeasures = buildMeasures(score, options.maxBeats);
@@ -512,40 +517,51 @@ export function engraveSheetMusic(score: SongScore, options: EngraveOptions): En
   const systemGroups: MeasureWindow[][] = [];
   if (mode === "thumbnail") {
     if (visibleMeasures.length > 0) systemGroups.push(visibleMeasures);
-  } else {
-    let idx = 0;
-    while (idx < visibleMeasures.length) {
-      // Never let a short anacrusis/pickup steal one of the full measure slots on System 0.
-      const extraForPickup = idx === 0 && visibleMeasures[0]?.isPickup ? 1 : 0;
-      const chunk = visibleMeasures.slice(idx, idx + targetMeasuresPerSystem + extraForPickup);
-      systemGroups.push(chunk);
-      idx += chunk.length;
-    }
-    // Avoid lonely 1-measure orphan lines at the end of the score so every system shows >=2 bars.
-    if (systemGroups.length >= 2) {
-      const lastGroup = systemGroups[systemGroups.length - 1];
-      const prevGroup = systemGroups[systemGroups.length - 2];
-      if (lastGroup && prevGroup && lastGroup.length === 1) {
-        if (prevGroup.length >= 3 && !prevGroup[0]?.isPickup) {
-          const moved = prevGroup.pop();
-          if (moved) lastGroup.unshift(moved);
-        } else {
-          prevGroup.push(...lastGroup);
-          systemGroups.pop();
+  } else if (visibleMeasures.length > 0) {
+    const hasPickup = visibleMeasures[0]?.isPickup === true;
+    const pickupMeasure = hasPickup ? visibleMeasures[0] : null;
+    const fullMeasures = hasPickup ? visibleMeasures.slice(1) : visibleMeasures;
+
+    if (fullMeasures.length === 0) {
+      if (pickupMeasure) systemGroups.push([pickupMeasure]);
+    } else if (fullMeasures.length <= targetMeasuresPerSystem) {
+      systemGroups.push(pickupMeasure ? [pickupMeasure, ...fullMeasures] : [...fullMeasures]);
+    } else {
+      // Distribute full measures evenly so every system has >=2 full measures without cramming the final bar.
+      const totalFull = fullMeasures.length;
+      const numSystems =
+        targetMeasuresPerSystem === 2
+          ? Math.max(1, Math.floor(totalFull / 2))
+          : Math.max(1, Math.ceil(totalFull / targetMeasuresPerSystem));
+      const base = Math.floor(totalFull / numSystems);
+      const extra = totalFull % numSystems;
+      let cursor = 0;
+      for (let s = 0; s < numSystems; s++) {
+        // Place any +1 measure on earlier non-pickup systems (or first system if no pickup) so the ending stays spacious.
+        const giveExtra =
+          extra > 0 && (hasPickup && numSystems >= 2 ? s >= 1 && s <= extra : s < extra);
+        const count = base + (giveExtra ? 1 : 0);
+        const slice = fullMeasures.slice(cursor, cursor + count);
+        if (s === 0 && pickupMeasure) {
+          systemGroups.push([pickupMeasure, ...slice]);
+        } else if (slice.length > 0) {
+          systemGroups.push(slice);
         }
+        cursor += count;
       }
     }
   }
 
   const systems: EngravedSystem[] = [];
   let yCursor = mode === "thumbnail" ? 18 : 12;
-  const systemSpacing = mode === "thumbnail" ? 10 : 14;
-  const lyricLineGap = 11.8;
+  const systemSpacing = mode === "thumbnail" ? 10 : 12;
+  const lyricLineGap = 12;
   const lastMeasureNum = visibleMeasures[visibleMeasures.length - 1]?.measureNumber ?? 0;
   const repeatEnd = Boolean(options.repeatEnd);
 
   // Prepare per-measure accidental state across the whole score cleanly per staff+step
   const activePartsToRender: readonly PartName[] = layout === "grand" ? PART_NAMES : [myPart];
+  const stemLenSteps = mode === "thumbnail" ? 5.6 : layout === "grand" ? 5.2 : 6.4;
 
   for (let sysIdx = 0; sysIdx < systemGroups.length; sysIdx++) {
     const group = systemGroups[sysIdx];
@@ -564,11 +580,78 @@ export function engraveSheetMusic(score: SongScore, options: EngraveOptions): En
       ? timeSigX + (mode === "thumbnail" ? 18 : 22)
       : keySigX + keySigWidth + 10;
 
-    const topPadding = mode === "thumbnail" ? 14 : 18;
+    // Measure actual note & stem ink extents for this system so staves and lyrics never collide
+    const sysStartBeatRaw = group[0]?.startBeat ?? 0;
+    const sysEndBeatRaw = group[group.length - 1]?.endBeat ?? 0;
+    let dynamicStaffSpanGap = minStaffSpanGap;
+    let bassDropPx = 0;
+
+    if (layout === "grand") {
+      const upperInkPoints: { beat: number; minStep: number }[] = [];
+      for (const upPart of ["Soprano", "Alto"] as const) {
+        const pNotes = getPartNotes(score, upPart);
+        for (const n of pNotes) {
+          if (n.start_beat < sysStartBeatRaw - 0.001 || n.start_beat >= sysEndBeatRaw - 0.001) {
+            continue;
+          }
+          const spelled = spellMidiForStaff(n.midi, keySig, 0);
+          const { rhythm } = classifyRhythm(n.duration_beat, score.beat_unit);
+          const downExtent = upPart === "Alto" && rhythm !== "whole" ? stemLenSteps : 1.1;
+          upperInkPoints.push({ beat: n.start_beat, minStep: spelled.diatonicStep - downExtent });
+        }
+      }
+
+      const lowerInkPoints: { beat: number; maxStep: number }[] = [];
+      let minBassInkStep = 25;
+      for (const loPart of ["Tenor", "Bass"] as const) {
+        const pNotes = getPartNotes(score, loPart);
+        for (const n of pNotes) {
+          if (n.start_beat < sysStartBeatRaw - 0.001 || n.start_beat >= sysEndBeatRaw - 0.001) {
+            continue;
+          }
+          const spelled = spellMidiForStaff(n.midi, keySig, 0);
+          const { rhythm } = classifyRhythm(n.duration_beat, score.beat_unit);
+          const upExtent = loPart === "Tenor" && rhythm !== "whole" ? stemLenSteps : 1.1;
+          lowerInkPoints.push({ beat: n.start_beat, maxStep: spelled.diatonicStep + upExtent });
+          if (loPart === "Bass") {
+            const downExtent = rhythm !== "whole" ? stemLenSteps : 1.2;
+            const lowStep = spelled.diatonicStep - downExtent;
+            if (lowStep < minBassInkStep) minBassInkStep = lowStep;
+          }
+        }
+      }
+
+      // Compute tightest collision-free treble-to-bass gap for simultaneous / nearby beats
+      let neededGapPx = minStaffSpanGap;
+      for (const u of upperInkPoints) {
+        const uDrop = Math.max(0, (37 - u.minStep) * stepGap);
+        if (uDrop + 6 > neededGapPx) neededGapPx = uDrop + 6;
+        for (const l of lowerInkPoints) {
+          if (Math.abs(u.beat - l.beat) > 0.75) continue;
+          const lRise = Math.max(0, (l.maxStep - 33) * stepGap);
+          const pairGap = uDrop + lRise + 6;
+          if (pairGap > neededGapPx) neededGapPx = pairGap;
+        }
+      }
+      for (const l of lowerInkPoints) {
+        const lRise = Math.max(0, (l.maxStep - 33) * stepGap);
+        if (lRise + 6 > neededGapPx) neededGapPx = lRise + 6;
+      }
+      dynamicStaffSpanGap = Math.max(minStaffSpanGap, Math.min(maxStaffSpanGap, neededGapPx));
+      bassDropPx = Math.max(0, (25 - minBassInkStep) * stepGap);
+    }
+
+    const topPadding = mode === "thumbnail" ? 14 : 16;
+    const lyricOffsetPx =
+      allVerses.length > 0 ? Math.max(14, Math.min(28, Math.round(bassDropPx + 7))) : 10;
     const lyricSpace =
-      allVerses.length > 0 ? 6 + allVerses.length * lyricLineGap : mode === "full" ? 8 : 10;
+      allVerses.length > 0
+        ? lyricOffsetPx + (allVerses.length - 1) * lyricLineGap + 7
+        : mode === "full"
+          ? Math.max(10, Math.round(bassDropPx + 6))
+          : 10;
     const upperBottomY = yCursor + topPadding + staffHeight;
-    const lowerBottomY = upperBottomY + staffSpanGap + staffHeight;
+    const lowerBottomY = upperBottomY + dynamicStaffSpanGap + staffHeight;
 
     const staves: EngravedStaff[] = [];
     if (layout === "grand") {
@@ -619,7 +702,7 @@ export function engraveSheetMusic(score: SongScore, options: EngraveOptions): En
     }
 
     const lowestStaffBottomY = staves[staves.length - 1]?.bottomY ?? upperBottomY;
-    const systemHeight = lowestStaffBottomY - yCursor + (layout === "grand" ? 12 : 12) + lyricSpace;
+    const systemHeight = lowestStaffBottomY - yCursor + lyricSpace;
 
     // Distribute measure widths proportionally to beat durations (giving pickups breathing room)
     const availableMeasureWidth = Math.max(80, rightX - firstContentStartX);
@@ -767,7 +850,7 @@ export function engraveSheetMusic(score: SongScore, options: EngraveOptions): En
               ? part === "Soprano" || part === "Tenor"
               : spelled.diatonicStep < middleStep;
 
-          const stemLen = mode === "thumbnail" ? stepGap * 5.6 : stepGap * 6.4;
+          const stemLen = stepGap * stemLenSteps;
           const headRx = mode === "thumbnail" ? stepGap * 1.12 : stepGap * 1.18;
           const stemX = rhythm === "whole" ? x : stemUp ? x + headRx - 0.6 : x - headRx + 0.6;
           const stemY1 = y;
@@ -850,7 +933,7 @@ export function engraveSheetMusic(score: SongScore, options: EngraveOptions): En
           }
 
           if (groupNotes.length >= 2) {
-            const stemLen = mode === "thumbnail" ? stepGap * 5.6 : stepGap * 6.4;
+            const stemLen = stepGap * stemLenSteps;
             const firstNote = groupNotes[0];
             const lastNote = groupNotes[groupNotes.length - 1];
             if (firstNote && lastNote) {
@@ -956,7 +1039,7 @@ export function engraveSheetMusic(score: SongScore, options: EngraveOptions): En
     if (allVerses.length > 0) {
       const sysStartBeat = engravedMeasures[0]?.startBeat ?? 0;
       const sysEndBeat = engravedMeasures[engravedMeasures.length - 1]?.endBeat ?? 0;
-      const baseLyricY = lowestStaffBottomY + 15;
+      const baseLyricY = lowestStaffBottomY + lyricOffsetPx;
       const showVerseNumbers = allVerses.length > 1;
 
       for (let vi = 0; vi < allVerses.length; vi++) {

@@ -303,15 +303,18 @@ test.describe("choir-dio E2E rehearsal smoke", () => {
       page.locator('[data-testid="sheet-music-stage"] svg.sheet-stage-svg'),
     ).toBeVisible();
 
-    // Verify all verses are visualized directly in sheet music with Verse 1 bolded initially
-    const v1ActiveCount = await page
+    // Verify compact mobile portrait split shows active verse only (for crisp ~1x 2-system legibility)
+    // and persistent V1 badge, with no redundant floating companion overlay on the pitch canvas.
+    await expect(page.getByTestId("stage-verse-badge")).toHaveText("V1");
+    await expect(page.getByTestId("live-voice-companion")).toHaveCount(0);
+    const v1SplitCount = await page
       .locator('[data-testid="sheet-music-stage"] text[data-verse="1"][data-active-verse="true"]')
       .count();
-    const v2InactiveCount = await page
-      .locator('[data-testid="sheet-music-stage"] text[data-verse="2"][data-active-verse="false"]')
+    const v2SplitCount = await page
+      .locator('[data-testid="sheet-music-stage"] text[data-verse="2"]')
       .count();
-    expect(v1ActiveCount).toBeGreaterThan(0);
-    expect(v2InactiveCount).toBeGreaterThan(0);
+    expect(v1SplitCount).toBeGreaterThan(0);
+    expect(v2SplitCount).toBe(0);
 
     // Custom Song Tile Picker modal opens with thumbnails and switches songs cleanly
     await page.getByTestId("song-switcher").click();
@@ -328,10 +331,18 @@ test.describe("choir-dio E2E rehearsal smoke", () => {
       .click();
     await expect(page).toHaveURL(/\/song\/o-come-o-come-emmanuel/);
 
-    // Compact expandable view mode button group
+    // Compact expandable view mode button group; full Sheet Music stacks all verses like a hymnal
     await page.getByTestId("view-mode-sheet").click();
     await expect(page.getByTestId("sheet-music-stage")).toBeVisible();
     await expect(page.getByTestId("pitch-roll-canvas")).toBeHidden();
+    const v1FullCount = await page
+      .locator('[data-testid="sheet-music-stage"] text[data-verse="1"][data-active-verse="true"]')
+      .count();
+    const v2FullCount = await page
+      .locator('[data-testid="sheet-music-stage"] text[data-verse="2"][data-active-verse="false"]')
+      .count();
+    expect(v1FullCount).toBeGreaterThan(0);
+    expect(v2FullCount).toBeGreaterThan(0);
     await page.getByTestId("view-mode-pitch").click();
     await expect(page.getByTestId("pitch-roll-canvas")).toBeVisible();
     await expect(page.getByTestId("sheet-music-stage")).toHaveCount(0);
@@ -365,21 +376,27 @@ test.describe("choir-dio E2E rehearsal smoke", () => {
     await slider.dispatchEvent("input");
     await expect(popover.getByTestId("settings-bpm-value")).toHaveText("78 BPM");
 
-    // Select Verse 2 in settings
+    // Select Verse 2 in settings + verify strophic Section pills (Refrain) & Whole-Song Loop toggle
     await popover.getByTestId("verse-btn-2").click();
     await expect(popover.getByTestId("verse-btn-2")).toHaveAttribute("aria-pressed", "true");
+    await expect(popover.getByRole("button", { name: "Refrain" })).toBeVisible();
 
     await popover.getByRole("button", { name: "Warm Pad" }).click();
     await popover
       .getByRole("group", { name: "Count-in" })
       .getByRole("button", { name: "Off" })
       .click();
+    await popover.getByTestId("loop-song-on").click();
+    await expect(popover.getByTestId("loop-song-on")).toHaveAttribute("aria-pressed", "true");
+    await popover.getByTestId("loop-song-off").click();
+    await expect(popover.getByTestId("loop-song-off")).toHaveAttribute("aria-pressed", "true");
     await popover.getByRole("button", { name: "All Four Parts" }).click();
     await popover.getByRole("button", { name: "Close settings" }).click();
     await expect(popover).toHaveCount(0);
 
-    // Top-right BPM display reflects slider value & sheet music bolds Verse 2
+    // Top-right BPM display reflects slider value & persistent V2 badge + sheet music switches to Verse 2
     await expect(page.getByTestId("bpm-display")).toContainText("78 BPM");
+    await expect(page.getByTestId("stage-verse-badge")).toHaveText("V2");
     const v2ActiveCount = await page
       .locator('[data-testid="sheet-music-stage"] text[data-verse="2"][data-active-verse="true"]')
       .count();
@@ -398,17 +415,17 @@ test.describe("choir-dio E2E rehearsal smoke", () => {
     expect(stageDarkTone).toBe("dark");
     await page.getByTestId("theme-tone-toggle").click();
 
-    // Whole-song Loop toggle (dock Loop button loops entire song; verses auto-advance by default)
+    // Dock Loop button toggles Current Phrase Loop directly for drilling
     const loopBtn = page.getByTestId("phrase-loop-btn");
     await expect(loopBtn).toHaveAttribute("aria-pressed", "false");
     await loopBtn.click();
     await expect(loopBtn).toHaveAttribute("aria-pressed", "true");
     hookState = await readStageHookState(page);
-    expect(hookState?.loopSong).toBe(true);
+    expect(hookState?.loop).not.toBeNull();
     await loopBtn.click();
     await expect(loopBtn).toHaveAttribute("aria-pressed", "false");
     hookState = await readStageHookState(page);
-    expect(hookState?.loopSong).toBe(false);
+    expect(hookState?.loop).toBeNull();
 
     // 6. Play / Pause transport, keyboard shortcut, Restart, Starting Pitch, and Canvas non-empty
     await page.getByTestId("starting-pitch-btn").click();
