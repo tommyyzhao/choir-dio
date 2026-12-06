@@ -2311,24 +2311,24 @@ export class PitchRollRenderer {
     if (this.visualRms < 0.0005) this.visualRms = 0;
 
     if (micActive || (rmsFresh && this.visualRms > 0.0015)) {
-      const meterH = 34;
-      const meterW = 4;
+      const meterH = 40;
+      const meterW = 5;
       const meterX = nowX - meterW * 0.5;
       const meterY = stageBottom - meterH - 6;
       const level =
         this.visualRms > 0.0015 ? Math.max(0, Math.min(1, (this.visualRms / 0.12) ** 0.65)) : 0;
 
-      drawRoundedBar(ctx, meterX, meterY, meterW, meterH, 2);
+      drawRoundedBar(ctx, meterX, meterY, meterW, meterH, 2.5);
       ctx.fillStyle = theme.labelHaloBorder;
-      ctx.globalAlpha = 0.65;
+      ctx.globalAlpha = 0.72;
       ctx.fill();
 
       if (level > 0.03) {
-        const fillH = Math.max(4, meterH * level);
-        drawRoundedBar(ctx, meterX, meterY + (meterH - fillH), meterW, fillH, 2);
+        const fillH = Math.max(5, meterH * level);
+        drawRoundedBar(ctx, meterX, meterY + (meterH - fillH), meterW, fillH, 2.5);
         ctx.fillStyle =
           this.latestZone === 0 ? theme.sage : this.latestZone === 1 ? theme.amber : theme.slate;
-        ctx.globalAlpha = 0.9;
+        ctx.globalAlpha = 0.94;
         ctx.fill();
       }
       ctx.globalAlpha = 1;

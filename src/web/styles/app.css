@@ -1356,6 +1356,58 @@ a:focus-visible {
   flex-shrink: 0;
 }
 
+.bleed-banner-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.bleed-banner-action {
+  padding: 4px 10px;
+  min-height: 28px;
+  font-size: 12px;
+  font-weight: 700;
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  background: var(--surface);
+}
+
+.mic-device-select {
+  width: 100%;
+  min-height: 36px;
+  padding: 6px 10px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-strong);
+  background: var(--surface-alt);
+  color: var(--ink);
+  font: inherit;
+  font-size: 13px;
+}
+
+.mic-device-readonly {
+  font-size: 13px;
+  color: var(--ink-muted);
+}
+
+.mic-level-meter {
+  width: 68px;
+  height: 7px;
+  border-radius: 999px;
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  overflow: hidden;
+  display: inline-flex;
+  align-items: center;
+}
+
+.mic-level-meter-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--sage);
+  transition: width 80ms linear;
+}
+
 /* Unified Stage Workspace Container */
 .stage-workspace-frame {
   flex: 1 1 auto;

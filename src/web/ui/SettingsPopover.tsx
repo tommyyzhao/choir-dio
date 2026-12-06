@@ -11,6 +11,11 @@ export interface SettingsSectionPill {
   phraseIndex: number;
 }
 
+export interface MicDeviceOption {
+  deviceId: string;
+  label: string;
+}
+
 export interface SettingsPopoverProps {
   open: boolean;
   score: SongScore | null;
@@ -24,6 +29,11 @@ export interface SettingsPopoverProps {
   countInEnabled: boolean;
   loopSong: boolean;
   zoomMode: PitchZoomMode;
+  micEnabled: boolean;
+  micDevices: readonly MicDeviceOption[];
+  selectedMicDeviceId: string | null;
+  activeMicLabel: string | null;
+  micInputLevel: number;
   onSelectPart: (part: PartName) => void;
   onSelectVerse: (verseNumber: number) => void;
   onJumpSection: (phraseIndex: number) => void;
@@ -32,6 +42,7 @@ export interface SettingsPopoverProps {
   onToggleCountIn: (enabled: boolean) => void;
   onToggleLoopSong: (enabled: boolean) => void;
   onChangeZoom: (zoomMode: PitchZoomMode) => void;
+  onSelectMicDevice: (deviceId: string | null) => void;
   onClose: () => void;
 }
 
@@ -307,6 +318,51 @@ export function SettingsPopover(props: SettingsPopoverProps) {
             </button>
           </fieldset>
         </div>
+
+        {(props.micDevices.length > 0 || props.activeMicLabel) && (
+          <div class="setting-group">
+            <div class="setting-label-row">
+              <span class="setting-label">Microphone Input</span>
+              <span
+                class="mic-level-meter"
+                aria-hidden="true"
+                title={props.micEnabled ? "Live microphone input level" : "Microphone off"}
+              >
+                <span
+                  class="mic-level-meter-fill"
+                  style={{
+                    width: `${Math.round(Math.max(0, Math.min(1, props.micInputLevel)) * 100)}%`,
+                  }}
+                />
+              </span>
+            </div>
+            {props.micDevices.length > 0 ? (
+              <select
+                class="mic-device-select"
+                aria-label="Microphone Input"
+                data-testid="mic-device-select"
+                value={props.selectedMicDeviceId ?? ""}
+                onChange={(e) => {
+                  const val = (e.target as HTMLSelectElement).value;
+                  props.onSelectMicDevice(val || null);
+                }}
+              >
+                <option value="">
+                  {props.activeMicLabel
+                    ? `System Default (${props.activeMicLabel})`
+                    : "System Default"}
+                </option>
+                {props.micDevices.map((dev) => (
+                  <option key={dev.deviceId} value={dev.deviceId}>
+                    {dev.label}
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <span class="mic-device-readonly">{props.activeMicLabel}</span>
+            )}
+          </div>
+        )}
       </div>
     </div>
   );

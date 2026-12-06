@@ -98,7 +98,30 @@ export class YinWorkletProcessor extends BaseAudioWorkletProcessor {
   ): boolean {
     if (!this.running) return false;
 
-    const channel = inputs[0]?.[0];
+    const inputChannels = inputs[0];
+    if (!inputChannels || inputChannels.length === 0) {
+      return true;
+    }
+
+    // Pick the active channel with the strongest signal (supports mono mics AND 2-channel USB
+    // interfaces where the vocal mic is plugged into Input 2).
+    let channel = inputChannels[0];
+    if (inputChannels.length > 1) {
+      let bestEnergy = -1;
+      for (let c = 0; c < inputChannels.length; c++) {
+        const cand = inputChannels[c];
+        if (!cand || cand.length === 0) continue;
+        let energy = 0;
+        for (let i = 0; i < cand.length; i += 4) {
+          const v = cand[i] ?? 0;
+          energy += v * v;
+        }
+        if (energy > bestEnergy) {
+          bestEnergy = energy;
+          channel = cand;
+        }
+      }
+    }
     if (!channel || channel.length === 0) {
       return true;
     }

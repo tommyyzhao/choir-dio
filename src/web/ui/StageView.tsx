@@ -27,7 +27,7 @@ import {
   octaveEquivalentCents,
 } from "../../shared/player-contracts.js";
 import { findAmenCodaStartBeat, findPhraseIndexAtBeat, WebAudioEngine } from "../audio/engine.js";
-import { WorkletPitchTracker } from "../pitch/tracker.js";
+import { type PitchTrackerDiagnostics, WorkletPitchTracker } from "../pitch/tracker.js";
 import { PitchRollRenderer, type PitchRollRenderState } from "../stage/renderer.js";
 import { computeRunInsights, type NextStepSuggestion, type RunContext } from "../state/insights.js";
 import {
@@ -40,7 +40,7 @@ import { getPartColors } from "../theme/palettes.js";
 import { type DesignStyleSpec, toggleDesignTone } from "../theme/styles.js";
 import { type AuraReactiveState, createInitialAuraReactiveState } from "./AcousticAura.js";
 import { RecapSheet } from "./RecapSheet.js";
-import { SettingsPopover } from "./SettingsPopover.js";
+import { type MicDeviceOption, SettingsPopover } from "./SettingsPopover.js";
 import { SheetMusicStage } from "./SheetMusicView.js";
 import { SongPickerModal } from "./SongPickerModal.js";
 import {
@@ -102,6 +102,7 @@ export interface ChoirDioTestHook {
     zoomMode: PitchZoomMode;
     micEnabled: boolean;
     micState: MicStatusState;
+    micDiagnostics?: PitchTrackerDiagnostics;
     viewMode: StageViewMode;
     traceCount: number;
     recapOpen: boolean;
@@ -249,6 +250,13 @@ export function StageView(props: StageViewProps) {
   const [micEnabled, setMicEnabled] = useState(false);
   const [micState, setMicState] = useState<MicStatusState>("requesting");
   const [micBlockedDismissed, setMicBlockedDismissed] = useState(false);
+  const [silentMicLabel, setSilentMicLabel] = useState<string | null>(null);
+  const [silentMicActive, setSilentMicActive] = useState(false);
+  const [silentMicDismissed, setSilentMicDismissed] = useState(false);
+  const [micDevices, setMicDevices] = useState<MicDeviceOption[]>([]);
+  const [selectedMicDeviceId, setSelectedMicDeviceId] = useState<string | null>(null);
+  const [activeMicLabel, setActiveMicLabel] = useState<string | null>(null);
+  const [micInputLevel, setMicInputLevel] = useState(0);
   const [bleedRecommended, setBleedRecommended] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [songPickerOpen, setSongPickerOpen] = useState(false);
@@ -500,12 +508,32 @@ export function StageView(props: StageViewProps) {
     [auraReactiveRef],
   );
 
+  const refreshAudioInputs = useCallback(async () => {
+    if (typeof navigator === "undefined" || !navigator.mediaDevices?.enumerateDevices) return;
+    try {
+      const devices = await navigator.mediaDevices.enumerateDevices();
+      const inputs: MicDeviceOption[] = [];
+      let unnamedIdx = 1;
+      for (const d of devices) {
+        if (d.kind !== "audioinput" || !d.deviceId || d.deviceId === "default") continue;
+        inputs.push({
+          deviceId: d.deviceId,
+          label: d.label?.trim() || `Microphone ${unnamedIdx++}`,
+        });
+      }
+      setMicDevices(inputs);
+    } catch {
+      // Ignore enumerateDevices failures in restricted environments.
+    }
+  }, []);
+
   const requestMicrophoneStart = useCallback(
-    async (fromUserGesture: boolean): Promise<boolean> => {
+    async (fromUserGesture: boolean, overrideDeviceId?: string | null): Promise<boolean> => {
       const tracker = pitchTrackerRef.current;
       const engine = audioEngineRef.current;
       if (!tracker || !engine) return false;
-      if (tracker.isActive) {
+      const switchingDevice = overrideDeviceId !== undefined;
+      if (tracker.isActive && !switchingDevice) {
         if (fromUserGesture) {
           await tracker.ensureContextRunning();
         }
@@ -533,13 +561,22 @@ export function StageView(props: StageViewProps) {
         }
         await tracker.start(ctx, engine.getLoopbackStream(), {
           allowSuspended: !fromUserGesture,
+          deviceId: switchingDevice ? overrideDeviceId : undefined,
         });
+        const devInfo = tracker.getActiveDeviceInfo();
+        setActiveMicLabel(devInfo.label);
+        if (switchingDevice) {
+          setSelectedMicDeviceId(overrideDeviceId ?? null);
+        }
         micManuallyDisabledRef.current = false;
         micGestureRetryNeededRef.current = false;
         setMicBlockedDismissed(false);
+        setSilentMicActive(false);
+        setSilentMicDismissed(false);
         setMicEnabled(true);
         setMicState("listening");
         showStatusToast(null);
+        void refreshAudioInputs();
         return true;
       } catch (err) {
         const classified = classifyMicError(err);
@@ -576,7 +613,7 @@ export function StageView(props: StageViewProps) {
         return false;
       }
     },
-    [showStatusToast],
+    [refreshAudioInputs, showStatusToast],
   );
 
   const finishRun = useCallback(
@@ -748,9 +785,10 @@ export function StageView(props: StageViewProps) {
         processVerseAdvanceIfNeeded(snap);
       }
       // Compensate ~21ms YIN window half-length + audio output latency so trace aligns with beat grid.
-      const compensatedBeat = isPlayingNow
-        ? engine.beatAtContextTime(frame.timestampSec - 0.021 - engine.outputLatencySec)
-        : snap.beat;
+      const compensatedBeat =
+        isPlayingNow && !tracker.usesDedicatedContext
+          ? engine.beatAtContextTime(frame.timestampSec - 0.021 - engine.outputLatencySec)
+          : snap.beat;
       const alignedFrame =
         Math.abs(compensatedBeat - frame.beat) > 0.005
           ? { ...frame, beat: compensatedBeat }
@@ -760,6 +798,15 @@ export function StageView(props: StageViewProps) {
       recordLivePitchSample(alignedFrame);
       if (tracker.bleedHintRecommended) {
         setBleedRecommended(true);
+      }
+    });
+
+    const unsubSilent = tracker.onSilentInputChange((silent, label) => {
+      setSilentMicActive(silent);
+      setSilentMicLabel(label);
+      if (silent) {
+        setActiveMicLabel(label);
+        void refreshAudioInputs();
       }
     });
 
@@ -885,6 +932,7 @@ export function StageView(props: StageViewProps) {
       if (pitchCueTimerRef.current) clearTimeout(pitchCueTimerRef.current);
       if (statusToastTimerRef.current) clearTimeout(statusToastTimerRef.current);
       unsubTracker();
+      unsubSilent();
       unsubSongEnd();
       unsubState();
       void tracker.dispose();
@@ -893,7 +941,13 @@ export function StageView(props: StageViewProps) {
       audioEngineRef.current = null;
       pitchTrackerRef.current = null;
     };
-  }, [auraReactiveRef, celebrateGoldenPhrase, finishRun, recordLivePitchSample]);
+  }, [
+    auraReactiveRef,
+    celebrateGoldenPhrase,
+    finishRun,
+    recordLivePitchSample,
+    refreshAudioInputs,
+  ]);
 
   // Ask for microphone permission automatically by default on Rehearsal Stage mount.
   useEffect(() => {
@@ -918,6 +972,28 @@ export function StageView(props: StageViewProps) {
       document.removeEventListener("keydown", wake);
     };
   }, [micEnabled]);
+
+  // Keep mic device list & live input level bar fresh while Settings popover is open.
+  useEffect(() => {
+    if (!settingsOpen) {
+      setMicInputLevel(0);
+      return;
+    }
+    void refreshAudioInputs();
+    const timer = setInterval(() => {
+      const diag = pitchTrackerRef.current?.getDiagnostics();
+      if (!diag?.active) {
+        setMicInputLevel(0);
+        return;
+      }
+      const rms = diag.latestRms;
+      setMicInputLevel(rms > 0.0015 ? Math.max(0, Math.min(1, (rms / 0.12) ** 0.65)) : 0);
+      if (diag.deviceLabel) {
+        setActiveMicLabel(diag.deviceLabel);
+      }
+    }, 100);
+    return () => clearInterval(timer);
+  }, [settingsOpen, refreshAudioInputs]);
 
   // Keep mobile screens awake during active rehearsal playback.
   useEffect(() => {
@@ -1160,6 +1236,7 @@ export function StageView(props: StageViewProps) {
           zoomMode: liveRefs.current.zoomMode,
           micEnabled: liveRefs.current.micEnabled,
           micState: liveRefs.current.micState,
+          micDiagnostics: pitchTrackerRef.current?.getDiagnostics(),
           viewMode: liveRefs.current.viewMode,
           traceCount: rendererRef.current?.getTraceCount() ?? 0,
           recapOpen: liveRefs.current.recapOpen,
@@ -1497,6 +1574,7 @@ export function StageView(props: StageViewProps) {
 
   const bleedBannerVisible = micEnabled && bleedRecommended && !snapshot.bleedHintDismissed;
   const blockedBannerVisible = micState === "blocked" && !micBlockedDismissed;
+  const silentMicBannerVisible = micEnabled && silentMicActive && !silentMicDismissed;
   const myPartTokens = getPartColors(myPart, palette);
   const baseBpm = Math.max(40, Math.round(score?.default_bpm ?? 92));
   const effectiveBpm = Math.round(baseBpm * tempoScale);
@@ -1585,6 +1663,32 @@ export function StageView(props: StageViewProps) {
           >
             ✕
           </button>
+        </div>
+      )}
+
+      {silentMicBannerVisible && (
+        <div class="bleed-banner" role="status" data-testid="mic-silent-banner">
+          <span>
+            No sound from <strong>{silentMicLabel || "current microphone"}</strong> — choose another
+            mic or check macOS/system Microphone privacy.
+          </span>
+          <div class="bleed-banner-actions">
+            <button
+              type="button"
+              class="btn btn-ghost bleed-banner-action"
+              onClick={() => setSettingsOpen(true)}
+            >
+              Choose Mic
+            </button>
+            <button
+              type="button"
+              class="btn btn-ghost"
+              aria-label="Dismiss silent microphone notice"
+              onClick={() => setSilentMicDismissed(true)}
+            >
+              ✕
+            </button>
+          </div>
         </div>
       )}
 
@@ -1895,6 +1999,11 @@ export function StageView(props: StageViewProps) {
         countInEnabled={countInEnabled}
         loopSong={loopSong}
         zoomMode={zoomMode}
+        micEnabled={micEnabled}
+        micDevices={micDevices}
+        selectedMicDeviceId={selectedMicDeviceId}
+        activeMicLabel={activeMicLabel}
+        micInputLevel={micInputLevel}
         onSelectPart={handleSelectMyPart}
         onSelectVerse={(v) => {
           setActiveVerseNumber(v);
@@ -1924,6 +2033,10 @@ export function StageView(props: StageViewProps) {
         onChangeZoom={(next) => {
           setZoomMode(next);
           session.updatePrefs({ zoomMode: next });
+        }}
+        onSelectMicDevice={(deviceId) => {
+          setSelectedMicDeviceId(deviceId);
+          void requestMicrophoneStart(true, deviceId);
         }}
         onClose={() => setSettingsOpen(false)}
       />

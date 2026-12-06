@@ -492,4 +492,29 @@ describe("YinWorkletProcessor and WorkletPitchTracker", () => {
     expect(tracker.isContextRunning).toBe(false);
     await tracker.dispose();
   });
+
+  it("YinWorkletProcessor detects pitch when a stereo/USB interface feeds audio on channel 2", () => {
+    const processor = new YinWorkletProcessor({
+      processorOptions: { windowSamples: 2048, hopSize: 512 },
+    });
+    const messages: Array<{ hz: number | null; rms: number }> = [];
+    processor.port.postMessage = (msg: { hz: number | null; rms: number }) => {
+      messages.push({ hz: msg.hz, rms: msg.rms });
+    };
+
+    const silenceCh0 = new Float32Array(128);
+    const signalCh1 = makeVocalSignal({
+      hz: 196, // Tenor G3
+      sampleRate: 48_000,
+      length: 4096,
+      amplitude: 0.2,
+    });
+    for (let offset = 0; offset < signalCh1.length; offset += 128) {
+      const ch1 = signalCh1.subarray(offset, offset + 128);
+      processor.process([[silenceCh0, ch1]], [], {});
+    }
+
+    expect(messages.length).toBeGreaterThanOrEqual(4);
+    expect(messages.some((m) => m.hz !== null && Math.abs(centsBetween(m.hz, 196)) < 6)).toBe(true);
+  });
 });
