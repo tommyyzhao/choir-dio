@@ -542,12 +542,30 @@ export function StageView(props: StageViewProps) {
         showStatusToast(null);
         return true;
       } catch (err) {
-        const nextState = classifyMicError(err);
+        const classified = classifyMicError(err);
+        let nextState: MicStatusState = classified;
+        if (!fromUserGesture && classified === "blocked") {
+          // Safari/WebKit rejects auto-mount getUserMedia without a user gesture as NotAllowedError
+          // even when permission was never denied; only mark "blocked" if explicitly denied.
+          let explicitlyDenied = false;
+          try {
+            const perm = await navigator.permissions?.query?.({
+              name: "microphone" as PermissionName,
+            });
+            explicitlyDenied = perm?.state === "denied";
+          } catch {
+            explicitlyDenied = false;
+          }
+          if (!explicitlyDenied) {
+            nextState = "off";
+          }
+        }
         setMicEnabled(false);
         setMicState(nextState);
         if (!fromUserGesture) {
           micGestureRetryNeededRef.current = true;
         } else {
+          console.warn("[choir-dio][mic] failed to start microphone:", err);
           showStatusToast(
             nextState === "blocked"
               ? "Microphone permission declined in browser settings."
@@ -887,7 +905,10 @@ export function StageView(props: StageViewProps) {
   // Wake a suspended AudioContext on the first user gesture so live vocal tuning starts immediately.
   useEffect(() => {
     if (!micEnabled) return;
-    const wake = () => {
+    const wake = (event: Event) => {
+      // Let the mic toggle button itself distinguish waking a suspended context vs turning mic off.
+      const target = event.target as Element | null;
+      if (target?.closest?.("[data-testid='mic-toggle-btn']")) return;
       void pitchTrackerRef.current?.ensureContextRunning();
     };
     document.addEventListener("pointerdown", wake, { passive: true });
@@ -1197,14 +1218,13 @@ export function StageView(props: StageViewProps) {
     if (snap.status === "stopped") {
       rendererRef.current?.resetGoldenPhrases();
     }
-    await engine.play();
-    if (
-      !micManuallyDisabledRef.current &&
-      micGestureRetryNeededRef.current &&
-      !liveRefs.current.micEnabled
-    ) {
-      void requestMicrophoneStart(false);
+    // Wake or request microphone synchronously inside the click gesture (required on Safari/desktop).
+    if (liveRefs.current.micEnabled) {
+      void pitchTrackerRef.current?.ensureContextRunning();
+    } else if (!micManuallyDisabledRef.current && micGestureRetryNeededRef.current) {
+      void requestMicrophoneStart(true);
     }
+    await engine.play();
   }, [requestMicrophoneStart]);
 
   const handlePlayPitch = async () => {
@@ -1214,6 +1234,11 @@ export function StageView(props: StageViewProps) {
     setPitchCueActive(true);
     if (pitchCueTimerRef.current) clearTimeout(pitchCueTimerRef.current);
     pitchCueTimerRef.current = setTimeout(() => setPitchCueActive(false), 1100);
+    if (liveRefs.current.micEnabled) {
+      void pitchTrackerRef.current?.ensureContextRunning();
+    } else if (!micManuallyDisabledRef.current && micGestureRetryNeededRef.current) {
+      void requestMicrophoneStart(true);
+    }
     await engine.playStartingPitch(myPart, snap.beat);
   };
 
@@ -1435,6 +1460,14 @@ export function StageView(props: StageViewProps) {
     if (!tracker) return;
 
     if (micEnabled) {
+      // If AudioContext was still suspended after auto-mount, tapping Mic wakes it instead of turning it off.
+      if (!tracker.isContextRunning) {
+        const resumed = await tracker.ensureContextRunning();
+        if (resumed) {
+          setMicState("listening");
+          return;
+        }
+      }
       micManuallyDisabledRef.current = true;
       await tracker.stop();
       setMicEnabled(false);

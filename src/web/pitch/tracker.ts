@@ -70,6 +70,7 @@ export class WorkletPitchTracker implements PitchTracker {
   private lastRecordedSec = -1;
 
   private audioContext: AudioContext | null = null;
+  private ownsAudioContext = false;
   private micStream: MediaStream | null = null;
   private micSource: MediaStreamAudioSourceNode | null = null;
   private workletNode: AudioWorkletNode | null = null;
@@ -83,6 +84,10 @@ export class WorkletPitchTracker implements PitchTracker {
 
   get isActive(): boolean {
     return this._isActive;
+  }
+
+  get isContextRunning(): boolean {
+    return this._isActive && this.audioContext?.state === "running";
   }
 
   get usingLoopbackAec(): boolean {
@@ -111,9 +116,15 @@ export class WorkletPitchTracker implements PitchTracker {
     options?: { allowSuspended?: boolean },
   ): Promise<void> {
     if (this._isActive) {
-      this.audioContext = audioContext;
-      if (audioContext.state !== "running" && !options?.allowSuspended) {
-        await audioContext.resume();
+      const targetCtx =
+        this.ownsAudioContext && this.audioContext ? this.audioContext : audioContext;
+      this.audioContext = targetCtx;
+      if (targetCtx.state !== "running") {
+        if (options?.allowSuspended) {
+          void targetCtx.resume().catch(() => undefined);
+        } else {
+          await targetCtx.resume();
+        }
       }
       this._usingLoopbackAec = Boolean(
         loopbackStream && (loopbackStream.getAudioTracks?.().length ?? 0) > 0,
@@ -130,37 +141,77 @@ export class WorkletPitchTracker implements PitchTracker {
         return navigator.mediaDevices.getUserMedia(constraints);
       });
 
-    const stream = await requestMic({
-      audio: {
-        echoCancellation: true,
-        noiseSuppression: false,
-        autoGainControl: false,
-      },
-    });
-
+    let stream: MediaStream;
     try {
-      if (audioContext.state === "suspended" && !options?.allowSuspended) {
-        await audioContext.resume();
+      stream = await requestMic({
+        audio: {
+          echoCancellation: true,
+          noiseSuppression: false,
+          autoGainControl: true,
+        },
+      });
+    } catch (err) {
+      const errName = err instanceof Error ? err.name : "";
+      if (errName === "OverconstrainedError" || errName === "ConstraintNotSatisfiedError") {
+        stream = await requestMic({ audio: true });
+      } else {
+        throw err;
+      }
+    }
+
+    let dedicatedCtx: AudioContext | null = null;
+    try {
+      let targetCtx = audioContext;
+      let micSource: MediaStreamAudioSourceNode;
+      try {
+        micSource = targetCtx.createMediaStreamSource(stream);
+      } catch (sourceErr) {
+        // Firefox / macOS Bluetooth headsets can reject createMediaStreamSource when playback and
+        // capture hardware sample rates differ; fall back to a dedicated capture AudioContext.
+        const AudioCtx =
+          globalThis.AudioContext ??
+          (globalThis as unknown as { webkitAudioContext?: typeof AudioContext })
+            .webkitAudioContext;
+        if (!AudioCtx) {
+          throw sourceErr;
+        }
+        const trackSampleRate = stream.getAudioTracks?.()[0]?.getSettings?.()?.sampleRate;
+        dedicatedCtx =
+          typeof trackSampleRate === "number" && trackSampleRate >= 8000
+            ? new AudioCtx({ sampleRate: trackSampleRate })
+            : new AudioCtx();
+        targetCtx = dedicatedCtx;
+        micSource = targetCtx.createMediaStreamSource(stream);
       }
 
-      if (!audioContext.audioWorklet) {
+      if (targetCtx.state !== "running") {
+        if (options?.allowSuspended) {
+          // Non-blocking resume: wakes immediately on Chrome/Firefox once mic permission is active
+          // without hanging if browser autoplay still awaits a user gesture.
+          void targetCtx.resume().catch(() => undefined);
+        } else {
+          await targetCtx.resume();
+        }
+      }
+
+      if (!targetCtx.audioWorklet) {
         throw new Error(
           "AudioWorklet is unavailable on this AudioContext (requires secure HTTPS context)",
         );
       }
 
-      if (!loadedWorkletContexts.has(audioContext)) {
+      if (!loadedWorkletContexts.has(targetCtx)) {
         const workletUrl =
           this.config.workletUrl ??
           (await (this.deps.resolveWorkletUrl ?? defaultResolveWorkletUrl)());
-        await audioContext.audioWorklet.addModule(workletUrl);
-        loadedWorkletContexts.add(audioContext);
+        await targetCtx.audioWorklet.addModule(workletUrl);
+        loadedWorkletContexts.add(targetCtx);
       }
 
       const createNode =
         this.deps.createWorkletNode ?? ((ctx, name, opts) => new AudioWorkletNode(ctx, name, opts));
 
-      const workletNode = createNode(audioContext, WORKLET_PROCESSOR_NAME, {
+      const workletNode = createNode(targetCtx, WORKLET_PROCESSOR_NAME, {
         numberOfInputs: 1,
         numberOfOutputs: 1,
         outputChannelCount: [1],
@@ -168,26 +219,26 @@ export class WorkletPitchTracker implements PitchTracker {
           windowSamples: this.config.windowSamples ?? 2048,
           hopSize: 512,
           yinThreshold: this.config.yinThreshold ?? 0.15,
-          rmsGate: this.config.rmsGate ?? 0.008,
+          rmsGate: this.config.rmsGate ?? 0.004,
           confidenceGate: this.config.confidenceGate ?? 0.5,
         },
       });
 
-      const micSource = audioContext.createMediaStreamSource(stream);
-      const silentSink = audioContext.createGain();
-      silentSink.gain.setValueAtTime(0, audioContext.currentTime);
+      const silentSink = targetCtx.createGain();
+      silentSink.gain.setValueAtTime(0, targetCtx.currentTime);
 
       // Connect through a zero-gain sink so Web Audio's pull graph drives process() silently.
       micSource.connect(workletNode);
       workletNode.connect(silentSink);
-      silentSink.connect(audioContext.destination);
+      silentSink.connect(targetCtx.destination);
 
       workletNode.port.onmessage = (event: MessageEvent<WorkletReading>) => {
         if (!this._isActive || !event.data) return;
         this.ingestWorkletReading(event.data);
       };
 
-      this.audioContext = audioContext;
+      this.audioContext = targetCtx;
+      this.ownsAudioContext = dedicatedCtx !== null;
       this.micStream = stream;
       this.micSource = micSource;
       this.workletNode = workletNode;
@@ -197,6 +248,13 @@ export class WorkletPitchTracker implements PitchTracker {
         loopbackStream && (loopbackStream.getAudioTracks?.().length ?? 0) > 0,
       );
     } catch (error) {
+      if (dedicatedCtx) {
+        try {
+          await dedicatedCtx.close();
+        } catch {
+          // Ignore close errors during rollback.
+        }
+      }
       for (const track of stream.getTracks()) {
         track.stop();
       }
@@ -241,7 +299,16 @@ export class WorkletPitchTracker implements PitchTracker {
       this.silentSink = null;
     }
 
+    const ctxToClose = this.ownsAudioContext ? this.audioContext : null;
+    this.ownsAudioContext = false;
     this.audioContext = null;
+    if (ctxToClose) {
+      try {
+        await ctxToClose.close();
+      } catch {
+        // Ignore already closed contexts.
+      }
+    }
     if (this.micStream) {
       for (const track of this.micStream.getTracks()) {
         track.stop();

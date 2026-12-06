@@ -27,7 +27,7 @@ export interface YinDetectorOptions {
 
 const DEFAULT_WINDOW_SAMPLES = 2048;
 const DEFAULT_YIN_THRESHOLD = 0.15;
-const DEFAULT_RMS_GATE = 0.008;
+const DEFAULT_RMS_GATE = 0.004;
 const DEFAULT_CONFIDENCE_GATE = 0.5;
 const DEFAULT_MIN_HZ = 55;
 const DEFAULT_MAX_HZ = 1400;
@@ -333,7 +333,7 @@ function evaluateSpeakerBleed(
       ? Math.abs(octaveEquivalentCents(detectedHz, ref.myPartMidi))
       : Number.POSITIVE_INFINITY;
 
-  const aecFactor = usingLoopbackAec ? 0.45 : 1.0;
+  const aecFactor = usingLoopbackAec ? 0.28 : 1.0;
   const dominantVocalFloor = (0.009 + ref.accompanimentGain * 0.026) * aecFactor;
 
   // Locking onto a non-target accompaniment voice without dominant vocal energy indicates bleed.

@@ -926,7 +926,7 @@ export class PitchRollRenderer {
 
     // Median-of-3 spike rejection + adaptive trace smoothing so marker & ink ribbon stay calm.
     let stabilizedMidi = displayMidi;
-    if (Number.isFinite(displayMidi) && !frame.isBleedUncertain) {
+    if (Number.isFinite(displayMidi)) {
       if (this.midiWinTimeSec >= 0 && Math.abs(wallSec - this.midiWinTimeSec) > 0.22) {
         this.midiWinCount = 0;
         this.traceSmoothMidi = Number.NaN;
@@ -957,7 +957,7 @@ export class PitchRollRenderer {
       this.latestDisplayMidi = stabilizedMidi;
       this.latestTargetMidi = frame.targetMidi ?? Number.NaN;
       this.latestCents = frame.centsDelta ?? Number.NaN;
-      this.latestZone = zoneCode;
+      this.latestZone = frame.isBleedUncertain ? TRACE_BREAK_ZONE : zoneCode;
       this.latestOctaveShift = octaveShift;
       this.latestFrameTimeSec = wallSec;
     } else {
@@ -2310,12 +2310,13 @@ export class PitchRollRenderer {
     this.visualRms += (targetRms - this.visualRms) * rmsAlpha;
     if (this.visualRms < 0.0005) this.visualRms = 0;
 
-    if (micActive || (rmsFresh && this.visualRms > 0.002)) {
+    if (micActive || (rmsFresh && this.visualRms > 0.0015)) {
       const meterH = 34;
       const meterW = 4;
       const meterX = nowX - meterW * 0.5;
       const meterY = stageBottom - meterH - 6;
-      const level = Math.max(0, Math.min(1, this.visualRms / 0.14));
+      const level =
+        this.visualRms > 0.0015 ? Math.max(0, Math.min(1, (this.visualRms / 0.12) ** 0.65)) : 0;
 
       drawRoundedBar(ctx, meterX, meterY, meterW, meterH, 2);
       ctx.fillStyle = theme.labelHaloBorder;
@@ -2334,7 +2335,7 @@ export class PitchRollRenderer {
     }
 
     // 2. Stabilized live pitch orb, vertical target tether & directional chevron (zero tuning text)
-    if (!Number.isFinite(this.latestDisplayMidi) || this.latestIsBleedUncertain) {
+    if (!Number.isFinite(this.latestDisplayMidi)) {
       this.visualDisplayMidi = Number.NaN;
       this.visualCents = Number.NaN;
       this.chevronShown = false;
@@ -2353,7 +2354,7 @@ export class PitchRollRenderer {
     const fadeAlpha = ageSec <= 0.28 ? 1 : Math.max(0, 1 - (ageSec - 0.28) / 0.27);
 
     const hasTarget = Number.isFinite(this.latestTargetMidi) && Number.isFinite(this.latestCents);
-    const isUncertain = this.latestZone === TRACE_BREAK_ZONE;
+    const isUncertain = this.latestZone === TRACE_BREAK_ZONE || this.latestIsBleedUncertain;
 
     // Honest 1:1 smoothed pitch: orb and ink always agree without magnetic target distortion.
     const targetVisualMidi = this.latestDisplayMidi;

@@ -341,7 +341,7 @@ describe("YinWorkletProcessor and WorkletPitchTracker", () => {
       audio: {
         echoCancellation: true,
         noiseSuppression: false,
-        autoGainControl: false,
+        autoGainControl: true,
       },
     });
 
@@ -421,5 +421,75 @@ describe("YinWorkletProcessor and WorkletPitchTracker", () => {
     unsub();
     await tracker.dispose();
     expect(tracker.getRecordedSamples()).toEqual([]);
+  });
+
+  it("attempts non-blocking resume when allowSuspended is set and tracks quiet laptop vocals with AEC", async () => {
+    // 1. Quiet far-field laptop singing (RMS ~0.005) still detects cleanly above default gate.
+    const detector = new YinDetector({ windowSamples: 2048 });
+    const quietVocal = makeVocalSignal({
+      hz: 440,
+      sampleRate: 48_000,
+      length: 2048,
+      amplitude: 0.011, // ~0.0055 RMS
+    });
+    const quietRes = detector.detect(quietVocal, 48_000);
+    expect(quietRes.hz).not.toBeNull();
+    expect(Math.abs(centsBetween(quietRes.hz ?? 0, 440))).toBeLessThan(6);
+
+    // 2. Quiet laptop singing (rms 0.012) with active AEC is NOT falsely suppressed as speaker bleed.
+    expect(
+      isSpeakerBleedUncertain({
+        detectedHz: 440,
+        rms: 0.012,
+        ref: {
+          activeMidis: [69],
+          accompanimentGain: 1.0,
+          myPartMidi: 69,
+          phraseIndex: 0,
+          msSinceNoteOnset: 250,
+        },
+        usingLoopbackAec: true,
+      }),
+    ).toBe(false);
+
+    // 3. Suspended context still receives a non-blocking resume() attempt during auto-mount start.
+    const resume = vi.fn().mockResolvedValue(undefined);
+    const fakeStream = {
+      getTracks: () => [{ stop: vi.fn() }],
+      getAudioTracks: () => [{ readyState: "live", stop: vi.fn() }],
+    } as unknown as MediaStream;
+    const fakeCtx = {
+      state: "suspended",
+      currentTime: 0,
+      destination: {} as AudioDestinationNode,
+      audioWorklet: { addModule: vi.fn().mockResolvedValue(undefined) },
+      resume,
+      createMediaStreamSource: vi.fn().mockReturnValue({
+        connect: vi.fn(),
+        disconnect: vi.fn(),
+      }),
+      createGain: vi.fn().mockReturnValue({
+        gain: { setValueAtTime: vi.fn() },
+        connect: vi.fn(),
+        disconnect: vi.fn(),
+      }),
+    } as unknown as AudioContext;
+    const fakeNode = {
+      port: { onmessage: null, postMessage: vi.fn() },
+      connect: vi.fn(),
+      disconnect: vi.fn(),
+    } as unknown as AudioWorkletNode;
+
+    const tracker = new WorkletPitchTracker(undefined, {
+      getUserMedia: vi.fn().mockResolvedValue(fakeStream),
+      createWorkletNode: () => fakeNode,
+      resolveWorkletUrl: async () => "https://example.test/yin-worklet.js",
+    });
+
+    await tracker.start(fakeCtx, fakeStream, { allowSuspended: true });
+    expect(resume).toHaveBeenCalledTimes(1);
+    expect(tracker.isActive).toBe(true);
+    expect(tracker.isContextRunning).toBe(false);
+    await tracker.dispose();
   });
 });
