@@ -174,8 +174,7 @@ export function SongPickerModal(props: SongPickerModalProps) {
         style={
           isCurrent
             ? {
-                borderColor: partTokens.main,
-                boxShadow: `0 0 0 2px ${partTokens.soft}, var(--card-shadow)`,
+                background: partTokens.soft,
               }
             : undefined
         }

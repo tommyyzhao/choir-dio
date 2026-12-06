@@ -186,8 +186,8 @@ a:focus-visible {
   min-width: 44px;
   padding: 0 14px;
   border-radius: var(--btn-radius);
-  border: 1px solid var(--border-warm);
-  background: var(--bg-card);
+  border: 0;
+  background: color-mix(in srgb, var(--bg-linen) 82%, transparent);
   color: var(--ink);
   font-size: 13.5px;
   font-weight: 600;
@@ -196,7 +196,6 @@ a:focus-visible {
   transition:
     transform 0.16s cubic-bezier(0.22, 1.4, 0.36, 1),
     background-color 0.16s ease,
-    border-color 0.16s ease,
     box-shadow 0.2s ease,
     opacity 0.15s ease;
   -webkit-tap-highlight-color: transparent;
@@ -218,17 +217,19 @@ a:focus-visible {
 .btn-liquid {
   position: relative;
   overflow: hidden;
+  background: color-mix(in srgb, var(--bg-card) 86%, var(--bg-linen));
   backdrop-filter: var(--glass-blur);
   -webkit-backdrop-filter: var(--glass-blur);
-  box-shadow:
-    0 2px 8px rgba(16, 17, 25, 0.055),
-    inset 0 1px 0 rgba(255, 255, 255, 0.45);
+  box-shadow: 0 1px 4px rgba(16, 17, 25, 0.05);
 }
 
 [data-tone="dark"] .btn-liquid {
-  box-shadow:
-    0 4px 14px rgba(0, 0, 0, 0.3),
-    inset 0 1px 0 rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.07);
+  box-shadow: none;
+}
+
+[data-tone="dark"] .btn-liquid:hover {
+  background: rgba(255, 255, 255, 0.12);
 }
 
 .btn-icon-round {
@@ -240,7 +241,6 @@ a:focus-visible {
 
 .btn-primary {
   background: var(--slate);
-  border-color: var(--slate);
   color: #ffffff;
 }
 
@@ -249,9 +249,7 @@ a:focus-visible {
 }
 
 .btn-liquid-play {
-  box-shadow:
-    0 6px 18px var(--play-glow, rgba(15, 118, 123, 0.32)),
-    inset 0 1px 0 rgba(255, 255, 255, 0.38);
+  box-shadow: 0 4px 16px var(--play-glow, rgba(15, 118, 123, 0.3));
 }
 
 .btn-play-live {
@@ -261,20 +259,15 @@ a:focus-visible {
 @keyframes playPulse {
   0%,
   100% {
-    box-shadow:
-      0 6px 18px var(--play-glow, rgba(15, 118, 123, 0.32)),
-      inset 0 1px 0 rgba(255, 255, 255, 0.38);
+    box-shadow: 0 4px 16px var(--play-glow, rgba(15, 118, 123, 0.3));
   }
   50% {
-    box-shadow:
-      0 6px 26px var(--play-glow, rgba(15, 118, 123, 0.55)),
-      inset 0 1px 0 rgba(255, 255, 255, 0.5);
+    box-shadow: 0 4px 24px var(--play-glow, rgba(15, 118, 123, 0.52));
   }
 }
 
 .btn-brass {
   background: var(--brass);
-  border-color: var(--brass);
   color: #ffffff;
 }
 
@@ -284,26 +277,24 @@ a:focus-visible {
 
 .btn-ghost {
   background: transparent;
-  border-color: transparent;
+  box-shadow: none;
 }
 
 .btn-ghost:hover {
-  background: var(--bg-linen);
+  background: color-mix(in srgb, var(--bg-linen) 75%, transparent);
 }
 
 .btn-active {
   background: var(--slate-soft);
-  border-color: var(--slate);
   color: var(--slate);
 }
 
 .btn-brass-active {
   background: var(--brass-soft);
-  border-color: var(--brass);
   color: var(--brass);
 }
 
-/* Unified Apple/Notion Segmented Button Group */
+/* Unified Apple/Notion Segmented Button Group (borderless tonal track) */
 .segmented-track {
   display: grid;
   grid-auto-flow: column;
@@ -314,9 +305,8 @@ a:focus-visible {
   padding: 3px;
   margin: 0;
   border-radius: 13px;
-  border: 1px solid var(--border-warm);
-  background: var(--bg-linen);
-  box-shadow: inset 0 1px 2px rgba(16, 17, 25, 0.06);
+  border: 0;
+  background: color-mix(in srgb, var(--bg-linen) 84%, transparent);
 }
 
 .segmented-item {
@@ -439,18 +429,17 @@ a:focus-visible {
   }
 }
 
-/* Liquid Glass Spring-Gliding SATB Picker */
+/* Liquid Glass Spring-Gliding SATB Picker (borderless frosted track) */
 .liquid-part-picker {
-  border: 1px solid var(--border-warm);
+  border: 0;
   border-radius: calc(var(--radius-md) + 2px);
-  background: var(--bg-glass);
+  background: color-mix(in srgb, var(--bg-linen) 78%, transparent);
   backdrop-filter: var(--glass-blur);
   -webkit-backdrop-filter: var(--glass-blur);
   padding: 4px;
   margin: 0;
   flex: 1 1 auto;
   min-width: 0;
-  box-shadow: inset 0 1px 0 var(--glass-border);
 }
 
 .liquid-part-picker-compact {
@@ -593,12 +582,12 @@ a:focus-visible {
   min-height: 44px;
   padding: 10px 14px;
   border-radius: var(--btn-radius);
-  border: 1px solid var(--border-strong);
-  background: var(--bg-card-list);
+  border: 0;
+  background: color-mix(in srgb, var(--bg-linen) 86%, transparent);
   font-size: 16px;
   color: var(--ink);
   transition:
-    border-color 0.16s ease,
+    background-color 0.16s ease,
     box-shadow 0.16s ease;
 }
 
@@ -607,8 +596,8 @@ a:focus-visible {
 }
 
 .search-input:focus {
-  border-color: var(--slate);
-  box-shadow: 0 0 0 3px var(--slate-soft);
+  background: var(--bg-card-solid);
+  box-shadow: 0 0 0 2px var(--slate-soft);
   outline: none;
 }
 
@@ -637,8 +626,7 @@ a:focus-visible {
   justify-content: space-between;
   gap: 8px;
   flex-wrap: wrap;
-  padding-bottom: 12px;
-  border-bottom: 1px solid var(--border-warm);
+  padding-bottom: 4px;
 }
 
 .home-header-actions {
@@ -649,7 +637,6 @@ a:focus-visible {
 
 .theme-tone-btn {
   color: var(--brass);
-  border-color: var(--border-strong);
 }
 
 .theme-tone-btn-subtle {
@@ -1014,34 +1001,30 @@ a:focus-visible {
 .song-list {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 8px;
 }
 
 .song-card {
-  background: var(--bg-card-list);
-  border: none;
+  background: color-mix(in srgb, var(--bg-card-list) 74%, transparent);
+  border: 0;
   border-radius: var(--radius-md);
-  padding: 14px;
+  padding: 12px 14px;
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  box-shadow: var(--card-shadow);
+  gap: 6px;
+  box-shadow: none;
   contain: layout style paint;
   transition:
-    transform 0.2s cubic-bezier(0.22, 1, 0.36, 1),
-    box-shadow 0.24s ease;
+    background-color 0.18s ease,
+    transform 0.18s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .song-card:hover {
-  box-shadow:
-    var(--card-shadow),
-    0 6px 24px -8px rgba(30, 34, 51, 0.14);
+  background: var(--bg-card-list);
 }
 
 .song-card-sunday {
-  box-shadow:
-    var(--card-shadow),
-    0 4px 22px -6px var(--card-glow, rgba(190, 70, 104, 0.18));
+  background: color-mix(in srgb, var(--bg-card-list) 86%, transparent);
 }
 
 .song-card-top {
@@ -1163,7 +1146,6 @@ a:focus-visible {
   text-transform: uppercase;
   color: var(--brass);
   background: var(--brass-soft);
-  border: 1px solid color-mix(in srgb, var(--brass) 32%, transparent);
   padding: 2px 8px;
   border-radius: 999px;
 }
@@ -1195,11 +1177,11 @@ a:focus-visible {
 .sheet-thumb-frame {
   position: relative;
   width: 100%;
-  min-height: 78px;
-  border-radius: var(--radius-sm);
-  border: none;
-  background: var(--sheet-paper);
-  padding: 4px 6px;
+  min-height: 76px;
+  border-radius: 0;
+  border: 0;
+  background: transparent;
+  padding: 2px 0;
   overflow: hidden;
   transition: opacity 0.15s ease;
 }
@@ -1242,8 +1224,8 @@ a:focus-visible {
 }
 
 .empty-card {
-  background: var(--bg-card);
-  border: 1px dashed var(--border-strong);
+  background: color-mix(in srgb, var(--bg-linen) 65%, transparent);
+  border: 0;
   border-radius: var(--radius-md);
   padding: 18px;
   color: var(--ink-muted);
@@ -1272,11 +1254,8 @@ a:focus-visible {
   align-items: center;
   gap: 6px;
   padding: calc(6px + env(safe-area-inset-top, 0px)) calc(10px + env(safe-area-inset-right, 0px))
-    6px calc(10px + env(safe-area-inset-left, 0px));
-  background: var(--bg-glass);
-  backdrop-filter: var(--glass-blur);
-  -webkit-backdrop-filter: var(--glass-blur);
-  border-bottom: 1px solid var(--border-warm);
+    4px calc(10px + env(safe-area-inset-left, 0px));
+  background: transparent;
   transition: opacity 0.25s ease;
   flex-shrink: 0;
   z-index: 10;
@@ -1299,36 +1278,32 @@ a:focus-visible {
   flex-shrink: 0;
 }
 
-/* Custom Apple/Notion Song Picker Trigger (spacious chevron, never native select) */
+/* Borderless Editorial Song Picker Trigger */
 .song-picker-trigger {
-  flex: 1 1 auto;
+  flex: 0 1 auto;
+  margin-right: auto;
   min-width: 0;
   min-height: 44px;
-  display: flex;
+  display: inline-flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  padding: 0 13px 0 14px;
+  justify-content: flex-start;
+  gap: 8px;
+  padding: 0 10px;
   border-radius: var(--btn-radius);
-  border: 1px solid var(--border-warm);
-  background: var(--bg-card);
+  border: 0;
+  background: transparent;
   color: var(--ink);
-  font-size: 14.5px;
-  font-weight: 600;
-  letter-spacing: -0.01em;
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: -0.015em;
   text-align: left;
   cursor: pointer;
-  box-shadow: 0 1px 4px rgba(16, 17, 25, 0.04);
-  transition:
-    background-color 0.16s ease,
-    border-color 0.16s ease,
-    box-shadow 0.16s ease;
+  transition: background-color 0.16s ease;
   -webkit-tap-highlight-color: transparent;
 }
 
 .song-picker-trigger:hover {
-  background: var(--bg-linen);
-  border-color: var(--border-strong);
+  background: color-mix(in srgb, var(--bg-linen) 72%, transparent);
 }
 
 .song-picker-trigger-title {
@@ -1350,7 +1325,6 @@ a:focus-visible {
   gap: 8px;
   padding: 6px 12px;
   background: var(--brass-soft);
-  border-bottom: 1px solid var(--border-strong);
   font-size: 13px;
   color: var(--ink);
   flex-shrink: 0;
@@ -1368,18 +1342,18 @@ a:focus-visible {
   min-height: 28px;
   font-size: 12px;
   font-weight: 700;
-  border: 1px solid var(--border-strong);
+  border: 0;
   border-radius: 999px;
-  background: var(--surface);
+  background: var(--bg-card-solid);
 }
 
 .mic-device-select {
   width: 100%;
-  min-height: 36px;
+  min-height: 38px;
   padding: 6px 10px;
-  border-radius: var(--radius-md);
-  border: 1px solid var(--border-strong);
-  background: var(--surface-alt);
+  border-radius: 11px;
+  border: 0;
+  background: var(--bg-linen);
   color: var(--ink);
   font: inherit;
   font-size: 13px;
@@ -1394,8 +1368,8 @@ a:focus-visible {
   width: 68px;
   height: 7px;
   border-radius: 999px;
-  background: var(--surface-alt);
-  border: 1px solid var(--border);
+  background: var(--bg-linen);
+  border: 0;
   overflow: hidden;
   display: inline-flex;
   align-items: center;
@@ -1408,17 +1382,17 @@ a:focus-visible {
   transition: width 80ms linear;
 }
 
-/* Unified Stage Workspace Container */
+/* Edge-to-Edge Borderless Stage Workspace */
 .stage-workspace-frame {
   flex: 1 1 auto;
   min-height: 180px;
   display: flex;
   flex-direction: column;
-  margin: 6px 8px;
-  border-radius: var(--radius-md);
-  border: 1px solid var(--border-warm);
-  background: var(--bg-card-list);
-  box-shadow: var(--card-shadow);
+  margin: 0;
+  border-radius: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
   overflow: hidden;
 }
 
@@ -1427,11 +1401,11 @@ a:focus-visible {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 5px 8px;
+  padding: 2px 10px 6px;
   border-bottom: 1px solid var(--border-warm);
-  background: var(--bg-card);
+  background: transparent;
   flex-shrink: 0;
-  min-height: 46px;
+  min-height: 42px;
 }
 
 .stage-part-chip {
@@ -1441,13 +1415,14 @@ a:focus-visible {
   min-height: 36px;
   padding: 3px 10px 3px 7px;
   border-radius: 999px;
-  border: 1px solid transparent;
+  border: 0;
   font-size: 12.5px;
   font-weight: 700;
   cursor: pointer;
   min-width: 0;
   transition:
     transform 0.14s ease,
+    box-shadow 0.2s ease,
     filter 0.14s ease;
   -webkit-tap-highlight-color: transparent;
 }
@@ -1470,11 +1445,15 @@ a:focus-visible {
 }
 
 .stage-part-chip-in-pocket {
-  box-shadow: 0 0 14px rgba(30, 122, 85, 0.28);
+  box-shadow:
+    0 0 0 2px color-mix(in srgb, var(--sage) 55%, transparent),
+    0 0 14px rgba(30, 122, 85, 0.28);
 }
 
 .stage-part-chip-radiant {
-  box-shadow: 0 0 16px rgba(217, 155, 38, 0.34);
+  box-shadow:
+    0 0 0 2px color-mix(in srgb, var(--brass) 65%, transparent),
+    0 0 16px rgba(217, 155, 38, 0.34);
 }
 
 .stage-section-right {
@@ -1489,10 +1468,10 @@ a:focus-visible {
   align-items: center;
   gap: 4px;
   min-height: 36px;
-  padding: 0 9px;
+  padding: 0 10px;
   border-radius: 999px;
-  border: 1px solid var(--border-warm);
-  background: var(--bg-linen);
+  border: 0;
+  background: color-mix(in srgb, var(--bg-linen) 82%, transparent);
   color: var(--ink-muted);
   font-size: 11.5px;
   font-weight: 700;
@@ -1501,22 +1480,20 @@ a:focus-visible {
   cursor: pointer;
   transition:
     background-color 0.16s ease,
-    border-color 0.16s ease,
     color 0.16s ease;
 }
 
 .bpm-pill:hover {
-  border-color: var(--border-strong);
+  background: var(--bg-linen);
   color: var(--ink);
 }
 
 .bpm-pill-modified {
   color: var(--brass);
   background: var(--brass-soft);
-  border-color: var(--brass);
 }
 
-/* Compact Expandable Icon-First View Mode Group (top-right of stage section) */
+/* Compact Expandable Icon-First View Mode Group (borderless tonal track) */
 .view-mode-group {
   display: inline-flex;
   align-items: center;
@@ -1524,8 +1501,8 @@ a:focus-visible {
   padding: 3px;
   margin: 0;
   border-radius: 11px;
-  border: 1px solid var(--border-warm);
-  background: var(--bg-linen);
+  border: 0;
+  background: color-mix(in srgb, var(--bg-linen) 82%, transparent);
   flex-shrink: 0;
 }
 
@@ -1585,21 +1562,21 @@ a:focus-visible {
   margin-left: 5px;
 }
 
-/* Split / Sheet / Pitch panes inside workspace frame */
+/* Full-bleed Split / Sheet / Pitch panes separated by a single clean hairline */
 .stage-workspace {
   flex: 1 1 auto;
   min-height: 150px;
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  padding: 6px;
+  gap: 0;
+  padding: 0;
   overflow: hidden;
 }
 
 .sheet-stage-panel {
   background: var(--sheet-paper);
-  border: 1px solid var(--border-warm);
-  border-radius: 12px;
+  border: 0;
+  border-radius: 0;
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -1648,12 +1625,16 @@ a:focus-visible {
   flex: 1 1 50%;
   min-height: 120px;
   width: 100%;
-  border-radius: 12px;
-  border: 1px solid var(--border-warm);
+  border-radius: 0;
+  border: 0;
   background: var(--bg-parchment);
   overflow: hidden;
   touch-action: pan-y;
   user-select: none;
+}
+
+.stage-workspace-split .stage-canvas-wrap {
+  border-top: 1px solid var(--border-warm);
 }
 
 .stage-workspace-pitch .stage-canvas-wrap {
@@ -1706,25 +1687,26 @@ a:focus-visible {
 }
 
 @media (min-width: 768px) and (min-height: 500px) {
-  .stage-workspace-frame {
-    margin: 8px 12px;
-  }
-
   .stage-section-header {
-    padding: 6px 12px;
+    padding: 4px 14px 8px;
   }
 
   .stage-workspace-split {
     display: grid;
     grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
-    gap: 10px;
-    padding: 8px 10px;
+    gap: 0;
+    padding: 0;
   }
 
   .stage-workspace-split .sheet-stage-panel,
   .stage-workspace-split .stage-canvas-wrap {
     height: 100%;
     min-height: 220px;
+  }
+
+  .stage-workspace-split .stage-canvas-wrap {
+    border-top: 0;
+    border-left: 1px solid var(--border-warm);
   }
 }
 
@@ -1866,26 +1848,27 @@ a:focus-visible {
     padding: 3px 8px;
   }
 
-  .stage-workspace-frame {
-    margin: 3px 8px;
-  }
-
   .stage-section-header {
-    min-height: 38px;
-    padding: 2px 8px;
+    min-height: 36px;
+    padding: 2px 10px 4px;
   }
 
   .stage-workspace-split {
     display: grid;
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-    gap: 8px;
-    padding: 4px 6px;
+    gap: 0;
+    padding: 0;
   }
 
   .stage-workspace-split .sheet-stage-panel,
   .stage-workspace-split .stage-canvas-wrap {
     height: 100%;
     min-height: 110px;
+  }
+
+  .stage-workspace-split .stage-canvas-wrap {
+    border-top: 0;
+    border-left: 1px solid var(--border-warm);
   }
 
   .stage-dock {
@@ -1959,14 +1942,14 @@ a:focus-visible {
   box-shadow: 0 18px 42px rgba(0, 0, 0, 0.28);
 }
 
-/* Spacious Custom Song Tile Picker Modal */
+/* Spacious Custom Song Tile Picker Modal (borderless floating sheet) */
 .song-picker-panel {
   position: relative;
   z-index: 1;
   width: min(760px, 100%);
   max-height: 86dvh;
   background: var(--bg-card-solid);
-  border: 1px solid var(--border-strong);
+  border: 0;
   border-radius: var(--radius-lg);
   padding: 18px;
   display: flex;
@@ -2015,25 +1998,24 @@ a:focus-visible {
 .song-picker-tile {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
   width: 100%;
   padding: 12px;
   border-radius: var(--radius-md);
-  border: 1px solid var(--border-warm);
-  background: var(--bg-card);
+  border: 0;
+  background: color-mix(in srgb, var(--bg-linen) 65%, transparent);
   text-align: left;
   cursor: pointer;
-  box-shadow: var(--card-shadow);
+  box-shadow: none;
   transition:
     transform 0.16s cubic-bezier(0.22, 1, 0.36, 1),
-    border-color 0.16s ease,
-    box-shadow 0.2s ease;
+    background-color 0.16s ease;
   -webkit-tap-highlight-color: transparent;
 }
 
 .song-picker-tile:hover {
   transform: translateY(-1px);
-  border-color: var(--border-strong);
+  background: var(--bg-linen);
 }
 
 .song-picker-tile:active {
@@ -2091,15 +2073,15 @@ a:focus-visible {
   font-size: 11px;
   font-weight: 700;
   color: var(--ink-muted);
-  background: var(--bg-linen);
-  border: 1px solid var(--border-warm);
+  background: color-mix(in srgb, var(--bg-linen) 90%, transparent);
+  border: 0;
   border-radius: 999px;
   padding: 2px 8px;
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
 
-/* Rehearsal Settings Popover */
+/* Rehearsal Settings Popover (borderless floating surface) */
 .popover-panel {
   position: fixed;
   top: calc(56px + env(safe-area-inset-top, 0px));
@@ -2114,13 +2096,13 @@ a:focus-visible {
   overflow-y: auto;
   overscroll-behavior: contain;
   background: var(--bg-card-solid);
-  border: 1px solid var(--border-strong);
+  border: 0;
   border-radius: var(--radius-md);
   padding: 16px;
   display: flex;
   flex-direction: column;
   gap: 14px;
-  box-shadow: 0 16px 38px rgba(0, 0, 0, 0.26);
+  box-shadow: 0 18px 44px rgba(0, 0, 0, 0.28);
   z-index: 60;
 }
 
@@ -2175,9 +2157,9 @@ a:focus-visible {
 
 .bpm-reset-btn {
   min-height: 26px;
-  padding: 2px 8px;
+  padding: 2px 9px;
   border-radius: 999px;
-  border: 1px solid var(--brass);
+  border: 0;
   background: var(--brass-soft);
   color: var(--brass);
   font-size: 11px;
@@ -2198,7 +2180,7 @@ a:focus-visible {
   min-width: 36px;
   padding: 0;
   border-radius: 999px;
-  border: 1px solid var(--border-warm);
+  border: 0;
   background: var(--bg-linen);
   color: var(--ink);
   font-size: 17px;
@@ -2212,7 +2194,7 @@ a:focus-visible {
 }
 
 .bpm-nudge-btn:hover {
-  border-color: var(--border-strong);
+  filter: brightness(0.95);
 }
 
 .bpm-slider {
@@ -2249,14 +2231,12 @@ a:focus-visible {
   min-height: 40px;
   padding: 6px 10px;
   border-radius: 10px;
-  border: 1px solid var(--border-warm);
-  background: var(--bg-card);
+  border: 0;
+  background: color-mix(in srgb, var(--bg-linen) 72%, transparent);
   text-align: left;
   font-size: 12.5px;
   cursor: pointer;
-  transition:
-    background-color 0.15s ease,
-    border-color 0.15s ease;
+  transition: background-color 0.15s ease;
 }
 
 .settings-verse-btn:hover {
@@ -2265,7 +2245,6 @@ a:focus-visible {
 
 .settings-verse-btn-active {
   background: var(--brass-soft);
-  border-color: var(--brass);
 }
 
 .verse-pill-num {
@@ -2298,19 +2277,23 @@ a:focus-visible {
 .section-pill {
   min-width: 44px;
   min-height: 36px;
-  padding: 0 12px;
+  padding: 0 13px;
   border-radius: 999px;
-  border: 1px solid var(--border-warm);
-  background: var(--bg-card);
+  border: 0;
+  background: color-mix(in srgb, var(--bg-linen) 76%, transparent);
   font-size: 12.5px;
   font-weight: 600;
   cursor: pointer;
+  transition: background-color 0.15s ease;
+}
+
+.section-pill:hover {
+  background: var(--bg-linen);
 }
 
 .section-pill-active {
   background: var(--brass-soft);
-  border-color: var(--brass);
-  color: var(--ink);
+  color: var(--brass);
 }
 
 /* Recap Sheet */

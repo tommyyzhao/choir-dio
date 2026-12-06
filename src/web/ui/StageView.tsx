@@ -1729,12 +1729,6 @@ export function StageView(props: StageViewProps) {
             style={{
               color: myPartTokens.main,
               background: myPartTokens.soft,
-              borderColor:
-                effectiveCompanionMood === "radiant"
-                  ? "var(--brass)"
-                  : effectiveCompanionMood === "in-pocket"
-                    ? "var(--sage)"
-                    : myPartTokens.border,
             }}
             aria-label={`Practicing ${myPart} — open settings to switch voice or verse`}
             data-testid="stage-part-badge"
