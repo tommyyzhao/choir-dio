@@ -208,7 +208,7 @@ export class WorkletPitchTracker implements PitchTracker {
   ): Promise<void> {
     const requestedDeviceId =
       options?.deviceId !== undefined ? options.deviceId : this.selectedDeviceId;
-    const requestedRaw = options?.rawAudio ?? false;
+    const requestedRaw = options?.rawAudio ?? true;
     const deviceChanged = requestedDeviceId !== this.selectedDeviceId;
 
     if (this._isActive && !deviceChanged && requestedRaw === this.usingRawAudio) {
@@ -223,9 +223,7 @@ export class WorkletPitchTracker implements PitchTracker {
         }
       }
       this._usingLoopbackAec = Boolean(
-        !this.usingRawAudio &&
-          loopbackStream &&
-          (loopbackStream.getAudioTracks?.().length ?? 0) > 0,
+        loopbackStream && (loopbackStream.getAudioTracks?.().length ?? 0) > 0,
       );
       return;
     }
@@ -254,19 +252,14 @@ export class WorkletPitchTracker implements PitchTracker {
     const deviceConstraint = this.selectedDeviceId
       ? { deviceId: { exact: this.selectedDeviceId } }
       : {};
-    const audioConstraints: MediaTrackConstraints = requestedRaw
-      ? {
-          echoCancellation: false,
-          noiseSuppression: false,
-          autoGainControl: false,
-          ...deviceConstraint,
-        }
-      : {
-          echoCancellation: true,
-          noiseSuppression: false,
-          autoGainControl: true,
-          ...deviceConstraint,
-        };
+    // Raw music capture prevents iOS/Android VoIP/VoiceProcessingIO from ducking speaker
+    // accompaniment volume whenever the singer sings or speaks.
+    const audioConstraints: MediaTrackConstraints = {
+      echoCancellation: !requestedRaw,
+      noiseSuppression: false,
+      autoGainControl: !requestedRaw,
+      ...deviceConstraint,
+    };
 
     let stream: MediaStream;
     try {
@@ -444,9 +437,7 @@ export class WorkletPitchTracker implements PitchTracker {
       this.usingAnalyserFallback = false;
       this._isActive = true;
       this._usingLoopbackAec = Boolean(
-        !this.usingRawAudio &&
-          loopbackStream &&
-          (loopbackStream.getAudioTracks?.().length ?? 0) > 0,
+        loopbackStream && (loopbackStream.getAudioTracks?.().length ?? 0) > 0,
       );
       this.emitSilentInput(false);
 

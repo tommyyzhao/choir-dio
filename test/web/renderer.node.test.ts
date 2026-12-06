@@ -333,7 +333,8 @@ describe("PitchRollRenderer math & rendering", () => {
     });
 
     const textsV1 = getCounts().fillTexts;
-    expect(textsV1).toContain("8vb");
+    expect(textsV1).not.toContain("8vb");
+    expect(textsV1).not.toContain("8va");
     // No tuning text telling the singer if they're in tune or higher/lower
     expect(textsV1.some((t) => t.includes("↑ higher") || t.includes("↓ lower"))).toBe(false);
     expect(textsV1.some((t) => t.includes("In Tune"))).toBe(false);

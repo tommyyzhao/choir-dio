@@ -632,7 +632,6 @@ export class PitchRollRenderer {
   private latestCents = Number.NaN;
   private latestRms = 0;
   private latestZone = TRACE_BREAK_ZONE;
-  private latestOctaveShift = 0;
   private latestFrameTimeSec = -1;
   private latestRmsTimeSec = -1;
   private latestIsBleedUncertain = false;
@@ -826,7 +825,6 @@ export class PitchRollRenderer {
     this.latestTargetMidi = Number.NaN;
     this.latestCents = Number.NaN;
     this.latestZone = TRACE_BREAK_ZONE;
-    this.latestOctaveShift = 0;
     this.latestFrameTimeSec = -1;
     this.latestIsBleedUncertain = false;
     this.midiWin0 = Number.NaN;
@@ -896,7 +894,6 @@ export class PitchRollRenderer {
 
     // Octave-fold display pitch into the target note's register so octave-matched singers stay visible.
     let displayMidi = Number.NaN;
-    let octaveShift = 0;
     if (frame.midiFloat !== null && Number.isFinite(frame.midiFloat)) {
       if (
         frame.targetMidi !== null &&
@@ -904,7 +901,6 @@ export class PitchRollRenderer {
         Number.isFinite(frame.centsDelta)
       ) {
         displayMidi = frame.targetMidi + frame.centsDelta / 100;
-        octaveShift = Math.round((frame.midiFloat - displayMidi) / 12);
       } else {
         displayMidi = frame.midiFloat;
       }
@@ -951,7 +947,6 @@ export class PitchRollRenderer {
       this.latestTargetMidi = frame.targetMidi ?? Number.NaN;
       this.latestCents = frame.centsDelta ?? Number.NaN;
       this.latestZone = frame.isBleedUncertain ? TRACE_BREAK_ZONE : zoneCode;
-      this.latestOctaveShift = octaveShift;
       this.latestFrameTimeSec = wallSec;
     } else {
       this.traceSmoothMidi = Number.NaN;
@@ -2524,22 +2519,6 @@ export class PitchRollRenderer {
     ctx.strokeStyle = theme.background;
     ctx.lineWidth = 2;
     ctx.stroke();
-
-    // Octave-matched badge ("8vb" / "8va") to the left of the orb when octave-folded
-    if (this.latestOctaveShift !== 0 && nowX > 42) {
-      const octLabel = this.latestOctaveShift < 0 ? "8vb" : "8va";
-      drawRoundedBar(ctx, nowX - 38, orbY - 8, 26, 16, 8);
-      ctx.fillStyle = theme.labelHaloFill;
-      ctx.fill();
-      ctx.strokeStyle = color;
-      ctx.lineWidth = 1;
-      ctx.stroke();
-      ctx.font = "700 9px -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif";
-      ctx.fillStyle = color;
-      ctx.textAlign = "center";
-      ctx.textBaseline = "middle";
-      ctx.fillText(octLabel, nowX - 25, orbY);
-    }
 
     ctx.globalAlpha = 1;
   }

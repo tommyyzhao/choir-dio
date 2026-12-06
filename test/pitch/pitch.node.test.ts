@@ -339,9 +339,9 @@ describe("YinWorkletProcessor and WorkletPitchTracker", () => {
     expect(tracker.usingLoopbackAec).toBe(true);
     expect(getUserMedia).toHaveBeenCalledWith({
       audio: {
-        echoCancellation: true,
+        echoCancellation: false,
         noiseSuppression: false,
-        autoGainControl: true,
+        autoGainControl: false,
       },
     });
 
