@@ -1669,8 +1669,9 @@ export function StageView(props: StageViewProps) {
       {silentMicBannerVisible && (
         <div class="bleed-banner" role="status" data-testid="mic-silent-banner">
           <span>
-            No sound from <strong>{silentMicLabel || "current microphone"}</strong> — choose another
-            mic or check macOS/system Microphone privacy.
+            No sound from <strong>{silentMicLabel || "current microphone"}</strong> — enable your
+            browser in <strong>System Settings → Privacy &amp; Security → Microphone</strong>, then
+            quit (⌘Q) and reopen it, or choose another mic.
           </span>
           <div class="bleed-banner-actions">
             <button

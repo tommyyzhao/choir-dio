@@ -25,8 +25,11 @@ export interface PitchTrackerDiagnostics {
   sampleRate: number;
   deviceId: string | null;
   deviceLabel: string | null;
+  trackMuted: boolean | null;
+  trackReadyState: MediaStreamTrackState | null;
   usingRawAudio: boolean;
   usingAnalyserFallback: boolean;
+  workletFramesReceived: number;
   framesReceived: number;
   maxPeak: number;
   latestRms: number;
@@ -119,6 +122,7 @@ export class WorkletPitchTracker implements PitchTracker {
   private latestHz: number | null = null;
   private silentNotified = false;
   private lastLoopbackStream: MediaStream | null = null;
+  private startGen = 0;
 
   constructor(config?: PitchTrackerConfig, deps?: WorkletPitchTrackerDeps) {
     this.config = config ?? {};
@@ -151,14 +155,18 @@ export class WorkletPitchTracker implements PitchTracker {
   }
 
   getDiagnostics(): PitchTrackerDiagnostics {
+    const activeTrack = this.micStream?.getAudioTracks?.()[0];
     return {
       active: this._isActive,
       contextState: this.audioContext?.state ?? "none",
       sampleRate: this.audioContext?.sampleRate ?? 0,
       deviceId: this.activeDeviceId,
       deviceLabel: this.activeDeviceLabel,
+      trackMuted: activeTrack ? Boolean(activeTrack.muted) : null,
+      trackReadyState: activeTrack?.readyState ?? null,
       usingRawAudio: this.usingRawAudio,
       usingAnalyserFallback: this.usingAnalyserFallback,
+      workletFramesReceived: this.workletFramesReceived,
       framesReceived: this.totalFramesReceived,
       maxPeak: this.maxObservedPeak,
       latestRms: this.latestRms,
@@ -226,6 +234,7 @@ export class WorkletPitchTracker implements PitchTracker {
       await this.stop();
     }
 
+    const myGen = ++this.startGen;
     this.selectedDeviceId = requestedDeviceId ?? null;
     this.lastLoopbackStream = loopbackStream ?? null;
     this.usingRawAudio = requestedRaw;
@@ -242,18 +251,21 @@ export class WorkletPitchTracker implements PitchTracker {
         return navigator.mediaDevices.getUserMedia(constraints);
       });
 
+    const deviceConstraint = this.selectedDeviceId
+      ? { deviceId: { exact: this.selectedDeviceId } }
+      : {};
     const audioConstraints: MediaTrackConstraints = requestedRaw
       ? {
           echoCancellation: false,
           noiseSuppression: false,
           autoGainControl: false,
-          ...(this.selectedDeviceId ? { deviceId: { ideal: this.selectedDeviceId } } : {}),
+          ...deviceConstraint,
         }
       : {
           echoCancellation: true,
           noiseSuppression: false,
           autoGainControl: true,
-          ...(this.selectedDeviceId ? { deviceId: { ideal: this.selectedDeviceId } } : {}),
+          ...deviceConstraint,
         };
 
     let stream: MediaStream;
@@ -266,6 +278,14 @@ export class WorkletPitchTracker implements PitchTracker {
       } else {
         throw err;
       }
+    }
+
+    // Abort cleanly if stop() or a newer start() superseded this request while awaiting getUserMedia.
+    if (myGen !== this.startGen) {
+      for (const track of stream.getTracks()) {
+        track.stop();
+      }
+      return;
     }
 
     let dedicatedCtx: AudioContext | null = null;
@@ -329,6 +349,20 @@ export class WorkletPitchTracker implements PitchTracker {
             loadedWorkletContexts.add(targetCtx);
           }
 
+          if (myGen !== this.startGen) {
+            if (dedicatedCtx) {
+              try {
+                await dedicatedCtx.close();
+              } catch {
+                // Ignore close errors.
+              }
+            }
+            for (const track of stream.getTracks()) {
+              track.stop();
+            }
+            return;
+          }
+
           const createNode =
             this.deps.createWorkletNode ??
             ((ctx, name, opts) => new AudioWorkletNode(ctx, name, opts));
@@ -363,7 +397,7 @@ export class WorkletPitchTracker implements PitchTracker {
             this.ingestWorkletReading(event.data);
           };
         } catch (workletErr) {
-          if (!analyserNode) {
+          if (myGen !== this.startGen || !analyserNode) {
             throw workletErr;
           }
           workletNode = null;
@@ -372,6 +406,13 @@ export class WorkletPitchTracker implements PitchTracker {
         throw new Error(
           "AudioWorklet is unavailable on this AudioContext (requires secure HTTPS context)",
         );
+      }
+
+      if (!workletNode && analyserNode && !silentSink) {
+        silentSink = targetCtx.createGain();
+        silentSink.gain.setValueAtTime(0, targetCtx.currentTime);
+        analyserNode.connect(silentSink);
+        silentSink.connect(targetCtx.destination);
       }
 
       const activeTrack = stream.getAudioTracks?.()[0];
@@ -533,6 +574,7 @@ export class WorkletPitchTracker implements PitchTracker {
   }
 
   async stop(): Promise<void> {
+    this.startGen++;
     this._isActive = false;
     this._usingLoopbackAec = false;
     this.stopCaptureWatchdog();
