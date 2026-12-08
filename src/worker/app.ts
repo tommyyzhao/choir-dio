@@ -18,6 +18,7 @@ export interface WorkerAppDeps {
   ) => Promise<Response>;
   baml?: BamlRuntime;
   cache?: Cache;
+  now?: () => Date;
 }
 
 type AppContext = Context<{ Bindings: WorkerEnv }>;
@@ -50,6 +51,9 @@ export function createApp(deps: WorkerAppDeps = {}): Hono<{ Bindings: WorkerEnv 
       bucket: env.BUCKET,
       cache: deps.cache,
       baml: deps.baml,
+      serviceTimeZone: env.SERVICE_TIMEZONE,
+      sundayRolloverHour: env.SERVICE_ROLLOVER_HOUR,
+      now: deps.now,
     });
 
   const authFor = (env: WorkerEnv) =>

@@ -7,6 +7,7 @@ import oldHundredthJson from "../../fixtures/old-hundredth.json";
 import migration0001 from "../../migrations/0001_init.sql?raw";
 import migration0002 from "../../migrations/0002_auth_and_indexes.sql?raw";
 import migration0003 from "../../migrations/0003_optimize_indexes.sql?raw";
+import migration0004 from "../../migrations/0004_service_date_rollover_index.sql?raw";
 import {
   type ClaimRunsResponse,
   type HomeResponse,
@@ -21,6 +22,7 @@ import {
 import { createApp, type WorkerAppDeps } from "../../src/worker/app.js";
 import { MemoryConsoleEmailSender, ResendEmailSender } from "../../src/worker/auth.js";
 import type { HealthResponse, PublishResponse, WorkerEnv } from "../../src/worker/contracts.js";
+import { ACTIVE_SERVICE_SET_ID_SQL } from "../../src/worker/service-schedule.js";
 
 const oComeScore = oComeJson as SongScore;
 const oldHundredthScore = oldHundredthJson as SongScore;
@@ -67,7 +69,7 @@ function splitSqlStatements(sql: string): string[] {
 }
 
 async function applyAllMigrations(db: D1Database): Promise<void> {
-  for (const rawSql of [migration0001, migration0002, migration0003]) {
+  for (const rawSql of [migration0001, migration0002, migration0003, migration0004]) {
     const statements = splitSqlStatements(rawSql);
     await db.batch(statements.map((stmt) => db.prepare(stmt)));
   }
@@ -952,10 +954,10 @@ describe("Choir-Dio Worker Backend (D1 + R2 + Cache API + BAML WASM)", () => {
           FROM service_sets ss
           LEFT JOIN service_set_songs sss ON sss.service_set_id = ss.id
           LEFT JOIN songs s ON s.id = sss.song_id
-          WHERE ss.id = (SELECT id FROM service_sets WHERE is_current = 1 ORDER BY service_date DESC, id DESC LIMIT 1)
+          WHERE ss.id = ${ACTIVE_SERVICE_SET_ID_SQL}
           ORDER BY sss.sort_order ASC
         `,
-        binds: [],
+        binds: ["2026-12-13"],
       },
       {
         name: "home pulse",
@@ -963,9 +965,9 @@ describe("Choir-Dio Worker Backend (D1 + R2 + Cache API + BAML WASM)", () => {
           EXPLAIN QUERY PLAN
           SELECT spc.part, spc.practice_count
           FROM service_pulse_cache spc
-          WHERE spc.service_set_id = (SELECT id FROM service_sets WHERE is_current = 1 ORDER BY service_date DESC, id DESC LIMIT 1)
+          WHERE spc.service_set_id = ${ACTIVE_SERVICE_SET_ID_SQL}
         `,
-        binds: [],
+        binds: ["2026-12-13"],
       },
       {
         name: "song detail by slug",
@@ -1070,5 +1072,113 @@ describe("Choir-Dio Worker Backend (D1 + R2 + Cache API + BAML WASM)", () => {
       expect(planText, `${check.name}: ${planText}`).not.toContain("SCAN service_sets");
       expect(planText, `${check.name}: ${planText}`).not.toContain("SCAN users");
     }
+  });
+
+  it("automatically rolls 'This Sunday' forward by parish service_date and attributes pulse to the active set", async () => {
+    let clock = new Date("2026-12-13T17:30:00Z"); // Sun Dec 13, 09:30 PST
+    const app = createApp({ now: () => clock });
+    const workerEnv = makeTestEnv({
+      SERVICE_TIMEZONE: "America/Los_Angeles",
+      SERVICE_ROLLOVER_HOUR: "18",
+    });
+
+    const publishSet = async (payload: PublishPayload) => {
+      const res = await dispatch(
+        app,
+        new Request("https://choir-dio.test/api/admin/publish", {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${ADMIN_TOKEN}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify(payload),
+        }),
+        workerEnv,
+      );
+      expect(res.status).toBe(200);
+    };
+
+    // Publish Advent 3 (current) plus upcoming Advent 4 and Christmas Eve scheduled ahead (make_current=false)
+    await publishSet({
+      service_slug: "advent-3",
+      service_label: "Advent 3",
+      service_date: "2026-12-13",
+      make_current: true,
+      songs: [oComeScore],
+      entries: [{ song_slug: oComeScore.slug, sort_order: 1, liturgical_role: "Hymn #7" }],
+    });
+    await publishSet({
+      service_slug: "advent-4",
+      service_label: "Advent 4",
+      service_date: "2026-12-20",
+      make_current: false,
+      songs: [oldHundredthScore],
+      entries: [{ song_slug: oldHundredthScore.slug, sort_order: 1, liturgical_role: "Doxology" }],
+    });
+    await publishSet({
+      service_slug: "christmas-eve",
+      service_label: "Christmas Eve",
+      service_date: "2026-12-24",
+      make_current: false,
+      songs: [ifYeLoveMeScore],
+      entries: [{ song_slug: ifYeLoveMeScore.slug, sort_order: 1, liturgical_role: "Anthem" }],
+    });
+
+    // 1. Sunday Dec 13 at 09:30 PST -> Advent 3 (populates HOME_CACHE_URL with X-Effective-Date: 2026-12-13)
+    const sunMorning = (await (
+      await dispatch(app, new Request("https://choir-dio.test/api/home"), workerEnv)
+    ).json()) as HomeResponse;
+    expect(sunMorning.service_set?.slug).toBe("advent-3");
+    expect(sunMorning.service_set?.service_date).toBe("2026-12-13");
+    expect(sunMorning.service_set?.is_current).toBe(true);
+
+    // 2. Sunday Dec 13 at 18:00 PST -> instantly bypasses stale cache & rolls to Advent 4 (2026-12-20)
+    clock = new Date("2026-12-14T02:00:00Z");
+    const sunEvening = (await (
+      await dispatch(app, new Request("https://choir-dio.test/api/home"), workerEnv)
+    ).json()) as HomeResponse;
+    expect(sunEvening.service_set?.slug).toBe("advent-4");
+    expect(sunEvening.service_set?.service_date).toBe("2026-12-20");
+    expect(sunEvening.service_set?.is_current).toBe(true);
+    expect(sunEvening.pulse.total_parts_rehearsed).toBe(0);
+
+    // 3. Practice run without explicit service_slug credits the rolled-over Advent 4 pulse
+    const runRes = await dispatch(
+      app,
+      new Request("https://choir-dio.test/api/runs", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          anon_client_id: "rollover-singer-1",
+          song_slug: oldHundredthScore.slug,
+          part: PartName.Tenor,
+          mic_enabled: false,
+          tempo_scale: 1,
+          pitch_samples: [],
+        }),
+      }),
+      workerEnv,
+    );
+    expect(runRes.status).toBe(201);
+
+    const afterRun = (await (
+      await dispatch(app, new Request("https://choir-dio.test/api/home"), workerEnv)
+    ).json()) as HomeResponse;
+    expect(afterRun.service_set?.slug).toBe("advent-4");
+    expect(afterRun.pulse.total_parts_rehearsed).toBe(1);
+
+    // 4. Thursday Dec 24 at 20:30 PST (Christmas Eve evening service) -> stays on christmas-eve
+    clock = new Date("2026-12-25T04:30:00Z");
+    const xmasEve = (await (
+      await dispatch(app, new Request("https://choir-dio.test/api/home"), workerEnv)
+    ).json()) as HomeResponse;
+    expect(xmasEve.service_set?.slug).toBe("christmas-eve");
+
+    // 5. After all scheduled services have passed (Dec 28) -> falls back gracefully (never null)
+    clock = new Date("2026-12-28T18:00:00Z");
+    const pastFallback = (await (
+      await dispatch(app, new Request("https://choir-dio.test/api/home"), workerEnv)
+    ).json()) as HomeResponse;
+    expect(pastFallback.service_set).not.toBeNull();
   });
 });

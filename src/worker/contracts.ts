@@ -12,6 +12,8 @@ export interface WorkerEnv {
   EMAIL_FROM?: string;
   ALLOW_DEV_OTP?: string;
   BUILD_SHA?: string;
+  SERVICE_TIMEZONE?: string;
+  SERVICE_ROLLOVER_HOUR?: string;
 }
 
 export class HttpError extends Error {

@@ -13,6 +13,10 @@
       "custom_domain": true
     }
   ],
+  "vars": {
+    "SERVICE_TIMEZONE": "America/Los_Angeles",
+    "SERVICE_ROLLOVER_HOUR": "18"
+  },
   "assets": {
     "directory": "./dist/client",
     "binding": "ASSETS",

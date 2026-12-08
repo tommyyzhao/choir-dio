@@ -26,9 +26,15 @@ import {
   type PublishResponse,
   ValidationFailedError,
 } from "./contracts.js";
+import {
+  ACTIVE_SERVICE_SET_ID_SQL,
+  parseRolloverHour,
+  resolveEffectiveServiceDate,
+} from "./service-schedule.js";
 
 const R2_CACHE_ORIGIN = "https://cache.choir-dio.internal";
 const HOME_CACHE_URL = `${R2_CACHE_ORIGIN}/api/home/v2`;
+const HOME_EFFECTIVE_DATE_HEADER = "X-Effective-Date";
 const SONG_SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const IMMUTABLE_CACHE_CONTROL = "public, max-age=31536000, immutable";
@@ -103,6 +109,9 @@ export interface ChoirRepositoryDeps {
   bucket: R2Bucket;
   cache?: Cache;
   baml?: BamlRuntime;
+  serviceTimeZone?: string;
+  sundayRolloverHour?: string | number;
+  now?: () => Date;
 }
 
 function mapSongRowToSummary(row: SongRow): SongSummary {
@@ -239,12 +248,25 @@ export class ChoirRepository {
   private readonly bucket: R2Bucket;
   private readonly explicitCache?: Cache;
   private readonly baml: BamlRuntime;
+  private readonly serviceTimeZone?: string;
+  private readonly sundayRolloverHour: number;
+  private readonly now: () => Date;
 
   constructor(deps: ChoirRepositoryDeps) {
     this.db = deps.db;
     this.bucket = deps.bucket;
     this.explicitCache = deps.cache;
     this.baml = deps.baml ?? bamlWorker;
+    this.serviceTimeZone = deps.serviceTimeZone;
+    this.sundayRolloverHour = parseRolloverHour(deps.sundayRolloverHour);
+    this.now = deps.now ?? (() => new Date());
+  }
+
+  private getEffectiveServiceDate(): string {
+    return resolveEffectiveServiceDate(this.now(), {
+      timeZone: this.serviceTimeZone,
+      sundayRolloverHour: this.sundayRolloverHour,
+    });
   }
 
   private resolveCache(): Cache | null {
@@ -374,15 +396,17 @@ export class ChoirRepository {
   }
 
   async getHome(waitUntil?: (promise: Promise<unknown>) => void): Promise<string> {
+    const effectiveDate = this.getEffectiveServiceDate();
     const cache = this.resolveCache();
     if (cache) {
       const cached = await cache.match(new Request(HOME_CACHE_URL));
-      if (cached) {
+      if (cached && cached.headers.get(HOME_EFFECTIVE_DATE_HEADER) === effectiveDate) {
         return await cached.text();
       }
     }
 
-    const setStmt = this.db.prepare(`
+    const setStmt = this.db
+      .prepare(`
       SELECT
         ss.id AS service_set_id,
         ss.slug AS service_slug,
@@ -408,25 +432,18 @@ export class ChoirRepository {
       FROM service_sets ss
       LEFT JOIN service_set_songs sss ON sss.service_set_id = ss.id
       LEFT JOIN songs s ON s.id = sss.song_id
-      WHERE ss.id = (
-        SELECT id FROM service_sets
-        WHERE is_current = 1
-        ORDER BY service_date DESC, id DESC
-        LIMIT 1
-      )
+      WHERE ss.id = ${ACTIVE_SERVICE_SET_ID_SQL}
       ORDER BY sss.sort_order ASC
-    `);
+    `)
+      .bind(effectiveDate);
 
-    const pulseStmt = this.db.prepare(`
+    const pulseStmt = this.db
+      .prepare(`
       SELECT spc.part, spc.practice_count
       FROM service_pulse_cache spc
-      WHERE spc.service_set_id = (
-        SELECT id FROM service_sets
-        WHERE is_current = 1
-        ORDER BY service_date DESC, id DESC
-        LIMIT 1
-      )
-    `);
+      WHERE spc.service_set_id = ${ACTIVE_SERVICE_SET_ID_SQL}
+    `)
+      .bind(effectiveDate);
 
     const results = await this.db.batch([setStmt, pulseStmt]);
     const setRows = (results[0]?.results ?? []) as HomeSetRow[];
@@ -462,7 +479,7 @@ export class ChoirRepository {
         slug: firstRow.service_slug,
         label: firstRow.service_label,
         service_date: firstRow.service_date,
-        is_current: Boolean(firstRow.is_current),
+        is_current: true,
         songs,
       };
 
@@ -492,6 +509,7 @@ export class ChoirRepository {
           headers: {
             "Content-Type": "application/json; charset=utf-8",
             "Cache-Control": "public, max-age=60",
+            [HOME_EFFECTIVE_DATE_HEADER]: effectiveDate,
           },
         }),
       );
@@ -811,15 +829,15 @@ export class ChoirRepository {
         : this.db
             .prepare(`
               INSERT INTO service_pulse_cache (service_set_id, part, practice_count, updated_at)
-              SELECT ss.id, ?1, 1, strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+              SELECT ss.id, ?2, 1, strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
               FROM service_sets ss
               JOIN service_set_songs sss ON sss.service_set_id = ss.id
-              WHERE ss.is_current = 1 AND sss.song_id = ?2
+              WHERE ss.id = ${ACTIVE_SERVICE_SET_ID_SQL} AND sss.song_id = ?3
               ON CONFLICT(service_set_id, part) DO UPDATE SET
                 practice_count = service_pulse_cache.practice_count + 1,
                 updated_at = excluded.updated_at
             `)
-            .bind(recap.part, lookup.song_id)
+            .bind(this.getEffectiveServiceDate(), recap.part, lookup.song_id)
             .run()
     )
       .then(() => cache?.delete(new Request(HOME_CACHE_URL)))
