@@ -564,6 +564,11 @@ export function StageView(props: StageViewProps) {
           setMicState("unavailable");
           return false;
         }
+        // Unlock Safari/WebKit AudioContext synchronously inside the click gesture BEFORE
+        // awaiting getUserMedia (whose permission prompt expires the gesture token).
+        if (fromUserGesture && ctx.state !== "running") {
+          void ctx.resume().catch(() => undefined);
+        }
         await tracker.start(ctx, engine.getLoopbackStream(), {
           allowSuspended: !fromUserGesture,
           deviceId: switchingDevice ? overrideDeviceId : undefined,

@@ -61,7 +61,7 @@ describe("choir-ingest preview", () => {
       expect(html).toContain("/api/qa/verify");
       expect(html).toContain("/api/qa/save");
       expect(html).toContain("/api/qa/approve");
-      expect(html).toContain("Warm Pad");
+      expect(html).toContain("Church Organ");
       expect(html).toContain("2-beat breath count-in");
 
       const pageRes = await fetch(`${handle.url}/pages/page-01.png`);

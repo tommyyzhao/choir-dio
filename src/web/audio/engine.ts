@@ -1071,7 +1071,7 @@ export class WebAudioEngine implements AudioEngine {
     if (this.config.timbre !== prevTimbre || this.config.sampleBaseUrl !== prevBaseUrl) {
       if (this.audioCtx && this.reverbSendGain) {
         this.reverbSendGain.gain.setTargetAtTime(
-          this.config.timbre === "piano" ? 0.16 : 0.1,
+          this.config.timbre === "piano" ? 0.16 : 0.24,
           this.audioCtx.currentTime,
           0.03,
         );
@@ -1779,7 +1779,7 @@ export class WebAudioEngine implements AudioEngine {
         if (impulse) {
           reverbSend = ctx.createGain();
           reverbSend.gain.setValueAtTime(
-            this.config.timbre === "piano" ? 0.16 : 0.1,
+            this.config.timbre === "piano" ? 0.16 : 0.24,
             ctx.currentTime,
           );
           const hpf = ctx.createBiquadFilter();

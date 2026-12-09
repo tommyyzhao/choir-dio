@@ -685,7 +685,7 @@ function renderPreviewHtml(): string {
           <div class="row">
             <span style="font-size:12px;color:var(--muted);">Timbre:</span>
             <button type="button" data-timbre="piano" class="active">Piano</button>
-            <button type="button" data-timbre="pad">Warm Pad</button>
+            <button type="button" data-timbre="organ">Church Organ</button>
             <span style="font-size:12px;color:var(--muted);margin-left:6px;">Tempo:</span>
             <select id="tempo-select" aria-label="Tempo scale">
               <option value="0.75">75%</option>
@@ -850,14 +850,14 @@ function renderPreviewHtml(): string {
         gain.gain.exponentialRampToValueAtTime(Math.max(0.002, level * 0.28), startSec + Math.min(durSec, 0.35));
         gain.gain.exponentialRampToValueAtTime(0.0001, startSec + durSec + 0.06);
       } else {
-        osc1.type = "sine";
-        osc2.type = "triangle";
+        osc1.type = "triangle";
+        osc2.type = "sawtooth";
         osc1.frequency.setValueAtTime(freq, startSec);
-        osc2.frequency.setValueAtTime(freq * 1.003, startSec);
+        osc2.frequency.setValueAtTime(freq * 2, startSec);
         gain.gain.setValueAtTime(0.0001, startSec);
-        gain.gain.linearRampToValueAtTime(level * 0.8, startSec + 0.08);
-        gain.gain.setValueAtTime(level * 0.72, startSec + Math.max(0.09, durSec - 0.05));
-        gain.gain.exponentialRampToValueAtTime(0.0001, startSec + durSec + 0.1);
+        gain.gain.linearRampToValueAtTime(level * 0.72, startSec + 0.018);
+        gain.gain.setValueAtTime(level * 0.7, startSec + Math.max(0.02, durSec - 0.02));
+        gain.gain.exponentialRampToValueAtTime(0.0001, startSec + durSec + 0.14);
       }
 
       osc1.connect(gain);

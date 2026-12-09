@@ -236,7 +236,7 @@ export class WorkletPitchTracker implements PitchTracker {
     this.selectedDeviceId = requestedDeviceId ?? null;
     this.lastLoopbackStream = loopbackStream ?? null;
     this.usingRawAudio = requestedRaw;
-    if (!requestedRaw) {
+    if (requestedRaw && options?.rawAudio === undefined) {
       this.triedRawFallback = false;
     }
 
@@ -307,12 +307,14 @@ export class WorkletPitchTracker implements PitchTracker {
       }
 
       if (targetCtx.state !== "running") {
-        if (options?.allowSuspended) {
-          // Non-blocking resume: wakes immediately on Chrome/Firefox once mic permission is active
-          // without hanging if browser autoplay still awaits a user gesture.
-          void targetCtx.resume().catch(() => undefined);
-        } else {
-          await targetCtx.resume();
+        const resumePromise = targetCtx.resume().catch(() => undefined);
+        if (!options?.allowSuspended) {
+          // Bound the wait so Safari/WebKit never deadlocks start() if the getUserMedia prompt
+          // expired the user-gesture window; the pointer/play wake handler finishes unlocking it.
+          await Promise.race([
+            resumePromise,
+            new Promise<void>((resolve) => setTimeout(resolve, 180)),
+          ]);
         }
       }
 
@@ -531,27 +533,23 @@ export class WorkletPitchTracker implements PitchTracker {
         this.startAnalyserFallback();
       }
 
-      // 2. macOS Chrome WebRTC AEC (echoCancellation: true) can zero-clamp MediaStreamAudioSourceNode
-      // buffers when paired with Web Audio playback. Retry once with raw mic constraints automatically.
-      if (
-        this.runningElapsedMs >= 1500 &&
-        this.maxObservedPeak <= 1e-6 &&
-        !this.usingRawAudio &&
-        !this.triedRawFallback
-      ) {
+      // 2. macOS/Safari audio routes can occasionally zero-clamp either processed AEC or raw mic
+      // capture when paired with Web Audio playback. Automatically retry once with the alternate mode.
+      if (this.runningElapsedMs >= 1500 && this.maxObservedPeak <= 1e-6 && !this.triedRawFallback) {
         this.triedRawFallback = true;
+        const nextRaw = !this.usingRawAudio;
         this.stopCaptureWatchdog();
         void this.start(primaryCtx, this.lastLoopbackStream, {
           allowSuspended: true,
           deviceId: this.selectedDeviceId,
-          rawAudio: true,
+          rawAudio: nextRaw,
         }).catch(() => undefined);
         return;
       }
 
-      // 3. If still receiving literally all-zero buffers even in raw mode, notify UI so user can pick
-      // another microphone or check OS microphone privacy settings.
-      if (this.runningElapsedMs >= 2500 && this.maxObservedPeak <= 1e-6 && this.usingRawAudio) {
+      // 3. If still receiving literally all-zero buffers after alternate mode retry, notify UI so
+      // user can pick another microphone or check OS microphone privacy settings.
+      if (this.runningElapsedMs >= 2500 && this.maxObservedPeak <= 1e-6 && this.triedRawFallback) {
         this.emitSilentInput(true);
       }
     }, 500);

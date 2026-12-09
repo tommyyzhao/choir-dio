@@ -48,7 +48,7 @@ export function effectiveScoreUnitsPerMin(
 }
 
 export type AudioSampleFormat = typeof AUDIO_SAMPLE_FORMAT;
-export type TimbreId = "piano" | "pad";
+export type TimbreId = "piano" | "organ";
 export type ScaffoldMode = "solo" | "lead" | "blend" | "off";
 export type PitchZone = "in-pocket" | "drift" | "off-pitch" | "uncertain";
 export type PitchZoomMode = "my-part" | "full-satb";

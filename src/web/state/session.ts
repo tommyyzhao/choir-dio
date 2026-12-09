@@ -547,9 +547,12 @@ export class ClientSession {
       storedPrefs.viewMode === "sheet" || storedPrefs.viewMode === "pitch"
         ? storedPrefs.viewMode
         : "split";
+    const rawTimbre = storedPrefs.timbre as string | undefined;
+    const storedTimbre: TimbreId = rawTimbre === "organ" || rawTimbre === "pad" ? "organ" : "piano";
     this.prefs = {
       ...DEFAULT_PREFS,
       ...storedPrefs,
+      timbre: storedTimbre,
       tempoBySlug: storedTempoBySlug,
       viewMode: storedViewMode,
     };

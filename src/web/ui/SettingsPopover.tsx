@@ -221,11 +221,11 @@ export function SettingsPopover(props: SettingsPopoverProps) {
             </button>
             <button
               type="button"
-              class={`segmented-item ${props.timbre === "pad" ? "segmented-item-active" : ""}`}
-              aria-pressed={props.timbre === "pad"}
-              onClick={() => props.onChangeTimbre("pad")}
+              class={`segmented-item ${props.timbre === "organ" ? "segmented-item-active" : ""}`}
+              aria-pressed={props.timbre === "organ"}
+              onClick={() => props.onChangeTimbre("organ")}
             >
-              Warm Pad
+              Church Organ
             </button>
           </fieldset>
         </div>

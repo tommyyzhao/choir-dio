@@ -491,6 +491,20 @@ describe("YinWorkletProcessor and WorkletPitchTracker", () => {
     expect(tracker.isActive).toBe(true);
     expect(tracker.isContextRunning).toBe(false);
     await tracker.dispose();
+
+    // 4. Even with allowSuspended: false, if Safari's getUserMedia prompt expired the user gesture
+    // so AudioContext.resume() stays pending, tracker.start() must NOT deadlock.
+    const hangingResume = vi.fn(() => new Promise<void>(() => {}));
+    const safariCtx = { ...fakeCtx, resume: hangingResume } as unknown as AudioContext;
+    const safariTracker = new WorkletPitchTracker(undefined, {
+      getUserMedia: vi.fn().mockResolvedValue(fakeStream),
+      createWorkletNode: () => fakeNode,
+      resolveWorkletUrl: async () => "https://example.test/yin-worklet.js",
+    });
+    await safariTracker.start(safariCtx, fakeStream, { allowSuspended: false });
+    expect(hangingResume).toHaveBeenCalledTimes(1);
+    expect(safariTracker.isActive).toBe(true);
+    await safariTracker.dispose();
   });
 
   it("YinWorkletProcessor detects pitch when a stereo/USB interface feeds audio on channel 2", () => {

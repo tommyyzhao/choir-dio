@@ -168,39 +168,94 @@ function synthesizePiano(midi: number, durationSec: number): Float32Array {
   return out;
 }
 
-function synthesizePad(midi: number, durationSec: number): Float32Array {
+/**
+ * Synthesizes a canonical church pipe organ (Great Principal Chorus: 8' Open Diapason +
+ * 8' Stopped Bourdon + 4' Principal Octave + 2-2/3' Twelfth + 2' Fifteenth, with 16' Pedal
+ * Subbass foundation in the bass register and authentic flue-pipe mouth-edge speech chiff).
+ * Symmetrically paired rank micro-detuning keeps the mathematical pitch center locked at f0.
+ */
+function synthesizeChurchOrgan(midi: number, durationSec: number): Float32Array {
   const totalSamples = Math.floor(SAMPLE_RATE * durationSec);
   const out = new Float32Array(totalSamples);
   const f0 = midiToHz(midi);
   const rand = createSeededRandom(midi * 6151 + 91);
 
   const pitchNorm = (midi - MIN_MIDI) / (MAX_MIDI - MIN_MIDI);
-  // Principal/flute organ + vocal-formant harmonic series for audible interval beating.
-  const baseWeights = [1.0, 0.58, 0.35, 0.21, 0.14, 0.085, 0.048, 0.026, 0.015, 0.008];
-  const attackSamples = Math.floor(0.075 * SAMPLE_RATE);
-  const releaseSamples = Math.floor(0.32 * SAMPLE_RATE);
-  // Symmetric micro-detune preserves exact mathematical pitch center f0.
-  const detuneRatio = 2 ** (0.35 / 1200);
+  // Larger bass pipes speak slightly slower (~28ms); treble pipes speak crisply (~14ms).
+  const attackSamples = Math.floor((0.028 - pitchNorm * 0.014) * SAMPLE_RATE);
+  const releaseSamples = Math.floor(0.24 * SAMPLE_RATE);
 
-  let chiffState = 0;
-  const chiffEnd = Math.floor(0.06 * SAMPLE_RATE);
+  // Build composite harmonic table from canonical pipe ranks:
+  // - 16' Pedal Subbass (sub-octave 0.5x) gently supports bass notes C2..D3
+  // - 8' Principal (Diapason) + 8' Bourdon (warm odd harmonics)
+  // - 4' Octave (2x harmonic series)
+  // - 2-2/3' Nazard/Twelfth (3x harmonic series, tasteful choral blend)
+  // - 2' Fifteenth (4x harmonic series, tapered in high treble so soprano never pierces)
+  const bassPedalWeight = midi <= 50 ? 0.24 * (1 - Math.max(0, midi - 36) / 16) : 0;
+  const octave4Weight = 0.62 * (1 - pitchNorm * 0.28);
+  const twelfthWeight = 0.22 * (1 - pitchNorm * 0.45);
+  const fifteenthWeight = 0.18 * (1 - pitchNorm * 0.62);
 
-  const activeHarmonics: Array<{ fMinus: number; fPlus: number; amp: number }> = [];
-  for (let k = 1; k <= baseWeights.length; k++) {
-    const freq = k * f0;
-    if (freq >= 10_500) break;
-    const baseWeight = baseWeights[k - 1] ?? 0;
-    // Gentle vocal warmth around 420 Hz and 980 Hz + smooth high rolloff.
-    const formant1 = 0.28 * Math.exp(-(((freq - 420) / 240) ** 2));
-    const formant2 = 0.16 * Math.exp(-(((freq - 980) / 360) ** 2));
-    const highTrim = 1 / (1 + (freq / (3200 - pitchNorm * 600)) ** 2);
-    const amp = baseWeight * (1 + formant1 + formant2) * highTrim;
-    activeHarmonics.push({
-      fMinus: freq / detuneRatio,
-      fPlus: freq * detuneRatio,
-      amp,
-    });
+  interface OrganPartial {
+    fMinus: number;
+    fPlus: number;
+    amp: number;
+    onsetDelaySec: number;
+    phase: number;
   }
+
+  const partials: OrganPartial[] = [];
+  const addRank = (
+    mult: number,
+    rankGain: number,
+    harmonics: readonly number[],
+    detuneCents: number,
+    onsetDelaySec: number,
+  ) => {
+    if (rankGain <= 0.001) return;
+    const detuneRatio = 2 ** (detuneCents / 1200);
+    for (let h = 1; h <= harmonics.length; h++) {
+      const w = harmonics[h - 1] ?? 0;
+      if (w <= 0) continue;
+      const freq = f0 * mult * h;
+      if (freq < 28 || freq >= 11_500) continue;
+      // Gentle sanctuary wood-case warmth around 260 Hz & 780 Hz + natural upper-pipe rolloff.
+      const warmth =
+        1 +
+        0.18 * Math.exp(-(((freq - 260) / 180) ** 2)) +
+        0.1 * Math.exp(-(((freq - 780) / 340) ** 2));
+      const highTrim = 1 / (1 + (freq / (5200 - pitchNorm * 1100)) ** 2.2);
+      partials.push({
+        fMinus: freq / detuneRatio,
+        fPlus: freq * detuneRatio,
+        amp: rankGain * w * warmth * highTrim,
+        onsetDelaySec,
+        phase: rand() * Math.PI * 2,
+      });
+    }
+  };
+
+  // 16' Pedal Subbass (stopped wood, fundamental + soft 3rd)
+  addRank(0.5, bassPedalWeight, [1.0, 0.12, 0.24], 0.35, 0.008);
+  // 8' Principal (Diapason — canonical open metal flue pipe)
+  addRank(1, 1.0, [1.0, 0.64, 0.46, 0.31, 0.19, 0.13, 0.075, 0.048, 0.025, 0.015], 0.42, 0);
+  // 8' Stopped Bourdon / Gedackt (warm odd-harmonic body)
+  addRank(1, 0.42, [0.9, 0.08, 0.38, 0.04, 0.14], 0.78, 0.003);
+  // 4' Principal Octave (bright hymn foundation)
+  addRank(2, octave4Weight, [1.0, 0.52, 0.34, 0.19, 0.1, 0.055], 0.65, 0.004);
+  // 2-2/3' Nazard / Twelfth (harmonic cohesion for 4-part chords)
+  addRank(3, twelfthWeight, [1.0, 0.26, 0.1], 0.9, 0.006);
+  // 2' Fifteenth / Super Octave (crisp liturgical crown)
+  addRank(4, fifteenthWeight, [1.0, 0.38, 0.14], 0.85, 0.005);
+
+  // Band-pass flue-pipe speech transient ("chiff") centered near 2.4 * f0 (clamped 450..3200 Hz).
+  const chiffEnd = Math.floor((0.032 - pitchNorm * 0.01) * SAMPLE_RATE);
+  const chiffCenterHz = Math.max(450, Math.min(3200, f0 * 2.4));
+  const chiffOmega = (2 * Math.PI * chiffCenterHz) / SAMPLE_RATE;
+  const chiffR = 0.88;
+  let bpY1 = 0;
+  let bpY2 = 0;
+  let bpX1 = 0;
 
   for (let i = 0; i < totalSamples; i++) {
     const t = i / SAMPLE_RATE;
@@ -209,32 +264,42 @@ function synthesizePad(midi: number, durationSec: number): Float32Array {
     const releaseEnv =
       i >= tailStart ? 0.5 * (1 + Math.cos((Math.PI * (i - tailStart)) / releaseSamples)) : 1.0;
 
-    // Gentle breathing swell keeps sustained pads organic without shifting pitch.
-    const breathMod = 0.96 + 0.04 * Math.sin(2 * Math.PI * 1.8 * t);
+    // Microscopic steady windchest shimmer (~0.8%) — completely steady pitch, never vibrato.
+    const windPressure = 0.992 + 0.008 * Math.sin(2 * Math.PI * 1.15 * t);
 
     let sample = 0;
-    for (let h = 0; h < activeHarmonics.length; h++) {
-      const harm = activeHarmonics[h];
-      if (!harm) continue;
-      const phaseOffset = h * 0.47;
+    for (let p = 0; p < partials.length; p++) {
+      const part = partials[p];
+      if (!part) continue;
+      const localT = t - part.onsetDelaySec;
+      if (localT <= 0) continue;
+      const rankRamp = localT < 0.014 ? localT / 0.014 : 1.0;
       sample +=
-        harm.amp *
+        part.amp *
+        rankRamp *
         0.5 *
-        (Math.sin(2 * Math.PI * harm.fMinus * t + phaseOffset) +
-          Math.sin(2 * Math.PI * harm.fPlus * t - phaseOffset));
+        (Math.sin(2 * Math.PI * part.fMinus * localT + part.phase) +
+          Math.sin(2 * Math.PI * part.fPlus * localT - part.phase));
     }
 
     if (i < chiffEnd) {
       const white = rand() * 2 - 1;
-      chiffState = chiffState * 0.9 + white * 0.1;
+      const bp =
+        (1 - chiffR) * (white - bpX1) +
+        2 * chiffR * Math.cos(chiffOmega) * bpY1 -
+        chiffR * chiffR * bpY2;
+      bpX1 = white;
+      bpY2 = bpY1;
+      bpY1 = bp;
       const chiffEnv = Math.sin((Math.PI * i) / chiffEnd);
-      sample += chiffState * 0.03 * chiffEnv;
+      const chiffGain = 0.14 * (1 - pitchNorm * 0.45);
+      sample += bp * chiffGain * chiffEnv;
     }
 
-    out[i] = sample * attackEnv * releaseEnv * breathMod;
+    out[i] = sample * attackEnv * releaseEnv * windPressure;
   }
 
-  normalizePeak(out, 0.64);
+  normalizePeak(out, 0.72);
   return out;
 }
 
@@ -367,7 +432,7 @@ async function encodeSampleToM4a(
   const pcm =
     job.timbre === "piano"
       ? synthesizePiano(job.midi, job.durationSec)
-      : synthesizePad(job.midi, job.durationSec);
+      : synthesizeChurchOrgan(job.midi, job.durationSec);
   const wav = encodeWav16BitMono(pcm, SAMPLE_RATE);
 
   const wavPath = join(scratchDir, `${job.timbre}-${job.midi}.wav`);
@@ -433,11 +498,13 @@ async function generateSamples(): Promise<void> {
     midiNotes.push(midi);
   }
 
+  const onlyArg = process.argv.find((a) => a.startsWith("--only="))?.slice("--only=".length);
+  const targetTimbres: readonly TimbreId[] =
+    onlyArg === "organ" ? ["organ"] : onlyArg === "piano" ? ["piano"] : ["piano", "organ"];
+
   const scratchDir = await mkdtemp(join(tmpdir(), "choir-dio-samples-"));
   try {
-    let totalBytes = 0;
-
-    for (const timbre of ["piano", "pad"] as const) {
+    for (const timbre of targetTimbres) {
       const timbreDir = join(OUTPUT_ROOT, timbre);
       await mkdir(timbreDir, { recursive: true });
 
@@ -447,7 +514,7 @@ async function generateSamples(): Promise<void> {
           timbre,
           midi,
           durationSec: timbre === "piano" ? 3.8 - pitchNorm * 0.9 : 4.0,
-          bitrate: timbre === "piano" ? "84k" : "56k",
+          bitrate: timbre === "piano" ? "84k" : "64k",
         };
       });
 
@@ -480,24 +547,33 @@ async function generateSamples(): Promise<void> {
       const timbreAudioBytes = encoded.reduce((sum, item) => sum + item.fileBytes, 0);
       const manifestBytes = Buffer.byteLength(manifestJson, "utf8");
       const timbreTotal = timbreAudioBytes + manifestBytes + extraBytes;
-      totalBytes += timbreTotal;
 
       const salamanderCount = encoded.filter((e) => e.source === "salamander").length;
       const sourceNote =
         timbre === "piano"
           ? ` (${salamanderCount}/${encoded.length} Yamaha C5 Salamander Grand)`
-          : "";
+          : " (Great Principal Chorus 16'/8'/4'/2-2/3'/2')";
       console.log(
         `[samples] ${timbre}: ${encoded.length} notes, ${(timbreTotal / 1024).toFixed(1)} KiB${sourceNote}`,
       );
     }
 
-    // Verify all manifests parse cleanly and measure exact on-disk total.
-    for (const timbre of ["piano", "pad"] as const) {
-      const raw = await readFile(join(OUTPUT_ROOT, timbre, "manifest.json"), "utf8");
+    // Verify all manifests parse cleanly and measure exact on-disk total across all timbres.
+    let totalBytes = 0;
+    for (const timbre of ["piano", "organ"] as const) {
+      const manifestPath = join(OUTPUT_ROOT, timbre, "manifest.json");
+      const raw = await readFile(manifestPath, "utf8");
       const parsed = JSON.parse(raw) as SamplePackManifest;
       if (parsed.samples.length !== midiNotes.length) {
         throw new Error(`Expected ${midiNotes.length} samples in ${timbre} manifest`);
+      }
+      totalBytes += (await stat(manifestPath)).size;
+      for (const s of parsed.samples) {
+        totalBytes += (await stat(join(OUTPUT_ROOT, timbre, `${s.midi}.m4a`))).size;
+      }
+      const attrPath = join(OUTPUT_ROOT, timbre, "ATTRIBUTION.txt");
+      if (existsSync(attrPath)) {
+        totalBytes += (await stat(attrPath)).size;
       }
     }
 

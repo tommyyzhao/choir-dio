@@ -445,7 +445,7 @@ test.describe("choir-dio E2E rehearsal smoke", () => {
     await expect(popover.getByTestId("verse-btn-2")).toHaveAttribute("aria-pressed", "true");
     await expect(popover.getByRole("button", { name: "Refrain" })).toBeVisible();
 
-    await popover.getByRole("button", { name: "Warm Pad" }).click();
+    await popover.getByRole("button", { name: "Church Organ" }).click();
     await popover
       .getByRole("group", { name: "Count-in" })
       .getByRole("button", { name: "Off" })
@@ -467,7 +467,7 @@ test.describe("choir-dio E2E rehearsal smoke", () => {
     expect(v2ActiveCount).toBeGreaterThan(0);
 
     hookState = await readStageHookState(page);
-    expect(hookState?.timbre).toBe("pad");
+    expect(hookState?.timbre).toBe("organ");
     expect(hookState?.effectiveBpm).toBe(78);
     expect(hookState?.activeVerseNumber).toBe(2);
     expect(hookState?.countInEnabled).toBe(false);

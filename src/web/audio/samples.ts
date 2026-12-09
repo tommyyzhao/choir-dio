@@ -15,13 +15,20 @@ export type SampleBankFetchLike = (input: string) => Promise<Response>;
 
 const TIMBRE_BASE_GAIN: Record<TimbreId, number> = {
   piano: 0.94,
-  pad: 0.72,
+  organ: 0.78,
 };
 
 /** Maps MIDI pitch (C2..C6) gently across the stereo piano soundstage (-0.22 left .. +0.22 right). */
 function pianoRegisterPan(midi: number): number {
   const norm = Math.max(0, Math.min(1, (midi - 36) / 48));
   return (norm * 2 - 1) * 0.22;
+}
+
+/** Alternates C-side / C#-side pipe chest layout gently (-0.16..+0.16) for choral organ clarity. */
+function organCasePan(midi: number): number {
+  const side = midi % 2 === 0 ? -1 : 1;
+  const spread = 0.08 + 0.08 * Math.max(0, Math.min(1, (midi - 36) / 48));
+  return side * spread;
 }
 
 function resolveSampleAssetUrl(entryUrl: string, timbre: TimbreId, sampleBaseUrl: string): string {
@@ -255,20 +262,19 @@ function scheduleSampledVoice(
 
   const env = context.createGain();
   const baseGain = gain * TIMBRE_BASE_GAIN[timbre];
-  // Real Salamander C5 recordings already carry authentic acoustic hammer attack & string decay.
-  // Keep attack razor-clean (2ms anti-click) and hold unity through noteEnd so we never double-decay
-  // or create a gain jump at release; then apply a realistic felt-damper release tail.
-  const attackSec = Math.min(timbre === "piano" ? 0.0025 : 0.055, durationSec * 0.45);
-  const releaseSec = timbre === "piano" ? 0.22 : 0.2;
+  // Real Salamander C5 recordings carry authentic hammer attack; church organ pipes speak crisply
+  // (~16ms flue speech) and sustain evenly on steady windchest pressure until damper/pallet release.
+  const attackSec = Math.min(timbre === "piano" ? 0.0025 : 0.016, durationSec * 0.45);
+  const releaseSec = timbre === "piano" ? 0.22 : 0.24;
   const noteEnd = startTimeSec + durationSec;
   const stopSec = noteEnd + releaseSec + 0.035;
 
-  // Guard against exceeding sample duration at sped-up playback rates by looping sustain on pads.
+  // Guard against exceeding sample duration on long sustained notes by looping organ sustain cleanly.
   const bufferPlayableSec = buffer.duration / Math.max(0.25, playbackRate);
-  if (timbre === "pad" && durationSec + releaseSec > bufferPlayableSec * 0.92) {
+  if (timbre === "organ" && durationSec + releaseSec > bufferPlayableSec * 0.92) {
     source.loop = true;
-    source.loopStart = Math.min(0.6, buffer.duration * 0.25);
-    source.loopEnd = Math.max(source.loopStart + 0.4, buffer.duration * 0.8);
+    source.loopStart = Math.min(0.75, buffer.duration * 0.25);
+    source.loopEnd = Math.max(source.loopStart + 0.5, buffer.duration * 0.82);
   }
 
   env.gain.setValueAtTime(0.0001, startTimeSec);
@@ -277,9 +283,12 @@ function scheduleSampledVoice(
   env.gain.exponentialRampToValueAtTime(0.0001, noteEnd + releaseSec);
 
   let panner: StereoPannerNode | null = null;
-  if (timbre === "piano" && typeof context.createStereoPanner === "function") {
+  if (typeof context.createStereoPanner === "function") {
     panner = context.createStereoPanner();
-    panner.pan.setValueAtTime(pianoRegisterPan(midi), startTimeSec);
+    panner.pan.setValueAtTime(
+      timbre === "piano" ? pianoRegisterPan(midi) : organCasePan(midi),
+      startTimeSec,
+    );
     source.connect(env);
     env.connect(panner);
     panner.connect(destination);
@@ -319,7 +328,8 @@ function scheduleSampledVoice(
 
 /**
  * Zero-latency harmonic synthesizer fallback used before .m4a samples finish decoding.
- * Piano uses bright damped harmonics with felt envelope; Pad uses sustained formant-warm blend.
+ * Piano uses bright damped harmonics with felt envelope; Church Organ uses an 8' + 4' + 2-2/3'
+ * Great Principal Chorus with crisp pipe speech and steady windchest sustain.
  */
 function scheduleHarmonicSynthVoice(opts: TriggerNoteOptions): void {
   const {
@@ -338,14 +348,16 @@ function scheduleHarmonicSynthVoice(opts: TriggerNoteOptions): void {
   const filter = context.createBiquadFilter();
   filter.type = "lowpass";
   filter.frequency.setValueAtTime(
-    timbre === "piano" ? Math.min(4800, freq * 6.5) : Math.min(2800, freq * 4.5),
+    timbre === "piano" ? Math.min(4800, freq * 6.5) : Math.min(4400, freq * 7.0),
     startTimeSec,
   );
-  filter.Q.setValueAtTime(0.7, startTimeSec);
+  filter.Q.setValueAtTime(0.65, startTimeSec);
 
   const osc1 = context.createOscillator();
   const osc2 = context.createOscillator();
   const osc2Gain = context.createGain();
+  let osc3: OscillatorNode | null = null;
+  let osc3Gain: GainNode | null = null;
 
   if (timbre === "piano") {
     osc1.type = "triangle";
@@ -358,16 +370,22 @@ function scheduleHarmonicSynthVoice(opts: TriggerNoteOptions): void {
       startTimeSec + Math.min(1.2, durationSec + 0.2),
     );
   } else {
-    osc1.type = "sawtooth";
-    osc1.frequency.setValueAtTime(freq * 2 ** (-0.4 / 1200), startTimeSec);
-    osc2.type = "triangle";
-    osc2.frequency.setValueAtTime(freq * 2 ** (0.4 / 1200), startTimeSec);
-    osc2Gain.gain.setValueAtTime(0.7, startTimeSec);
+    // Canonical Church Organ Principal Chorus fallback: 8' Principal + 4' Octave + 2-2/3' Twelfth.
+    osc1.type = "triangle";
+    osc1.frequency.setValueAtTime(freq, startTimeSec);
+    osc2.type = "sawtooth";
+    osc2.frequency.setValueAtTime(freq * 2, startTimeSec);
+    osc2Gain.gain.setValueAtTime(0.32, startTimeSec);
+    osc3 = context.createOscillator();
+    osc3Gain = context.createGain();
+    osc3.type = "sine";
+    osc3.frequency.setValueAtTime(freq * 3, startTimeSec);
+    osc3Gain.gain.setValueAtTime(0.18, startTimeSec);
   }
 
   const peak = gain * TIMBRE_BASE_GAIN[timbre] * 0.42;
-  const attackSec = Math.min(timbre === "piano" ? 0.006 : 0.07, durationSec * 0.45);
-  const releaseSec = timbre === "piano" ? 0.14 : 0.2;
+  const attackSec = Math.min(timbre === "piano" ? 0.006 : 0.016, durationSec * 0.45);
+  const releaseSec = timbre === "piano" ? 0.14 : 0.18;
   const noteEnd = startTimeSec + durationSec;
 
   env.gain.setValueAtTime(0.0001, startTimeSec);
@@ -382,6 +400,10 @@ function scheduleHarmonicSynthVoice(opts: TriggerNoteOptions): void {
   osc1.connect(filter);
   osc2.connect(osc2Gain);
   osc2Gain.connect(filter);
+  if (osc3 && osc3Gain) {
+    osc3.connect(osc3Gain);
+    osc3Gain.connect(filter);
+  }
   filter.connect(env);
   env.connect(destination);
 
@@ -398,6 +420,7 @@ function scheduleHarmonicSynthVoice(opts: TriggerNoteOptions): void {
       env.gain.exponentialRampToValueAtTime(0.0001, now + 0.018);
       osc1.stop(now + 0.025);
       osc2.stop(now + 0.025);
+      osc3?.stop(now + 0.025);
     } catch {
       // Ignore already stopped oscillators.
     }
@@ -409,14 +432,18 @@ function scheduleHarmonicSynthVoice(opts: TriggerNoteOptions): void {
     osc1.disconnect();
     osc2.disconnect();
     osc2Gain.disconnect();
+    osc3?.disconnect();
+    osc3Gain?.disconnect();
     filter.disconnect();
     env.disconnect();
   };
 
   osc1.start(startTimeSec);
   osc2.start(startTimeSec);
+  osc3?.start(startTimeSec);
   osc1.stop(noteEnd + releaseSec + 0.03);
   osc2.stop(noteEnd + releaseSec + 0.03);
+  osc3?.stop(noteEnd + releaseSec + 0.03);
 }
 
 /** Subtle wooden breath count-in click (accented on metric downbeats). */

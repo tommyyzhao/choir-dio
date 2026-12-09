@@ -161,7 +161,7 @@ describe("Generated musical sample packs", () => {
     expect(totalBytes).toBeLessThan(1_500_000);
 
     const expectedMidis = [36, 39, 42, 45, 48, 51, 54, 57, 60, 63, 66, 69, 72, 75, 78, 81, 84];
-    for (const timbre of ["piano", "pad"] as const) {
+    for (const timbre of ["piano", "organ"] as const) {
       const manifestRaw = readFileSync(resolve(samplesDir, timbre, "manifest.json"), "utf8");
       const manifest = JSON.parse(manifestRaw) as SamplePackManifest;
       expect(manifest.timbre).toBe(timbre);
