@@ -254,7 +254,7 @@ export function StageView(props: StageViewProps) {
   const [loop, setLoop] = useState<LoopRange | null>(null);
   const [loopSong, setLoopSong] = useState(false);
   const [micEnabled, setMicEnabled] = useState(false);
-  const [micState, setMicState] = useState<MicStatusState>("requesting");
+  const [micState, setMicState] = useState<MicStatusState>("off");
   const [micBlockedDismissed, setMicBlockedDismissed] = useState(false);
   const [silentMicLabel, setSilentMicLabel] = useState<string | null>(null);
   const [silentMicActive, setSilentMicActive] = useState(false);
