@@ -324,7 +324,9 @@ export function StageView(props: StageViewProps) {
   const simulatedSamplesRef = useRef<PitchSample[]>([]);
   const scoreRef = useRef<SongScore | null>(score);
   const micManuallyDisabledRef = useRef(false);
+  const micPromptDeclinedRef = useRef(false);
   const micAutoAttemptedRef = useRef(false);
+  const micRequestInflightRef = useRef<Promise<boolean> | null>(null);
 
   const snapScratchRef = useRef<PlaybackSnapshot>({
     status: "stopped",
@@ -538,87 +540,75 @@ export function StageView(props: StageViewProps) {
       const engine = audioEngineRef.current;
       if (!tracker || !engine) return false;
       const switchingDevice = overrideDeviceId !== undefined;
+      if (!switchingDevice && micRequestInflightRef.current) return micRequestInflightRef.current;
       if (tracker.isActive && !switchingDevice) {
-        if (fromUserGesture) {
-          await tracker.ensureContextRunning();
-        }
+        if (fromUserGesture) await tracker.ensureContextRunning();
         setMicEnabled(true);
         setMicState("listening");
         return true;
       }
 
-      if (typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia) {
+      const ctx =
+        typeof navigator !== "undefined" &&
+        typeof navigator.mediaDevices?.getUserMedia === "function"
+          ? engine.ensureContext()
+          : null;
+      if (!ctx) {
         setMicEnabled(false);
         setMicState("unavailable");
-        if (fromUserGesture) {
-          showStatusToast("Microphone unavailable.", 3000);
-        }
+        if (fromUserGesture) showStatusToast("Microphone unavailable.", 3000);
         return false;
       }
 
+      // Unlock Safari/WebKit AudioContext synchronously inside the click gesture BEFORE
+      // awaiting getUserMedia (whose permission prompt expires the gesture token).
+      if (fromUserGesture && ctx.state !== "running") void ctx.resume().catch(() => undefined);
+
       setMicState("requesting");
-      try {
-        const ctx = engine.ensureContext();
-        if (!ctx) {
-          setMicEnabled(false);
-          setMicState("unavailable");
-          return false;
-        }
-        // Unlock Safari/WebKit AudioContext synchronously inside the click gesture BEFORE
-        // awaiting getUserMedia (whose permission prompt expires the gesture token).
-        if (fromUserGesture && ctx.state !== "running") {
-          void ctx.resume().catch(() => undefined);
-        }
-        await tracker.start(ctx, engine.getLoopbackStream(), {
+      const run = tracker
+        .start(ctx, engine.getLoopbackStream(), {
           allowSuspended: !fromUserGesture,
           deviceId: switchingDevice ? overrideDeviceId : undefined,
+        })
+        .then(() => {
+          setActiveMicLabel(tracker.getActiveDeviceInfo().label);
+          if (switchingDevice) setSelectedMicDeviceId(overrideDeviceId ?? null);
+          micManuallyDisabledRef.current = false;
+          micPromptDeclinedRef.current = false;
+          setMicBlockedDismissed(false);
+          setSilentMicActive(false);
+          setSilentMicDismissed(false);
+          setMicEnabled(true);
+          setMicState("listening");
+          showStatusToast(null);
+          void refreshAudioInputs();
+          return true;
+        })
+        .catch((err) => {
+          const classified = classifyMicError(err);
+          const nextState: MicStatusState =
+            !fromUserGesture && classified === "blocked" ? "off" : classified;
+          setMicEnabled(false);
+          setMicState(nextState);
+          if (fromUserGesture) {
+            if (nextState === "blocked") micPromptDeclinedRef.current = true;
+            showStatusToast(
+              nextState === "blocked"
+                ? "Microphone permission declined in browser settings."
+                : "Microphone unavailable.",
+              3200,
+            );
+          }
+          return false;
         });
-        const devInfo = tracker.getActiveDeviceInfo();
-        setActiveMicLabel(devInfo.label);
-        if (switchingDevice) {
-          setSelectedMicDeviceId(overrideDeviceId ?? null);
-        }
-        micManuallyDisabledRef.current = false;
-        setMicBlockedDismissed(false);
-        setSilentMicActive(false);
-        setSilentMicDismissed(false);
-        setMicEnabled(true);
-        setMicState("listening");
-        showStatusToast(null);
-        void refreshAudioInputs();
-        return true;
-      } catch (err) {
-        const classified = classifyMicError(err);
-        let nextState: MicStatusState = classified;
-        if (!fromUserGesture && classified === "blocked") {
-          // Safari/WebKit rejects auto-mount getUserMedia without a user gesture as NotAllowedError
-          // even when permission was never denied; only mark "blocked" if explicitly denied.
-          let explicitlyDenied = false;
-          try {
-            const perm = await navigator.permissions?.query?.({
-              name: "microphone" as PermissionName,
-            });
-            explicitlyDenied = perm?.state === "denied";
-          } catch {
-            explicitlyDenied = false;
-          }
-          if (!explicitlyDenied) {
-            nextState = "off";
-          }
-        }
-        setMicEnabled(false);
-        setMicState(nextState);
-        if (fromUserGesture) {
-          console.warn("[choir-dio][mic] failed to start microphone:", err);
-          showStatusToast(
-            nextState === "blocked"
-              ? "Microphone permission declined in browser settings."
-              : "Microphone unavailable.",
-            3200,
-          );
-        }
-        return false;
+
+      if (!switchingDevice) {
+        micRequestInflightRef.current = run;
+        void run.finally(() => {
+          if (micRequestInflightRef.current === run) micRequestInflightRef.current = null;
+        });
       }
+      return run;
     },
     [refreshAudioInputs, showStatusToast],
   );
@@ -969,23 +959,37 @@ export function StageView(props: StageViewProps) {
     refreshAudioInputs,
   ]);
 
-  // Silently attach the microphone on mount ONLY when permission is already explicitly granted
-  // (avoids triggering Safari/browser permission prompts on every page load or refresh).
+  // Silently attach the microphone on mount ONLY when permission is practically already granted
+  // (Permissions API "granted" or labeled audioinput from enumerateDevices). Avoids Safari prompts
+  // on passive page refresh; Play / Pitch Cue / Mic prompt cleanly inside a user gesture.
   useEffect(() => {
     if (micAutoAttemptedRef.current || micManuallyDisabledRef.current) return;
     micAutoAttemptedRef.current = true;
     let cancelled = false;
     void (async () => {
-      if (typeof navigator === "undefined" || !navigator.permissions?.query) return;
+      if (typeof navigator === "undefined") return;
+      let granted = false;
       try {
-        const perm = await navigator.permissions.query({
-          name: "microphone" as PermissionName,
-        });
-        if (!cancelled && !micManuallyDisabledRef.current && perm.state === "granted") {
-          await requestMicrophoneStart(false);
-        }
+        const state = (
+          await navigator.permissions?.query?.({ name: "microphone" as PermissionName })
+        )?.state;
+        if (state === "denied") return;
+        granted = state === "granted";
       } catch {
-        // Fail closed when Permissions API is unavailable or unsupported (e.g. older WebKit).
+        // Permissions API may reject "microphone" on older WebKit.
+      }
+      if (!granted) {
+        try {
+          const list = await navigator.mediaDevices?.enumerateDevices?.();
+          granted = Boolean(
+            list?.some((d) => d.kind === "audioinput" && d.label.trim().length > 0),
+          );
+        } catch {
+          // Ignore enumerateDevices errors.
+        }
+      }
+      if (!cancelled && !micManuallyDisabledRef.current && granted) {
+        await requestMicrophoneStart(false);
       }
     })();
     return () => {
@@ -1320,6 +1324,17 @@ export function StageView(props: StageViewProps) {
     return target ? midiToNoteName(target.midi) : null;
   }, [score, myPart, displayBeat]);
 
+  const ensureMicForAction = useCallback((): Promise<boolean> | undefined => {
+    if (liveRefs.current.micEnabled) {
+      void pitchTrackerRef.current?.ensureContextRunning();
+      return undefined;
+    }
+    if (!micManuallyDisabledRef.current && !micPromptDeclinedRef.current) {
+      return requestMicrophoneStart(true);
+    }
+    return undefined;
+  }, [requestMicrophoneStart]);
+
   const handleTogglePlay = useCallback(async () => {
     const engine = audioEngineRef.current;
     const currentScore = scoreRef.current;
@@ -1332,12 +1347,9 @@ export function StageView(props: StageViewProps) {
     if (snap.status === "stopped") {
       rendererRef.current?.resetGoldenPhrases();
     }
-    // Wake an already-active microphone AudioContext inside the click gesture without prompting.
-    if (liveRefs.current.micEnabled) {
-      void pitchTrackerRef.current?.ensureContextRunning();
-    }
+    await ensureMicForAction();
     await engine.play();
-  }, []);
+  }, [ensureMicForAction]);
 
   const handlePlayPitch = async () => {
     const engine = audioEngineRef.current;
@@ -1346,9 +1358,7 @@ export function StageView(props: StageViewProps) {
     setPitchCueActive(true);
     if (pitchCueTimerRef.current) clearTimeout(pitchCueTimerRef.current);
     pitchCueTimerRef.current = setTimeout(() => setPitchCueActive(false), 1100);
-    if (liveRefs.current.micEnabled) {
-      void pitchTrackerRef.current?.ensureContextRunning();
-    }
+    void ensureMicForAction();
     await engine.playStartingPitch(myPart, snap.beat);
   };
 
@@ -1586,6 +1596,7 @@ export function StageView(props: StageViewProps) {
     }
 
     micManuallyDisabledRef.current = false;
+    micPromptDeclinedRef.current = false;
     await requestMicrophoneStart(true);
   };
 

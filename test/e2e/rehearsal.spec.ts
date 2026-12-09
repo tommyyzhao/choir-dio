@@ -329,6 +329,17 @@ test.describe("choir-dio E2E rehearsal smoke", () => {
       () => (window as unknown as { __getUserMediaCalls?: number }).__getUserMediaCalls ?? 0,
     );
     expect(micCallsOnMount).toBe(0);
+
+    // Pressing Play when mic isn't granted yet MUST ask for microphone permission inside the user gesture.
+    await page.getByTestId("play-pause-btn").click();
+    await expect
+      .poll(async () =>
+        page.evaluate(
+          () => (window as unknown as { __getUserMediaCalls?: number }).__getUserMediaCalls ?? 0,
+        ),
+      )
+      .toBeGreaterThanOrEqual(1);
+    await page.getByTestId("play-pause-btn").click();
     await expect(page.getByTestId("view-mode-split")).toHaveAttribute("aria-pressed", "true");
     await expect(page.getByTestId("sheet-music-stage")).toBeVisible();
     await expect(

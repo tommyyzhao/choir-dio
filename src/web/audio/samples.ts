@@ -356,8 +356,6 @@ function scheduleHarmonicSynthVoice(opts: TriggerNoteOptions): void {
   const osc1 = context.createOscillator();
   const osc2 = context.createOscillator();
   const osc2Gain = context.createGain();
-  let osc3: OscillatorNode | null = null;
-  let osc3Gain: GainNode | null = null;
 
   if (timbre === "piano") {
     osc1.type = "triangle";
@@ -370,17 +368,12 @@ function scheduleHarmonicSynthVoice(opts: TriggerNoteOptions): void {
       startTimeSec + Math.min(1.2, durationSec + 0.2),
     );
   } else {
-    // Canonical Church Organ Principal Chorus fallback: 8' Principal + 4' Octave + 2-2/3' Twelfth.
-    osc1.type = "triangle";
+    // Canonical Church Organ Principal Chorus fallback: 8' Principal + 4' Octave.
+    osc1.type = "sawtooth";
     osc1.frequency.setValueAtTime(freq, startTimeSec);
-    osc2.type = "sawtooth";
+    osc2.type = "triangle";
     osc2.frequency.setValueAtTime(freq * 2, startTimeSec);
-    osc2Gain.gain.setValueAtTime(0.32, startTimeSec);
-    osc3 = context.createOscillator();
-    osc3Gain = context.createGain();
-    osc3.type = "sine";
-    osc3.frequency.setValueAtTime(freq * 3, startTimeSec);
-    osc3Gain.gain.setValueAtTime(0.18, startTimeSec);
+    osc2Gain.gain.setValueAtTime(0.45, startTimeSec);
   }
 
   const peak = gain * TIMBRE_BASE_GAIN[timbre] * 0.42;
@@ -400,10 +393,6 @@ function scheduleHarmonicSynthVoice(opts: TriggerNoteOptions): void {
   osc1.connect(filter);
   osc2.connect(osc2Gain);
   osc2Gain.connect(filter);
-  if (osc3 && osc3Gain) {
-    osc3.connect(osc3Gain);
-    osc3Gain.connect(filter);
-  }
   filter.connect(env);
   env.connect(destination);
 
@@ -420,7 +409,6 @@ function scheduleHarmonicSynthVoice(opts: TriggerNoteOptions): void {
       env.gain.exponentialRampToValueAtTime(0.0001, now + 0.018);
       osc1.stop(now + 0.025);
       osc2.stop(now + 0.025);
-      osc3?.stop(now + 0.025);
     } catch {
       // Ignore already stopped oscillators.
     }
@@ -432,18 +420,14 @@ function scheduleHarmonicSynthVoice(opts: TriggerNoteOptions): void {
     osc1.disconnect();
     osc2.disconnect();
     osc2Gain.disconnect();
-    osc3?.disconnect();
-    osc3Gain?.disconnect();
     filter.disconnect();
     env.disconnect();
   };
 
   osc1.start(startTimeSec);
   osc2.start(startTimeSec);
-  osc3?.start(startTimeSec);
   osc1.stop(noteEnd + releaseSec + 0.03);
   osc2.stop(noteEnd + releaseSec + 0.03);
-  osc3?.stop(noteEnd + releaseSec + 0.03);
 }
 
 /** Subtle wooden breath count-in click (accented on metric downbeats). */

@@ -104,6 +104,11 @@ export function BpmDial(props: BpmDialProps) {
     }
   }, [editing]);
 
+  const openEdit = () => {
+    setDraft(String(bpm));
+    setEditing(true);
+  };
+
   const commit = (next: number) => {
     const rounded = Math.round(clampUserBpm(next));
     if (rounded !== lastBpmRef.current) {
@@ -120,19 +125,24 @@ export function BpmDial(props: BpmDialProps) {
     else setDraft(String(bpm));
   };
 
+  const relPos = (e: PointerEvent) => {
+    const r = dialRef.current?.getBoundingClientRect();
+    return r
+      ? { dx: e.clientX - (r.left + r.width / 2), dy: e.clientY - (r.top + r.height / 2) }
+      : null;
+  };
+
   const onPointerDown = (e: PointerEvent) => {
     if (editing || (e.button !== 0 && e.pointerType === "mouse")) return;
-    const rect = dialRef.current?.getBoundingClientRect();
-    if (!rect) return;
+    const pos = relPos(e);
+    if (!pos) return;
     const inCenter = Boolean((e.target as HTMLElement | null)?.closest("[data-bpm-center='true']"));
-    const dx = e.clientX - (rect.left + rect.width / 2);
-    const dy = e.clientY - (rect.top + rect.height / 2);
     dragRef.current = {
       id: e.pointerId,
       sx: e.clientX,
       sy: e.clientY,
       py: e.clientY,
-      angle: Math.hypot(dx, dy) >= 14 ? Math.atan2(dy, dx) : null,
+      angle: Math.hypot(pos.dx, pos.dy) >= 14 ? Math.atan2(pos.dy, pos.dx) : null,
       tMs: performance.now(),
       inCenter,
       moved: false,
@@ -140,9 +150,7 @@ export function BpmDial(props: BpmDialProps) {
     };
     try {
       dialRef.current?.setPointerCapture(e.pointerId);
-    } catch {
-      // Ignore synthetic events.
-    }
+    } catch {}
     if (!inCenter) {
       setDragging(true);
       dialRef.current?.focus();
@@ -152,8 +160,8 @@ export function BpmDial(props: BpmDialProps) {
   const onPointerMove = (e: PointerEvent) => {
     const d = dragRef.current;
     if (!d || d.id !== e.pointerId) return;
-    const rect = dialRef.current?.getBoundingClientRect();
-    if (!rect) return;
+    const pos = relPos(e);
+    if (!pos) return;
     if (!d.moved) {
       if (d.inCenter && Math.hypot(e.clientX - d.sx, e.clientY - d.sy) < 6) return;
       d.moved = true;
@@ -162,15 +170,12 @@ export function BpmDial(props: BpmDialProps) {
     }
     const now = performance.now();
     const dt = Math.max(0.004, (now - d.tMs) / 1000);
-    const dx = e.clientX - (rect.left + rect.width / 2);
-    const dy = e.clientY - (rect.top + rect.height / 2);
-    let deltaRad = 0;
-    if (Math.hypot(dx, dy) >= 14) {
-      const a = Math.atan2(dy, dx);
-      deltaRad = d.angle !== null ? wrapAngleDelta(a - d.angle) : -(e.clientY - d.py) * 0.03;
+    let deltaRad = -(e.clientY - d.py) * 0.03;
+    if (Math.hypot(pos.dx, pos.dy) >= 14) {
+      const a = Math.atan2(pos.dy, pos.dx);
+      if (d.angle !== null) deltaRad = wrapAngleDelta(a - d.angle);
       d.angle = a;
     } else {
-      deltaRad = -(e.clientY - d.py) * 0.03;
       d.angle = null;
     }
     d.py = e.clientY;
@@ -193,16 +198,9 @@ export function BpmDial(props: BpmDialProps) {
     dragRef.current = null;
     setDragging(false);
     try {
-      if (dialRef.current?.hasPointerCapture?.(e.pointerId)) {
-        dialRef.current.releasePointerCapture(e.pointerId);
-      }
-    } catch {
-      // Ignore synthetic events.
-    }
-    if (d.inCenter && !d.moved) {
-      setDraft(String(bpm));
-      setEditing(true);
-    }
+      dialRef.current?.releasePointerCapture?.(e.pointerId);
+    } catch {}
+    if (d.inCenter && !d.moved) openEdit();
   };
 
   const onWheel = (e: WheelEvent) => {
@@ -215,23 +213,27 @@ export function BpmDial(props: BpmDialProps) {
   const onKeyDown = (e: KeyboardEvent) => {
     if (editing) return;
     const fine = e.shiftKey ? 10 : 1;
-    const map: Record<string, number> = {
-      ArrowUp: stepBpm(bpm, fine),
-      ArrowRight: stepBpm(bpm, fine),
-      ArrowDown: stepBpm(bpm, -fine),
-      ArrowLeft: stepBpm(bpm, -fine),
-      PageUp: stepBpm(bpm, 50),
-      PageDown: stepBpm(bpm, -50),
-      Home: MIN_USER_BPM,
-      End: MAX_USER_BPM,
-    };
-    if (e.key in map) {
+    const k = e.key;
+    const next =
+      k === "ArrowUp" || k === "ArrowRight"
+        ? stepBpm(bpm, fine)
+        : k === "ArrowDown" || k === "ArrowLeft"
+          ? stepBpm(bpm, -fine)
+          : k === "PageUp"
+            ? stepBpm(bpm, 50)
+            : k === "PageDown"
+              ? stepBpm(bpm, -50)
+              : k === "Home"
+                ? MIN_USER_BPM
+                : k === "End"
+                  ? MAX_USER_BPM
+                  : null;
+    if (next !== null) {
       e.preventDefault();
-      commit(map[e.key] as number);
-    } else if (e.key === "Enter" || e.key === " ") {
+      commit(next);
+    } else if (k === "Enter" || k === " ") {
       e.preventDefault();
-      setDraft(String(bpm));
-      setEditing(true);
+      openEdit();
     }
   };
 
@@ -360,10 +362,7 @@ export function BpmDial(props: BpmDialProps) {
                 title="Tap to type exact BPM (0–2000)"
                 aria-label={`${bpm} BPM — tap to type exact tempo`}
                 onClick={(e) => {
-                  if (e.detail === 0) {
-                    setDraft(String(bpm));
-                    setEditing(true);
-                  }
+                  if (e.detail === 0) openEdit();
                 }}
               >
                 <strong class="bpm-dial-value" data-testid="settings-bpm-value">
