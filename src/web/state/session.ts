@@ -24,6 +24,8 @@ import {
 } from "../../shared/baml.js";
 import {
   CHORAL_POCKET_CENTS,
+  MAX_TEMPO_SCALE,
+  MIN_TEMPO_SCALE,
   ONSET_GRACE_MS,
   octaveEquivalentCents,
   type PitchZoomMode,
@@ -625,16 +627,23 @@ export class ClientSession {
 
   getSongTempoScale(songSlug: string): number {
     const val = this.prefs.tempoBySlug[songSlug];
-    return typeof val === "number" && Number.isFinite(val) && val >= 0.4 && val <= 2 ? val : 1;
+    return typeof val === "number" &&
+      Number.isFinite(val) &&
+      val >= MIN_TEMPO_SCALE &&
+      val <= MAX_TEMPO_SCALE
+      ? val
+      : 1;
   }
 
   setSongTempoScale(songSlug: string, scale: number): void {
-    const clamped = Number.isFinite(scale) ? Math.max(0.4, Math.min(2, scale)) : 1;
+    const clamped = Number.isFinite(scale)
+      ? Math.max(MIN_TEMPO_SCALE, Math.min(MAX_TEMPO_SCALE, scale))
+      : 1;
     const nextMap = { ...this.prefs.tempoBySlug };
-    if (Math.abs(clamped - 1) < 0.005) {
+    if (Math.abs(clamped - 1) < 0.0005) {
       delete nextMap[songSlug];
     } else {
-      nextMap[songSlug] = Math.round(clamped * 1000) / 1000;
+      nextMap[songSlug] = Math.round(clamped * 10000) / 10000;
     }
     this.prefs = { ...this.prefs, tempoBySlug: nextMap };
     this.safeSetItem(STORAGE_KEYS.stagePrefs, JSON.stringify(this.prefs));

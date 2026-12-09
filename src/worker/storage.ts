@@ -20,6 +20,7 @@ import {
   type ValidationReport,
 } from "../shared/baml.js";
 import { bamlWorker } from "../shared/baml-worker.js";
+import { MAX_TEMPO_SCALE, MIN_TEMPO_SCALE } from "../shared/player-contracts.js";
 import {
   type HealthResponse,
   HttpError,
@@ -678,8 +679,15 @@ export class ChoirRepository {
       throw new HttpError(400, "mic_enabled must be a boolean");
     }
     const tempoScale = typeof body.tempo_scale === "number" ? body.tempo_scale : 1;
-    if (!Number.isFinite(tempoScale) || tempoScale < 0.25 || tempoScale > 2.0) {
-      throw new HttpError(400, "tempo_scale must be between 0.25 and 2.0");
+    if (
+      !Number.isFinite(tempoScale) ||
+      tempoScale < MIN_TEMPO_SCALE ||
+      tempoScale > MAX_TEMPO_SCALE
+    ) {
+      throw new HttpError(
+        400,
+        `tempo_scale must be between ${MIN_TEMPO_SCALE} and ${MAX_TEMPO_SCALE}`,
+      );
     }
 
     const rawAnonId = typeof body.anon_client_id === "string" ? body.anon_client_id.trim() : "";

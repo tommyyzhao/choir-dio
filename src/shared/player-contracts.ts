@@ -4,6 +4,48 @@ export const CHORAL_POCKET_CENTS = 40;
 export const DRIFT_CENTS = 75;
 export const ONSET_GRACE_MS = 100;
 export const AUDIO_SAMPLE_FORMAT = "audio/mp4" as const;
+export const MIN_USER_BPM = 0;
+export const MAX_USER_BPM = 2000;
+export const MIN_TEMPO_SCALE = 0;
+export const MAX_TEMPO_SCALE = 100;
+
+/**
+ * Number of score beat units (in `score.beat_unit` subdivisions) per musical metronome beat.
+ * Simple meters (4/4, 3/4, 2/4, 2/2, 3/8) have 1 score unit per beat.
+ * Compound meters (6/8, 9/8, 12/8) group 3 eighth-note score units into 1 dotted-quarter beat.
+ */
+export function scoreUnitsPerBeat(
+  score: Pick<SongScore, "beats_per_measure" | "beat_unit"> | null | undefined,
+): number {
+  if (!score) return 1;
+  if (score.beat_unit === 8 && score.beats_per_measure >= 6 && score.beats_per_measure % 3 === 0) {
+    return 3;
+  }
+  return 1;
+}
+
+export function clampTempoScale(tempoScale: number): number {
+  if (!Number.isFinite(tempoScale) || tempoScale < 0) return 1;
+  return Math.max(MIN_TEMPO_SCALE, Math.min(MAX_TEMPO_SCALE, tempoScale));
+}
+
+export function clampUserBpm(bpm: number): number {
+  if (!Number.isFinite(bpm)) return 90;
+  return Math.max(MIN_USER_BPM, Math.min(MAX_USER_BPM, bpm));
+}
+
+export function effectiveMusicalBpm(defaultBpm: number, tempoScale: number): number {
+  const base = Number.isFinite(defaultBpm) && defaultBpm > 0 ? defaultBpm : 90;
+  return clampUserBpm(base * clampTempoScale(tempoScale));
+}
+
+export function effectiveScoreUnitsPerMin(
+  score: Pick<SongScore, "default_bpm" | "beats_per_measure" | "beat_unit"> | null | undefined,
+  tempoScale: number,
+): number {
+  const base = score?.default_bpm ?? 90;
+  return effectiveMusicalBpm(base, tempoScale) * scoreUnitsPerBeat(score);
+}
 
 export type AudioSampleFormat = typeof AUDIO_SAMPLE_FORMAT;
 export type TimbreId = "piano" | "pad";

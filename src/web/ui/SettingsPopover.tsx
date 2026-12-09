@@ -1,8 +1,15 @@
 import { useEffect } from "preact/hooks";
 import type { PartName, SongScore } from "../../shared/baml.js";
-import type { PitchZoomMode, TimbreId } from "../../shared/player-contracts.js";
+import {
+  clampUserBpm,
+  effectiveMusicalBpm,
+  type PitchZoomMode,
+  scoreUnitsPerBeat,
+  type TimbreId,
+} from "../../shared/player-contracts.js";
 import { formatVersePreview } from "../notation/engraver.js";
 import type { DesignStyleSpec } from "../theme/styles.js";
+import { BpmDial } from "./BpmDial.js";
 import { LiquidPartPicker } from "./LiquidPartPicker.js";
 
 export interface SettingsSectionPill {
@@ -60,14 +67,16 @@ export function SettingsPopover(props: SettingsPopoverProps) {
 
   if (!props.open) return null;
 
-  const defaultBpm = Math.max(40, Math.round(props.score?.default_bpm ?? 92));
-  const minBpm = Math.max(40, Math.round(defaultBpm * 0.55));
-  const maxBpm = Math.min(180, Math.round(defaultBpm * 1.35));
-  const currentBpm = Math.max(minBpm, Math.min(maxBpm, Math.round(defaultBpm * props.tempoScale)));
+  const defaultBpm = Math.max(1, Math.round(props.score?.default_bpm ?? 92));
+  const currentBpm = Math.round(effectiveMusicalBpm(defaultBpm, props.tempoScale));
   const isTempoModified = currentBpm !== defaultBpm;
+  const isCompoundMeter = scoreUnitsPerBeat(props.score) > 1;
+  const timeSignatureLabel = props.score
+    ? `${props.score.beats_per_measure}/${props.score.beat_unit}`
+    : undefined;
 
   const setBpm = (nextBpm: number) => {
-    const clamped = Math.max(minBpm, Math.min(maxBpm, Math.round(nextBpm)));
+    const clamped = Math.round(clampUserBpm(nextBpm));
     props.onChangeTempo(clamped / defaultBpm);
   };
 
@@ -126,11 +135,8 @@ export function SettingsPopover(props: SettingsPopoverProps) {
         <div class="setting-group">
           <div class="setting-label-row">
             <span class="setting-label">Metronome Tempo</span>
-            <div class="bpm-header-right">
-              <strong class="bpm-value-readout" data-testid="settings-bpm-value">
-                {currentBpm} BPM
-              </strong>
-              {isTempoModified && (
+            {isTempoModified && (
+              <div class="bpm-header-right">
                 <button
                   type="button"
                   class="bpm-reset-btn"
@@ -139,43 +145,16 @@ export function SettingsPopover(props: SettingsPopoverProps) {
                 >
                   Reset ({defaultBpm})
                 </button>
-              )}
-            </div>
+              </div>
+            )}
           </div>
-          <div class="bpm-slider-row">
-            <button
-              type="button"
-              class="bpm-nudge-btn"
-              aria-label="Decrease tempo by 2 BPM"
-              onClick={() => setBpm(currentBpm - 2)}
-            >
-              −
-            </button>
-            <input
-              type="range"
-              class="bpm-slider"
-              aria-label="Tempo in beats per minute"
-              data-testid="bpm-slider"
-              min={minBpm}
-              max={maxBpm}
-              step={1}
-              value={currentBpm}
-              onInput={(e) => setBpm(Number((e.target as HTMLInputElement).value))}
-            />
-            <button
-              type="button"
-              class="bpm-nudge-btn"
-              aria-label="Increase tempo by 2 BPM"
-              onClick={() => setBpm(currentBpm + 2)}
-            >
-              +
-            </button>
-          </div>
-          <div class="bpm-scale-ticks" aria-hidden="true">
-            <span>{minBpm}</span>
-            <span>Default · {defaultBpm}</span>
-            <span>{maxBpm}</span>
-          </div>
+          <BpmDial
+            bpm={currentBpm}
+            defaultBpm={defaultBpm}
+            isCompoundMeter={isCompoundMeter}
+            timeSignatureLabel={timeSignatureLabel}
+            onChangeBpm={setBpm}
+          />
         </div>
 
         {showVerses && (

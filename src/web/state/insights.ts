@@ -8,9 +8,11 @@ import {
 } from "../../shared/baml.js";
 import {
   CHORAL_POCKET_CENTS,
+  effectiveMusicalBpm,
   ONSET_GRACE_MS,
   octaveEquivalentCents,
   type ScaffoldMode,
+  scoreUnitsPerBeat,
 } from "../../shared/player-contracts.js";
 
 export type MasteryTier = 0 | 1 | 2 | 3 | 4;
@@ -367,10 +369,13 @@ export function computeLongestStreakSec(
   samples: readonly PitchSample[],
   defaultBpm: number,
   tempoScale: number,
+  unitsPerBeat = 1,
 ): number {
   if (samples.length === 0) return 0;
-  const effectiveBpm = Math.max(30, defaultBpm * Math.max(0.25, tempoScale));
-  const secPerBeat = 60 / effectiveBpm;
+  const effectiveUnitsPerMin =
+    effectiveMusicalBpm(defaultBpm, tempoScale) * Math.max(1, unitsPerBeat);
+  if (effectiveUnitsPerMin <= 0) return 0;
+  const secPerBeat = 60 / effectiveUnitsPerMin;
 
   let maxStreakSec = 0;
   let streakStartBeat: number | null = null;
@@ -643,7 +648,12 @@ export function computeRunInsights(input: ComputeRunInsightsInput): RunInsights 
   });
   const isTruePersonalBest =
     coverage.meetsCoverage && previousBestPct !== null && accuracyPct > previousBestPct;
-  const longestStreakSec = computeLongestStreakSec(samples, score.default_bpm, context.tempoScale);
+  const longestStreakSec = computeLongestStreakSec(
+    samples,
+    score.default_bpm,
+    context.tempoScale,
+    scoreUnitsPerBeat(score),
+  );
   const coachTip = computeCoachTip(samples, score, part, longestStreakSec);
   const nextStep = pickNextStep({
     accuracyPct,

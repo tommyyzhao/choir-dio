@@ -906,8 +906,13 @@ function renderPreviewHtml(): string {
       }
 
       const ctx = ensureAudio();
+      const unitsPerBeat =
+        score.beat_unit === 8 && score.beats_per_measure >= 6 && score.beats_per_measure % 3 === 0
+          ? 3
+          : 1;
       const bpm = (score.default_bpm || 90) * state.tempoScale;
-      const secPerBeat = 60 / bpm;
+      const secPerPulse = 60 / bpm;
+      const secPerBeat = secPerPulse / unitsPerBeat;
       const bounds = getBeatBounds(score);
       const startBeat = Math.max(bounds.start, Math.min(state.playBeat, Math.max(bounds.start, bounds.end - 0.25)));
       const countInBeats = state.countIn ? 2 : 0;
@@ -921,11 +926,11 @@ function renderPreviewHtml(): string {
 
       if (countInBeats > 0) {
         for (let i = 0; i < countInBeats; i += 1) {
-          scheduleClick(ctx, state.playOriginSec + i * secPerBeat, i === 0);
+          scheduleClick(ctx, state.playOriginSec + i * secPerPulse, i === 0);
         }
       }
 
-      const songAudioStartSec = state.playOriginSec + countInBeats * secPerBeat;
+      const songAudioStartSec = state.playOriginSec + countInBeats * secPerPulse;
 
       const pump = () => {
         if (!state.isPlaying) return;

@@ -21,6 +21,8 @@ import type {
 } from "../../shared/player-contracts.js";
 import {
   classifyPitchZone,
+  effectiveMusicalBpm,
+  effectiveScoreUnitsPerMin,
   hzToMidiFloat,
   midiToHz,
   midiToNoteName,
@@ -175,7 +177,8 @@ function findTargetNoteAtBeat(
   const notes = getPartNotes(score, part);
   for (const n of notes) {
     if (beat >= n.start_beat && beat < n.start_beat + n.duration_beat) {
-      const msSinceOnset = ((beat - n.start_beat) * 60000) / Math.max(30, score.default_bpm);
+      const unitsPerMin = Math.max(1, effectiveScoreUnitsPerMin(score, 1));
+      const msSinceOnset = ((beat - n.start_beat) * 60000) / unitsPerMin;
       return {
         midi: n.midi,
         phraseIndex: n.phrase_index,
@@ -321,7 +324,6 @@ export function StageView(props: StageViewProps) {
   const simulatedSamplesRef = useRef<PitchSample[]>([]);
   const scoreRef = useRef<SongScore | null>(score);
   const micManuallyDisabledRef = useRef(false);
-  const micGestureRetryNeededRef = useRef(false);
   const micAutoAttemptedRef = useRef(false);
 
   const snapScratchRef = useRef<PlaybackSnapshot>({
@@ -572,7 +574,6 @@ export function StageView(props: StageViewProps) {
           setSelectedMicDeviceId(overrideDeviceId ?? null);
         }
         micManuallyDisabledRef.current = false;
-        micGestureRetryNeededRef.current = false;
         setMicBlockedDismissed(false);
         setSilentMicActive(false);
         setSilentMicDismissed(false);
@@ -602,9 +603,7 @@ export function StageView(props: StageViewProps) {
         }
         setMicEnabled(false);
         setMicState(nextState);
-        if (!fromUserGesture) {
-          micGestureRetryNeededRef.current = true;
-        } else {
+        if (fromUserGesture) {
           console.warn("[choir-dio][mic] failed to start microphone:", err);
           showStatusToast(
             nextState === "blocked"
@@ -630,12 +629,15 @@ export function StageView(props: StageViewProps) {
       const part = liveRefs.current.myPart;
       const tracker = pitchTrackerRef.current;
       const rawTracked = tracker?.getRecordedSamples() ?? [];
-      const effectiveBpm = Math.max(30, currentScore.default_bpm * liveRefs.current.tempoScale);
+      const effectiveUnitsPerMin = effectiveScoreUnitsPerMin(
+        currentScore,
+        liveRefs.current.tempoScale,
+      );
       const recorded =
         overrideSamples ??
         (simulatedSamplesRef.current.length > 0
           ? simulatedSamplesRef.current
-          : alignRecordedSamplesForScoring(rawTracked, currentScore, part, effectiveBpm));
+          : alignRecordedSamplesForScoring(rawTracked, currentScore, part, effectiveUnitsPerMin));
 
       const useMic = forceMicOn || (liveRefs.current.micEnabled && recorded.length > 0);
       const phraseScores = useMic ? scoreSamplesLocally(recorded, currentScore.phrases) : [];
@@ -962,11 +964,28 @@ export function StageView(props: StageViewProps) {
     refreshAudioInputs,
   ]);
 
-  // Ask for microphone permission automatically by default on Rehearsal Stage mount.
+  // Silently attach the microphone on mount ONLY when permission is already explicitly granted
+  // (avoids triggering Safari/browser permission prompts on every page load or refresh).
   useEffect(() => {
     if (micAutoAttemptedRef.current || micManuallyDisabledRef.current) return;
     micAutoAttemptedRef.current = true;
-    void requestMicrophoneStart(false);
+    let cancelled = false;
+    void (async () => {
+      if (typeof navigator === "undefined" || !navigator.permissions?.query) return;
+      try {
+        const perm = await navigator.permissions.query({
+          name: "microphone" as PermissionName,
+        });
+        if (!cancelled && !micManuallyDisabledRef.current && perm.state === "granted") {
+          await requestMicrophoneStart(false);
+        }
+      } catch {
+        // Fail closed when Permissions API is unavailable or unsupported (e.g. older WebKit).
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
   }, [requestMicrophoneStart]);
 
   // Wake a suspended AudioContext on the first user gesture so live vocal tuning starts immediately.
@@ -1244,7 +1263,7 @@ export function StageView(props: StageViewProps) {
           loopSong: liveRefs.current.loopSong,
           timbre: liveRefs.current.timbre,
           tempoScale: liveRefs.current.tempoScale,
-          effectiveBpm: Math.round(baseBpm * liveRefs.current.tempoScale),
+          effectiveBpm: Math.round(effectiveMusicalBpm(baseBpm, liveRefs.current.tempoScale)),
           countInEnabled: liveRefs.current.countInEnabled,
           zoomMode: liveRefs.current.zoomMode,
           micEnabled: liveRefs.current.micEnabled,
@@ -1308,14 +1327,12 @@ export function StageView(props: StageViewProps) {
     if (snap.status === "stopped") {
       rendererRef.current?.resetGoldenPhrases();
     }
-    // Wake or request microphone synchronously inside the click gesture (required on Safari/desktop).
+    // Wake an already-active microphone AudioContext inside the click gesture without prompting.
     if (liveRefs.current.micEnabled) {
       void pitchTrackerRef.current?.ensureContextRunning();
-    } else if (!micManuallyDisabledRef.current && micGestureRetryNeededRef.current) {
-      void requestMicrophoneStart(true);
     }
     await engine.play();
-  }, [requestMicrophoneStart]);
+  }, []);
 
   const handlePlayPitch = async () => {
     const engine = audioEngineRef.current;
@@ -1326,8 +1343,6 @@ export function StageView(props: StageViewProps) {
     pitchCueTimerRef.current = setTimeout(() => setPitchCueActive(false), 1100);
     if (liveRefs.current.micEnabled) {
       void pitchTrackerRef.current?.ensureContextRunning();
-    } else if (!micManuallyDisabledRef.current && micGestureRetryNeededRef.current) {
-      void requestMicrophoneStart(true);
     }
     await engine.playStartingPitch(myPart, snap.beat);
   };
@@ -1589,8 +1604,8 @@ export function StageView(props: StageViewProps) {
   const blockedBannerVisible = micState === "blocked" && !micBlockedDismissed;
   const silentMicBannerVisible = micEnabled && silentMicActive && !silentMicDismissed;
   const myPartTokens = getPartColors(myPart, palette);
-  const baseBpm = Math.max(40, Math.round(score?.default_bpm ?? 92));
-  const effectiveBpm = Math.round(baseBpm * tempoScale);
+  const baseBpm = Math.max(1, Math.round(score?.default_bpm ?? 92));
+  const effectiveBpm = Math.round(effectiveMusicalBpm(baseBpm, tempoScale));
   const tempoModified = effectiveBpm !== baseBpm;
   const isPlayingOrCounting = status === "playing" || status === "counting-in";
 

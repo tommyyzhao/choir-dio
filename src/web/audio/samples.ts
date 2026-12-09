@@ -258,7 +258,7 @@ function scheduleSampledVoice(
   // Real Salamander C5 recordings already carry authentic acoustic hammer attack & string decay.
   // Keep attack razor-clean (2ms anti-click) and hold unity through noteEnd so we never double-decay
   // or create a gain jump at release; then apply a realistic felt-damper release tail.
-  const attackSec = timbre === "piano" ? 0.0025 : 0.055;
+  const attackSec = Math.min(timbre === "piano" ? 0.0025 : 0.055, durationSec * 0.45);
   const releaseSec = timbre === "piano" ? 0.22 : 0.2;
   const noteEnd = startTimeSec + durationSec;
   const stopSec = noteEnd + releaseSec + 0.035;
@@ -366,7 +366,7 @@ function scheduleHarmonicSynthVoice(opts: TriggerNoteOptions): void {
   }
 
   const peak = gain * TIMBRE_BASE_GAIN[timbre] * 0.42;
-  const attackSec = timbre === "piano" ? 0.006 : 0.07;
+  const attackSec = Math.min(timbre === "piano" ? 0.006 : 0.07, durationSec * 0.45);
   const releaseSec = timbre === "piano" ? 0.14 : 0.2;
   const noteEnd = startTimeSec + durationSec;
 

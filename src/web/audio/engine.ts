@@ -1,13 +1,17 @@
 import { type NoteEvent, PART_NAMES, type PartName, type SongScore } from "../../shared/baml.js";
-import type {
-  AccompanimentReference,
-  AudioEngine,
-  AudioEngineConfig,
-  LoopRange,
-  PlaybackSnapshot,
-  PlaybackTransportStatus,
-  StagePlaybackState,
-  TimbreId,
+import {
+  type AccompanimentReference,
+  type AudioEngine,
+  type AudioEngineConfig,
+  clampTempoScale,
+  effectiveMusicalBpm,
+  effectiveScoreUnitsPerMin,
+  type LoopRange,
+  type PlaybackSnapshot,
+  type PlaybackTransportStatus,
+  type StagePlaybackState,
+  scoreUnitsPerBeat,
+  type TimbreId,
 } from "../../shared/player-contracts.js";
 import {
   SampleBank,
@@ -97,11 +101,6 @@ function cloneConfig(config: AudioEngineConfig): AudioEngineConfig {
     loop: config.loop ? { ...config.loop } : null,
     loopSong: Boolean(config.loopSong),
   };
-}
-
-function clampTempoScale(tempoScale: number): number {
-  if (!Number.isFinite(tempoScale) || tempoScale <= 0) return 1;
-  return Math.max(0.25, Math.min(2.0, tempoScale));
 }
 
 export function computePartGain(part: PartName, config: AudioEngineConfig): number {
@@ -361,10 +360,12 @@ export function computeCountInCues(
   beatsPerMeasure: number,
   pickupBeats: number,
   countInBeats = COUNT_IN_BEATS,
+  unitsPerBeat = 1,
 ): CountInCueBeat[] {
+  const stepUnits = Math.max(1, unitsPerBeat);
   const cues: CountInCueBeat[] = [];
   for (let step = 0; step < countInBeats; step++) {
-    const beat = anchorBeat - (countInBeats - step);
+    const beat = anchorBeat - (countInBeats - step) * stepUnits;
     cues.push({
       beat,
       offsetFromStart: step,
@@ -471,8 +472,9 @@ export function computeAccompanimentAtBeat(
     return target;
   }
 
-  const effectiveBpm = score.default_bpm * clampTempoScale(config.tempoScale);
-  const msPerBeat = 60_000 / effectiveBpm;
+  const effectiveUnitsPerMin = effectiveScoreUnitsPerMin(score, config.tempoScale);
+  const msPerBeat =
+    effectiveUnitsPerMin > 0 ? 60_000 / effectiveUnitsPerMin : Number.POSITIVE_INFINITY;
   const rawLoop = config.loop;
   const loopStart =
     rawLoop &&
@@ -528,15 +530,23 @@ export function computeAccompanimentAtBeat(
         loopStart !== null && beat >= loopStart
           ? Math.max(active.effectiveOnsetBeat, loopStart)
           : active.effectiveOnsetBeat;
-      msSinceNoteOnset = Math.max(0, (beat - onsetBeat) * msPerBeat);
-      msUntilNoteEnd = Math.max(0, (active.effectiveEndBeat - beat) * msPerBeat);
+      msSinceNoteOnset = Number.isFinite(msPerBeat)
+        ? Math.max(0, (beat - onsetBeat) * msPerBeat)
+        : 0;
+      msUntilNoteEnd = Number.isFinite(msPerBeat)
+        ? Math.max(0, (active.effectiveEndBeat - beat) * msPerBeat)
+        : undefined;
 
       if (msSinceNoteOnset <= 110 && activeIdx > 0) {
         const prev = notes[activeIdx - 1];
         if (prev && active.startBeat - prev.endBeat <= 0.5 && prev.note.midi !== active.note.midi) {
           adjacentPartMidi = prev.note.midi;
         }
-      } else if (msUntilNoteEnd <= 110 && activeIdx + 1 < notes.length) {
+      } else if (
+        msUntilNoteEnd !== undefined &&
+        msUntilNoteEnd <= 110 &&
+        activeIdx + 1 < notes.length
+      ) {
         const next = notes[activeIdx + 1];
         if (next && next.startBeat - active.endBeat <= 0.5 && next.note.midi !== active.note.midi) {
           adjacentPartMidi = next.note.midi;
@@ -1082,6 +1092,7 @@ export class WebAudioEngine implements AudioEngine {
         this.stopActiveVoices();
         this.countInStartTimeSec = now;
         this.countInStartRemaining = snapshotBefore.countInBeatsRemaining;
+        this.scheduleCountInClicks(now, this.countInStartRemaining, this.countInTargetBeat);
       } else {
         const nextLoop = this.config.loop;
         const curVerse = snapshotBefore.verseNumber ?? this.pausedVerseNumber;
@@ -1456,15 +1467,22 @@ export class WebAudioEngine implements AudioEngine {
 
   /** Computes the exact score beat at an arbitrary AudioContext timestamp (for latency compensation). */
   beatAtContextTime(contextTimeSec: number): number {
-    const beatsPerSec = this.effectiveBpm() / 60;
+    const unitsPerBeat = this.unitsPerMusicalBeat();
+    const musicalBeatsPerSec = this.effectiveBpm() / 60;
+    const scoreUnitsPerSec = musicalBeatsPerSec * unitsPerBeat;
     const totalBeats = this.prepared?.score.total_beats ?? 0;
 
     if (this.status === "counting-in") {
-      const elapsedBeats = Math.max(0, (contextTimeSec - this.countInStartTimeSec) * beatsPerSec);
-      if (elapsedBeats < this.countInStartRemaining) {
-        return this.countInTargetBeat - (this.countInStartRemaining - elapsedBeats);
+      const elapsedMusical = Math.max(
+        0,
+        (contextTimeSec - this.countInStartTimeSec) * musicalBeatsPerSec,
+      );
+      if (elapsedMusical < this.countInStartRemaining) {
+        return (
+          this.countInTargetBeat - (this.countInStartRemaining - elapsedMusical) * unitsPerBeat
+        );
       }
-      const playElapsed = elapsedBeats - this.countInStartRemaining;
+      const playElapsed = (elapsedMusical - this.countInStartRemaining) * unitsPerBeat;
       if (this.config.loop || !this.prepared) {
         return mapPlayElapsedToScoreBeat(
           this.countInTargetBeat,
@@ -1487,7 +1505,7 @@ export class WebAudioEngine implements AudioEngine {
     }
 
     if (this.status === "playing") {
-      const playElapsed = Math.max(0, (contextTimeSec - this.playStartTimeSec) * beatsPerSec);
+      const playElapsed = Math.max(0, (contextTimeSec - this.playStartTimeSec) * scoreUnitsPerSec);
       if (this.config.loop || !this.prepared) {
         return mapPlayElapsedToScoreBeat(
           this.playStartBeat,
@@ -1516,21 +1534,23 @@ export class WebAudioEngine implements AudioEngine {
       contextTimeSec: 0,
     };
     const now = this.currentTime;
-    const beatsPerSec = this.effectiveBpm() / 60;
+    const unitsPerBeat = this.unitsPerMusicalBeat();
+    const musicalBeatsPerSec = this.effectiveBpm() / 60;
+    const scoreUnitsPerSec = musicalBeatsPerSec * unitsPerBeat;
     const totalBeats = this.prepared?.score.total_beats ?? 0;
 
     if (this.status === "counting-in") {
-      const elapsedBeats = Math.max(0, (now - this.countInStartTimeSec) * beatsPerSec);
-      if (elapsedBeats < this.countInStartRemaining) {
-        const remaining = this.countInStartRemaining - elapsedBeats;
+      const elapsedMusical = Math.max(0, (now - this.countInStartTimeSec) * musicalBeatsPerSec);
+      if (elapsedMusical < this.countInStartRemaining) {
+        const remaining = this.countInStartRemaining - elapsedMusical;
         target.status = "counting-in";
-        target.beat = this.countInTargetBeat - remaining;
+        target.beat = this.countInTargetBeat - remaining * unitsPerBeat;
         target.verseNumber = this.countInTargetVerse;
         target.countInBeatsRemaining = remaining;
         target.contextTimeSec = now;
         return target;
       }
-      const playElapsed = elapsedBeats - this.countInStartRemaining;
+      const playElapsed = (elapsedMusical - this.countInStartRemaining) * unitsPerBeat;
       target.status = "playing";
       if (this.config.loop || !this.prepared) {
         target.beat = mapPlayElapsedToScoreBeat(
@@ -1561,7 +1581,7 @@ export class WebAudioEngine implements AudioEngine {
     }
 
     if (this.status === "playing") {
-      const playElapsed = Math.max(0, (now - this.playStartTimeSec) * beatsPerSec);
+      const playElapsed = Math.max(0, (now - this.playStartTimeSec) * scoreUnitsPerSec);
       target.status = "playing";
       if (this.config.loop || !this.prepared) {
         target.beat = mapPlayElapsedToScoreBeat(
@@ -1698,7 +1718,11 @@ export class WebAudioEngine implements AudioEngine {
 
   private effectiveBpm(): number {
     const base = this.prepared?.score.default_bpm ?? 90;
-    return base * clampTempoScale(this.config.tempoScale);
+    return effectiveMusicalBpm(base, this.config.tempoScale);
+  }
+
+  private unitsPerMusicalBeat(): number {
+    return scoreUnitsPerBeat(this.prepared?.score);
   }
 
   private tryCreateAudioContextSync(): AudioContext | null {
@@ -1835,9 +1859,18 @@ export class WebAudioEngine implements AudioEngine {
     targetBeat: number,
   ): void {
     if (!this.audioCtx || !this.masterGain || !this.prepared) return;
+    const bpm = this.effectiveBpm();
+    if (bpm <= 0) return;
     const score = this.prepared.score;
-    const secPerBeat = 60 / this.effectiveBpm();
-    const cues = computeCountInCues(targetBeat, score.beats_per_measure, score.pickup_beats);
+    const secPerBeat = 60 / bpm;
+    const unitsPerBeat = this.unitsPerMusicalBeat();
+    const cues = computeCountInCues(
+      targetBeat,
+      score.beats_per_measure,
+      score.pickup_beats,
+      COUNT_IN_BEATS,
+      unitsPerBeat,
+    );
     const elapsedAlready = COUNT_IN_BEATS - remainingBeats;
     const cueDest = this.busInput ?? this.masterGain;
 
@@ -1897,11 +1930,17 @@ export class WebAudioEngine implements AudioEngine {
   private schedulerTick(): void {
     if (!this.audioCtx || !this.prepared || !this.partGains) return;
     const now = this.audioCtx.currentTime;
-    const beatsPerSec = this.effectiveBpm() / 60;
+    const bpm = this.effectiveBpm();
+    if (bpm <= 0) return;
+    const unitsPerBeat = this.unitsPerMusicalBeat();
+    const musicalBeatsPerSec = bpm / 60;
+    const secPerMusicalBeat = 1 / musicalBeatsPerSec;
+    const beatsPerSec = musicalBeatsPerSec * unitsPerBeat;
     const secPerBeat = 1 / beatsPerSec;
 
     if (this.status === "counting-in") {
-      const countInEndSec = this.countInStartTimeSec + this.countInStartRemaining * secPerBeat;
+      const countInEndSec =
+        this.countInStartTimeSec + this.countInStartRemaining * secPerMusicalBeat;
       if (now + LOOKAHEAD_SEC < countInEndSec) {
         return;
       }

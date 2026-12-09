@@ -12,6 +12,7 @@ import {
   type PracticeRunRecord,
   type UserProfile,
 } from "../shared/baml.js";
+import { MAX_TEMPO_SCALE, MIN_TEMPO_SCALE } from "../shared/player-contracts.js";
 import { HttpError, type WorkerEnv } from "./contracts.js";
 
 const SESSION_COOKIE_NAME = "choir_session";
@@ -548,7 +549,7 @@ export class ChoirAuth {
       const micEnabled = Boolean(run.mic_enabled);
       const tempoScale =
         typeof run.tempo_scale === "number" && Number.isFinite(run.tempo_scale)
-          ? Math.min(2.0, Math.max(0.25, run.tempo_scale))
+          ? Math.min(MAX_TEMPO_SCALE, Math.max(MIN_TEMPO_SCALE, run.tempo_scale))
           : 1.0;
       const phraseScores = Array.isArray(run.phrase_scores) ? run.phrase_scores : [];
       const accuracyPct = micEnabled

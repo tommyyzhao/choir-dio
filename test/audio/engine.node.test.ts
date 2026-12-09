@@ -573,6 +573,76 @@ describe("WebAudioEngine transport lifecycle", () => {
     expect(engine.getPlaybackSnapshot().verseNumber).toBe(1);
     expect(engine.getPlaybackSnapshot().beat).toBeCloseTo(4, 3);
 
+    // 0 BPM freezes playback in place without NaN/Infinity, then resumes smoothly when dialed up
+    engine.updateConfig({ tempoScale: 0 });
+    expect(engine.getPlaybackSnapshot().beat).toBeCloseTo(4, 3);
+    env.advanceTime(5);
+    vi.advanceTimersByTime(25);
+    expect(engine.getPlaybackSnapshot().status).toBe("playing");
+    expect(engine.getPlaybackSnapshot().beat).toBeCloseTo(4, 3);
+
+    // Dial up to 2000 BPM (high speed) and verify finite progression without throwing
+    engine.updateConfig({ tempoScale: 2000 / score.default_bpm });
+    env.advanceTime(0.12); // 2000 BPM = 33.333 beats/sec -> +4.0 beats -> beat 8
+    vi.advanceTimersByTime(25);
+    expect(engine.getPlaybackSnapshot().beat).toBeCloseTo(8, 2);
+
+    await engine.dispose();
+  });
+
+  it("plays 12/8 compound meter at dotted-quarter BPM (3 eighth-note score units per musical beat)", async () => {
+    vi.useFakeTimers();
+    const base = loadFixture("old-hundredth.json");
+    const compoundScore: SongScore = {
+      ...base,
+      slug: "mighty-lord-compound-test",
+      beats_per_measure: 12,
+      beat_unit: 8,
+      pickup_beats: 0,
+      default_bpm: 120,
+      total_beats: 24,
+      is_strophic: false,
+      verses: [{ verse_number: 1, syllables: [] }],
+      phrases: [{ index: 0, start_beat: 0, end_beat: 24, caption: "Test", section_name: "Verse" }],
+      parts: {
+        Soprano: [
+          { start_beat: 0, duration_beat: 6, midi: 62, articulated: true, phrase_index: 0 },
+          { start_beat: 6, duration_beat: 6, midi: 64, articulated: true, phrase_index: 0 },
+          { start_beat: 12, duration_beat: 12, midi: 66, articulated: true, phrase_index: 0 },
+        ],
+        Alto: [{ start_beat: 0, duration_beat: 24, midi: 57, articulated: true, phrase_index: 0 }],
+        Tenor: [{ start_beat: 0, duration_beat: 24, midi: 54, articulated: true, phrase_index: 0 }],
+        Bass: [{ start_beat: 0, duration_beat: 24, midi: 50, articulated: true, phrase_index: 0 }],
+      },
+    };
+
+    const env = createFakeAudioEnv();
+    const engine = new WebAudioEngine(
+      { countInEnabled: true, scaffoldMode: "lead" },
+      { createAudioContext: () => env.ctx, fetchFn: null, visibilityTarget: null },
+    );
+    await engine.loadScore(compoundScore);
+    await engine.play(0);
+
+    // 2 dotted-quarter count-in beats = 6 eighth-note score units at 120 BPM (0.5s per dotted-quarter)
+    const snap0 = engine.getPlaybackSnapshot();
+    expect(snap0.status).toBe("counting-in");
+    expect(snap0.countInBeatsRemaining).toBeCloseTo(2, 4);
+    expect(snap0.beat).toBeCloseTo(-6, 4);
+
+    // After 1.0s (2 dotted-quarter beats), count-in completes and beat is 0
+    env.advanceTime(1.0);
+    vi.advanceTimersByTime(25);
+    const snapStart = engine.getPlaybackSnapshot();
+    expect(snapStart.status).toBe("playing");
+    expect(snapStart.beat).toBeCloseTo(0, 3);
+
+    // After 2.0s at 120 dotted-quarter BPM (= 360 eighth-notes/min = 6 eighth-notes/sec),
+    // 1 full 12/8 measure (12 eighth-note score units) has elapsed!
+    env.advanceTime(2.0);
+    vi.advanceTimersByTime(25);
+    expect(engine.getPlaybackSnapshot().beat).toBeCloseTo(12, 3);
+
     await engine.dispose();
   });
 });

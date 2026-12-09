@@ -135,6 +135,29 @@ test.describe("choir-dio E2E rehearsal smoke", () => {
       }
     });
 
+    // Spy on getUserMedia with Safari-style "prompt" mic permission so we verify zero unsolicited prompts.
+    await page.addInitScript(() => {
+      const w = window as unknown as { __getUserMediaCalls?: number };
+      w.__getUserMediaCalls = 0;
+      const md = navigator.mediaDevices;
+      if (md && typeof md.getUserMedia === "function") {
+        const orig = md.getUserMedia.bind(md);
+        md.getUserMedia = (constraints) => {
+          w.__getUserMediaCalls = (w.__getUserMediaCalls ?? 0) + 1;
+          return orig(constraints);
+        };
+      }
+      if (navigator.permissions && typeof navigator.permissions.query === "function") {
+        const origQuery = navigator.permissions.query.bind(navigator.permissions);
+        navigator.permissions.query = (desc) => {
+          if (desc && (desc as { name?: string }).name === "microphone") {
+            return Promise.resolve({ state: "prompt" } as PermissionStatus);
+          }
+          return origQuery(desc);
+        };
+      }
+    });
+
     // 0. Verify system dark preference defaults to Canonical Dark (cathedral-glass) when unset
     await page.emulateMedia({ colorScheme: "dark" });
     await page.setViewportSize({ width: 390, height: 844 });
@@ -301,6 +324,11 @@ test.describe("choir-dio E2E rehearsal smoke", () => {
     await expect(page.getByTestId("verse-btn-1")).toHaveCount(0);
     await expect(page.getByTestId("theme-tone-toggle")).toBeVisible();
     await expect(page.getByTestId("bpm-display")).toContainText("BPM");
+    // Must never auto-request microphone on Stage mount when permission is "prompt" (Safari refresh behavior).
+    const micCallsOnMount = await page.evaluate(
+      () => (window as unknown as { __getUserMediaCalls?: number }).__getUserMediaCalls ?? 0,
+    );
+    expect(micCallsOnMount).toBe(0);
     await expect(page.getByTestId("view-mode-split")).toHaveAttribute("aria-pressed", "true");
     await expect(page.getByTestId("sheet-music-stage")).toBeVisible();
     await expect(
@@ -373,11 +401,43 @@ test.describe("choir-dio E2E rehearsal smoke", () => {
     expect(hookState?.myPart).toBe("Tenor");
     await popover.getByTestId("my-part-Soprano").click();
 
-    // Adjust BPM via metronome slider
-    const slider = popover.getByTestId("bpm-slider");
-    await expect(slider).toBeVisible();
-    await slider.fill("78");
-    await slider.dispatchEvent("input");
+    // Adjust BPM via infinite rotary metronome dial (0..2000 range + direct numeric entry)
+    const dial = popover.getByTestId("bpm-dial");
+    await expect(dial).toBeVisible();
+    await expect(dial).toHaveAttribute("aria-valuemin", "0");
+    await expect(dial).toHaveAttribute("aria-valuemax", "2000");
+
+    // Verify extreme bounds via keyboard (End -> 2000, Home -> 0)
+    await dial.focus();
+    await page.keyboard.press("End");
+    await expect(popover.getByTestId("settings-bpm-value")).toHaveText("2000 BPM");
+    await page.keyboard.press("Home");
+    await expect(popover.getByTestId("settings-bpm-value")).toHaveText("0 BPM");
+
+    // Verify circular rotary drag increments BPM smoothly from 0
+    const dialBox = await dial.boundingBox();
+    expect(dialBox).not.toBeNull();
+    if (dialBox) {
+      const cx = dialBox.x + dialBox.width / 2;
+      const cy = dialBox.y + dialBox.height / 2;
+      const r = dialBox.width * 0.36;
+      await page.mouse.move(cx, cy - r);
+      await page.mouse.down();
+      for (let deg = -90; deg <= 270; deg += 30) {
+        const rad = (deg * Math.PI) / 180;
+        await page.mouse.move(cx + Math.cos(rad) * r, cy + Math.sin(rad) * r);
+      }
+      await page.mouse.up();
+    }
+    const spunBpm = Number(await dial.getAttribute("aria-valuenow"));
+    expect(spunBpm).toBeGreaterThan(20);
+
+    // Tap center readout to enter exact 78 BPM
+    await popover.getByTestId("settings-bpm-value").click();
+    const bpmInput = popover.getByTestId("bpm-input");
+    await expect(bpmInput).toBeVisible();
+    await bpmInput.fill("78");
+    await bpmInput.press("Enter");
     await expect(popover.getByTestId("settings-bpm-value")).toHaveText("78 BPM");
 
     // Select Verse 2 in settings + verify strophic Section pills (Refrain) & Whole-Song Loop toggle
