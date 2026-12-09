@@ -181,10 +181,14 @@ test.describe("choir-dio E2E rehearsal smoke", () => {
     expect(pulseAria).toContain("Tenor");
     expect(pulseAria).toContain("Bass");
 
+    const githubLink = page.getByTestId("github-repo-link");
+    await expect(githubLink).toBeVisible();
+    await expect(githubLink).toHaveAttribute("href", "https://github.com/tommyyzhao/choir-dio");
+
     await pulseEl.click();
     const pulsePopover = page.getByTestId("community-pulse-popover");
     await expect(pulsePopover).toBeVisible();
-    await expect(pulsePopover).toContainText("Choir Practice Pulse");
+    await expect(pulsePopover).not.toContainText("Choir Practice Pulse");
     await expect(pulsePopover).toContainText("Soprano");
     await expect(pulsePopover).toContainText("Bass");
     await assertZeroHorizontalOverflow(page, "Home Pulse Popover (390px)");

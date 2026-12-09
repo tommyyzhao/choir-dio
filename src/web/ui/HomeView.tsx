@@ -15,7 +15,14 @@ import { LiquidPartPicker } from "./LiquidPartPicker.js";
 import { MedalBadge } from "./MedalBadge.js";
 import { RoseWindow } from "./RoseWindow.js";
 import { SheetMusicThumbnail } from "./SheetMusicView.js";
-import { IconMoon, IconSearch, IconSun, VoiceIcon } from "./VoiceIcons.js";
+import {
+  GITHUB_REPO_URL,
+  IconGitHub,
+  IconMoon,
+  IconSearch,
+  IconSun,
+  VoiceIcon,
+} from "./VoiceIcons.js";
 
 export interface HomeViewProps {
   session: ClientSession;
@@ -291,6 +298,18 @@ export function HomeView(props: HomeViewProps) {
         </div>
 
         <div class="home-header-actions">
+          <a
+            href={GITHUB_REPO_URL}
+            target="_blank"
+            rel="noopener noreferrer"
+            class="btn btn-liquid btn-icon-round github-repo-btn"
+            aria-label="View source on GitHub"
+            title="View source on GitHub"
+            data-testid="github-repo-link"
+          >
+            <IconGitHub size={18} />
+          </a>
+
           <button
             type="button"
             class="btn btn-liquid btn-icon-round theme-tone-btn"
@@ -404,10 +423,6 @@ export function HomeView(props: HomeViewProps) {
               onMouseEnter={handlePulseMouseEnter}
               onMouseLeave={handlePulseMouseLeave}
             >
-              <div class="pulse-popover-head">
-                <div class="pulse-popover-title">Choir Practice Pulse</div>
-              </div>
-
               <RoseWindow
                 pulse={pulse}
                 palette={palette}

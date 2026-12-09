@@ -45,8 +45,10 @@ import { type MicDeviceOption, SettingsPopover } from "./SettingsPopover.js";
 import { SheetMusicStage } from "./SheetMusicView.js";
 import { SongPickerModal } from "./SongPickerModal.js";
 import {
+  GITHUB_REPO_URL,
   IconBack,
   IconChevronDown,
+  IconGitHub,
   IconLoop,
   IconMetronome,
   IconMic,
@@ -1636,6 +1638,18 @@ export function StageView(props: StageViewProps) {
           <span class="song-picker-trigger-title">{currentSongTitle}</span>
           <IconChevronDown class="song-picker-trigger-chevron" size={16} />
         </button>
+
+        <a
+          href={GITHUB_REPO_URL}
+          target="_blank"
+          rel="noopener noreferrer"
+          class="btn btn-ghost btn-icon-round github-repo-btn"
+          aria-label="View source on GitHub"
+          title="View source on GitHub"
+          data-testid="github-repo-link"
+        >
+          <IconGitHub size={18} />
+        </a>
 
         <button
           type="button"

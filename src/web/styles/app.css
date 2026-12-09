@@ -643,6 +643,14 @@ a:focus-visible {
   color: var(--brass);
 }
 
+.github-repo-btn {
+  color: var(--ink-muted);
+}
+
+.github-repo-btn:hover {
+  color: var(--ink);
+}
+
 .brand-lockup {
   display: flex;
   align-items: center;
@@ -755,20 +763,6 @@ a:focus-visible {
     opacity: 1;
     transform: translateY(0) scale(1);
   }
-}
-
-.pulse-popover-head {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.pulse-popover-title {
-  font-family: var(--font-serif);
-  font-size: 15px;
-  font-weight: 700;
-  color: var(--ink);
-  line-height: 1.2;
 }
 
 .pulse-popover-row-mine {
