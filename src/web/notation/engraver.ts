@@ -555,7 +555,7 @@ export function engraveSheetMusic(score: SongScore, options: EngraveOptions): En
   const systems: EngravedSystem[] = [];
   let yCursor = mode === "thumbnail" ? 18 : 12;
   const systemSpacing = mode === "thumbnail" ? 10 : 12;
-  const lyricLineGap = 12;
+  const lyricLineGap = 13.5;
   const lastMeasureNum = visibleMeasures[visibleMeasures.length - 1]?.measureNumber ?? 0;
   const repeatEnd = Boolean(options.repeatEnd);
 

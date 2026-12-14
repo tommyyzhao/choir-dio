@@ -18,6 +18,8 @@ import {
   findAmenCodaStartBeat,
   mapPlayElapsedToScoreBeat,
   prepareScoreTimeline,
+  resolveArrangementPosition,
+  VERSE_GAP_BEATS,
   WebAudioEngine,
 } from "../../src/web/audio/engine.js";
 import { SampleBank } from "../../src/web/audio/samples.js";
@@ -388,26 +390,42 @@ describe("Pure score timing, gain matrix, loop seams, and accompaniment math", (
     expect(segments[1]?.endBeat).toBe(48);
     expect(segments[2]?.endBeat).toBe(48);
     expect(segments[3]?.endBeat).toBe(52);
-    expect(totalArrangementBeats).toBe(48 * 3 + 52);
+    expect(totalArrangementBeats).toBe(48 * 3 + 52 + 3 * VERSE_GAP_BEATS);
+    expect(segments[1]?.arrangementStart).toBe(48 + VERSE_GAP_BEATS);
 
     const prepared = prepareScoreTimeline(withAmen);
-    // Seam from end of Verse 1 (arrangement beat 47.5..48.5) wraps straight to Verse 2 beat 0, NEVER scheduling Amen beat 48
+    // Seam: end of Verse 1, silent gap, then Verse 2 beat 0 — NEVER scheduling Amen beat 48
+    const gapSlices = collectArrangementSlices({
+      prepared,
+      startArrangementBeat: 0,
+      windowStartUnwrapped: 48,
+      windowEndUnwrapped: 48 + VERSE_GAP_BEATS - 0.01,
+      loopSong: false,
+    });
+    expect(gapSlices).toHaveLength(0);
     const seamSlices = collectArrangementSlices({
       prepared,
       startArrangementBeat: 0,
       windowStartUnwrapped: 47.5,
-      windowEndUnwrapped: 48.5,
+      windowEndUnwrapped: 48.5 + VERSE_GAP_BEATS,
       loopSong: false,
     });
     expect(seamSlices.some((s) => s.scoreStartBeat >= 48)).toBe(false);
-    expect(seamSlices.some((s) => s.part === "Soprano" && s.scoreStartBeat === 0)).toBe(true);
+    const v2Head = seamSlices.find((s) => s.part === "Soprano" && s.scoreStartBeat === 0);
+    expect(v2Head?.unwrappedStartBeat).toBeCloseTo(48 + VERSE_GAP_BEATS);
+    // Verse 2 position holds at beat 0 during the gap
+    expect(resolveArrangementPosition(segments, totalArrangementBeats, 49, false)).toMatchObject({
+      beat: 0,
+      segmentIndex: 1,
+    });
 
-    // Final verse (arrangement beat 144 + 48 = 192..196) DOES schedule the Amen coda!
+    // Final verse DOES schedule the Amen coda!
+    const finalStart = segments[3]?.arrangementStart ?? 0;
     const finalAmenSlices = collectArrangementSlices({
       prepared,
       startArrangementBeat: 0,
-      windowStartUnwrapped: 191.9,
-      windowEndUnwrapped: 196,
+      windowStartUnwrapped: finalStart + 47.9,
+      windowEndUnwrapped: finalStart + 52,
       loopSong: false,
     });
     expect(finalAmenSlices.some((s) => s.part === "Soprano" && s.scoreStartBeat === 48)).toBe(true);
@@ -543,15 +561,15 @@ describe("WebAudioEngine transport lifecycle", () => {
     engine.updateConfig({ loop: null });
     expect(engine.getPlaybackSnapshot().beat).toBeCloseTo(2, 3);
     expect(engine.getPlaybackSnapshot().verseNumber).toBe(1);
-    env.advanceTime(30); // +48 beats -> Verse 2 beat ~2
+    env.advanceTime(30); // +48 beats -> inside verse gap, holding Verse 2 beat 0
     vi.advanceTimersByTime(25);
     expect(onEnd).not.toHaveBeenCalled();
     expect(engine.getPlaybackSnapshot().status).toBe("playing");
     expect(engine.getPlaybackSnapshot().verseNumber).toBe(2);
-    expect(engine.getPlaybackSnapshot().beat).toBeCloseTo(2, 3);
+    expect(engine.getPlaybackSnapshot().beat).toBeCloseTo(0, 3);
 
-    // Advance remaining 3 verses (+144 beats = 90s) -> reaches end of Verse 4 and fires onSongEnd
-    env.advanceTime(90);
+    // Advance remaining 3 verses + gaps (+148 beats = 92.5s) -> reaches end of Verse 4 and fires onSongEnd
+    env.advanceTime(93);
     vi.advanceTimersByTime(25);
     expect(onEnd).toHaveBeenCalledTimes(1);
     expect(engine.getPlaybackSnapshot().status).toBe("stopped");

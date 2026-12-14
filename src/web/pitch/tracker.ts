@@ -27,7 +27,6 @@ export interface PitchTrackerDiagnostics {
   deviceLabel: string | null;
   trackMuted: boolean | null;
   trackReadyState: MediaStreamTrackState | null;
-  usingRawAudio: boolean;
   usingAnalyserFallback: boolean;
   workletFramesReceived: number;
   framesReceived: number;
@@ -39,7 +38,8 @@ export interface PitchTrackerDiagnostics {
 export interface PitchTrackerStartOptions {
   allowSuspended?: boolean;
   deviceId?: string | null;
-  rawAudio?: boolean;
+  /** Internal: watchdog forcing a fresh capture stream. */
+  retry?: boolean;
 }
 
 export interface WorkletPitchTrackerDeps {
@@ -109,7 +109,6 @@ export class WorkletPitchTracker implements PitchTracker {
   private fallbackTimer: ReturnType<typeof setInterval> | null = null;
   private watchdogTimer: ReturnType<typeof setInterval> | null = null;
   private usingAnalyserFallback = false;
-  private usingRawAudio = false;
   private triedRawFallback = false;
   private selectedDeviceId: string | null = null;
   private activeDeviceId: string | null = null;
@@ -164,7 +163,6 @@ export class WorkletPitchTracker implements PitchTracker {
       deviceLabel: this.activeDeviceLabel,
       trackMuted: activeTrack ? Boolean(activeTrack.muted) : null,
       trackReadyState: activeTrack?.readyState ?? null,
-      usingRawAudio: this.usingRawAudio,
       usingAnalyserFallback: this.usingAnalyserFallback,
       workletFramesReceived: this.workletFramesReceived,
       framesReceived: this.totalFramesReceived,
@@ -208,10 +206,9 @@ export class WorkletPitchTracker implements PitchTracker {
   ): Promise<void> {
     const requestedDeviceId =
       options?.deviceId !== undefined ? options.deviceId : this.selectedDeviceId;
-    const requestedRaw = options?.rawAudio ?? true;
     const deviceChanged = requestedDeviceId !== this.selectedDeviceId;
 
-    if (this._isActive && !deviceChanged && requestedRaw === this.usingRawAudio) {
+    if (this._isActive && !deviceChanged && !options?.retry) {
       const targetCtx =
         this.ownsAudioContext && this.audioContext ? this.audioContext : audioContext;
       this.audioContext = targetCtx;
@@ -235,8 +232,7 @@ export class WorkletPitchTracker implements PitchTracker {
     const myGen = ++this.startGen;
     this.selectedDeviceId = requestedDeviceId ?? null;
     this.lastLoopbackStream = loopbackStream ?? null;
-    this.usingRawAudio = requestedRaw;
-    if (requestedRaw && options?.rawAudio === undefined) {
+    if (!options?.retry) {
       this.triedRawFallback = false;
     }
 
@@ -254,12 +250,13 @@ export class WorkletPitchTracker implements PitchTracker {
       : {};
     // Raw music capture prevents iOS/Android VoIP/VoiceProcessingIO from ducking speaker
     // accompaniment volume whenever the singer sings or speaks.
-    const audioConstraints: MediaTrackConstraints = {
-      echoCancellation: !requestedRaw,
+    // Never enable echoCancellation/AGC: voice processing ducks playback whenever the singer sings.
+    const rawConstraints: MediaTrackConstraints = {
+      echoCancellation: false,
       noiseSuppression: false,
-      autoGainControl: !requestedRaw,
-      ...deviceConstraint,
+      autoGainControl: false,
     };
+    const audioConstraints: MediaTrackConstraints = { ...rawConstraints, ...deviceConstraint };
 
     let stream: MediaStream;
     try {
@@ -267,7 +264,7 @@ export class WorkletPitchTracker implements PitchTracker {
     } catch (err) {
       const errName = err instanceof Error ? err.name : "";
       if (errName === "OverconstrainedError" || errName === "ConstraintNotSatisfiedError") {
-        stream = await requestMic({ audio: true });
+        stream = await requestMic({ audio: rawConstraints });
       } else {
         throw err;
       }
@@ -537,12 +534,12 @@ export class WorkletPitchTracker implements PitchTracker {
       // capture when paired with Web Audio playback. Automatically retry once with the alternate mode.
       if (this.runningElapsedMs >= 1500 && this.maxObservedPeak <= 1e-6 && !this.triedRawFallback) {
         this.triedRawFallback = true;
-        const nextRaw = !this.usingRawAudio;
         this.stopCaptureWatchdog();
+        // Retry once with a fresh (still raw) stream.
         void this.start(primaryCtx, this.lastLoopbackStream, {
           allowSuspended: true,
           deviceId: this.selectedDeviceId,
-          rawAudio: nextRaw,
+          retry: true,
         }).catch(() => undefined);
         return;
       }

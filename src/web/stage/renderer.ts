@@ -2564,8 +2564,8 @@ export class PitchRollRenderer {
       const text = verse.texts[i] ?? "";
       const isActive = allowActiveHighlight && beat >= shiftedStart && beat < shiftedEnd;
       ctx.font = isActive
-        ? "700 15px -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif"
-        : "500 14px -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif";
+        ? "700 17px -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif"
+        : "500 16px -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif";
 
       const rawX = nowX + (shiftedStart - beat) * pxPerBeat;
       const widthCache = isActive ? verse.activeWidths : verse.inactiveWidths;
@@ -2714,7 +2714,7 @@ export class PitchRollRenderer {
     const caption = prepared.phraseCaptions[activePhraseIndex];
     if (caption) {
       ctx.fillStyle = theme.ink;
-      ctx.font = "500 14px -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif";
+      ctx.font = "500 16px -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif";
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
       ctx.fillText(caption, width * 0.5, railY + LYRIC_RAIL_HEIGHT * 0.5, width - 24);

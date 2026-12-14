@@ -180,6 +180,9 @@ export function findAmenCodaStartBeat(score: SongScore): number {
   return score.total_beats;
 }
 
+/** Rest inserted before each verse after the first (positions hold at the next verse's beat 0). */
+export const VERSE_GAP_BEATS = 2;
+
 /**
  * Builds the contiguous playback segment arrangement across all verses of a song.
  * Strophic hymns automatically cycle verse 1..N, skipping any trailing Amen coda until verse N.
@@ -201,14 +204,16 @@ export function buildPlaySegments(score: SongScore): {
       const isLast = i === sortedVerses.length - 1;
       const endBeat = isLast ? score.total_beats : Math.max(0.5, amenCodaStartBeat);
       const len = Math.max(0.5, endBeat);
+      // Silent breather before verses 2..N so singers can find the new verse line.
+      const gap = i === 0 ? 0 : VERSE_GAP_BEATS;
       segments.push({
         startBeat: 0,
         endBeat,
         verseNumber: verse.verse_number,
-        arrangementStart: cursor,
-        arrangementEnd: cursor + len,
+        arrangementStart: cursor + gap,
+        arrangementEnd: cursor + gap + len,
       });
-      cursor += len;
+      cursor += gap + len;
     }
   } else {
     const firstVerse = score.verses[0]?.verse_number ?? 1;
@@ -805,6 +810,11 @@ export function collectArrangementSlices(params: {
       }
     }
 
+    if (wrappedArr < seg.arrangementStart - 1e-6) {
+      // Inside the inter-verse gap: emit nothing, jump to the verse head.
+      cursor = Math.min(windowEndUnwrapped, cursor + (seg.arrangementStart - wrappedArr));
+      continue;
+    }
     const offsetInSeg = Math.max(0, wrappedArr - seg.arrangementStart);
     const remainingInSeg = Math.max(0, seg.endBeat - seg.startBeat - offsetInSeg);
     if (remainingInSeg <= 1e-6) {

@@ -577,7 +577,7 @@ function renderSystemSvgContent(
             x={lyr.x}
             y={lyr.y}
             text-anchor={lyr.isVerseNumber ? "end" : "middle"}
-            font-size={lyr.isVerseNumber ? "9.5" : "10.8"}
+            font-size={lyr.isVerseNumber ? "10.5" : "12"}
             font-weight={lyr.isActiveVerse ? "700" : "400"}
             opacity={lyr.isActiveVerse ? "1" : "0.72"}
             fill={isCurrent ? myColors.main : lyr.isActiveVerse ? COLOR_INK : COLOR_HARMONY}
