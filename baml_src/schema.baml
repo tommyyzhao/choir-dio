@@ -100,6 +100,8 @@ class SongSummary {
     phrase_count: int,
     r2_key: string?,
     version: int,
+    /// Service-set labels this song was sung in, oldest first, joined with " · ".
+    services: string?,
 }
 
 /// One hymn/anthem entry inside a Sunday ServiceSet in liturgical order.

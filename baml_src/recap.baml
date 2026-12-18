@@ -278,6 +278,7 @@ function score_song_match(song: SongSummary, normalized_query: string, tokens: s
     let tune = (song.tune_name ?? "").to_lower_case();
     let composer = (song.composer ?? "").to_lower_case();
     let slug = song.slug.to_lower_case();
+    let services = (song.services ?? "").to_lower_case();
 
     let score = if (title == normalized_query) {
         100.0
@@ -290,7 +291,7 @@ function score_song_match(song: SongSummary, normalized_query: string, tokens: s
     };
 
     let weighted_fields: (string, float)[] =
-        [(title, 12.0), (tune, 8.0), (composer, 6.0), (slug, 4.0)];
+        [(title, 12.0), (tune, 8.0), (composer, 6.0), (slug, 4.0), (services, 6.0)];
 
     if (tune && tune.includes(normalized_query)) {
         score += 25.0;
@@ -300,6 +301,9 @@ function score_song_match(song: SongSummary, normalized_query: string, tokens: s
     }
     if (slug.includes(normalized_query)) {
         score += 15.0;
+    }
+    if (services && services.includes(normalized_query)) {
+        score += 20.0;
     }
 
     let all_tokens_hit = tokens.every((tok) -> {

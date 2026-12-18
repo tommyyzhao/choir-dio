@@ -97,6 +97,7 @@ export interface SongSummary {
   phrase_count: number;
   r2_key?: string | null;
   version: number;
+  services?: string | null;
 }
 
 export interface ServiceSetSong {

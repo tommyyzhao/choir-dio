@@ -169,7 +169,7 @@ export function HomeView(props: HomeViewProps) {
     const tokens = trimmed.toLowerCase().split(/\s+/).filter(Boolean);
     return initialArchiveSongs.filter((song) => {
       const hay =
-        `${song.title} ${song.tune_name ?? ""} ${song.composer ?? ""} ${song.slug}`.toLowerCase();
+        `${song.title} ${song.tune_name ?? ""} ${song.composer ?? ""} ${song.slug} ${song.services ?? ""}`.toLowerCase();
       return tokens.every((tok) => hay.includes(tok));
     });
   }, [serverMatch, initialArchiveSongs, query, sundaySlugSet]);
@@ -576,6 +576,14 @@ export function HomeView(props: HomeViewProps) {
                     >
                       <span class="song-title">{song.title}</span>
                       {subtitle && <span class="song-subtitle">{subtitle}</span>}
+                      {song.services && (
+                        <span
+                          class="song-subtitle"
+                          data-testid={`archive-song-services-${song.slug}`}
+                        >
+                          {song.services}
+                        </span>
+                      )}
                     </button>
                     {(medalTier >= 1 || best !== undefined) && (
                       <div class="song-card-badges">

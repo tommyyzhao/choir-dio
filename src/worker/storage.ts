@@ -57,6 +57,7 @@ interface SongRow {
   r2_key: string;
   version: number;
   updated_at?: string;
+  services?: string | null;
 }
 
 interface HomeSetRow {
@@ -131,6 +132,7 @@ function mapSongRowToSummary(row: SongRow): SongSummary {
     phrase_count: row.phrase_count,
     r2_key: row.r2_key,
     version: row.version,
+    ...(row.services ? { services: row.services } : {}),
   };
 }
 
@@ -526,37 +528,26 @@ export class ChoirRepository {
 
   async searchSongs(query: string): Promise<SongSearchResponse> {
     const trimmed = query.trim();
-    const ftsTokens = trimmed
-      .split(/\s+/)
-      .map((t) => t.trim())
-      .filter((t) => t.length >= 3);
-
-    const { results } =
-      ftsTokens.length > 0
-        ? await this.db
-            .prepare(`
-              SELECT
-                s.slug, s.title, s.tune_name, s.composer, s.key_tonic_pc, s.mode,
-                s.default_bpm, s.is_strophic, s.has_lyrics, s.lyrics_enabled,
-                s.verse_count, s.phrase_count, s.r2_key, s.version
-              FROM songs_fts f
-              JOIN songs s ON s.id = f.rowid
-              WHERE songs_fts MATCH ?1
-              LIMIT 200
-            `)
-            .bind(ftsTokens.map((t) => `"${t.replaceAll('"', '""')}"`).join(" OR "))
-            .all<SongRow>()
-        : await this.db
-            .prepare(`
-              SELECT
-                slug, title, tune_name, composer, key_tonic_pc, mode,
-                default_bpm, is_strophic, has_lyrics, lyrics_enabled,
-                verse_count, phrase_count, r2_key, version
-              FROM songs
-              ORDER BY title ASC
-              LIMIT 500
-            `)
-            .all<SongRow>();
+    // ponytail: BAML ranks the whole catalogue (<=500 songs) so service labels are searchable; add FTS prefilter back past ~2k songs.
+    const { results } = await this.db
+      .prepare(`
+        SELECT
+          s.slug, s.title, s.tune_name, s.composer, s.key_tonic_pc, s.mode,
+          s.default_bpm, s.is_strophic, s.has_lyrics, s.lyrics_enabled,
+          s.verse_count, s.phrase_count, s.r2_key, s.version,
+          (
+            SELECT GROUP_CONCAT(label, ' · ') FROM (
+              SELECT ss.label FROM service_set_songs x
+              JOIN service_sets ss ON ss.id = x.service_set_id
+              WHERE x.song_id = s.id
+              ORDER BY ss.service_date
+            )
+          ) AS services
+        FROM songs s
+        ORDER BY s.title ASC
+        LIMIT 500
+      `)
+      .all<SongRow>();
 
     const summaries = results.map(mapSongRowToSummary);
     const ranked = trimmed.length > 0 ? await this.baml.searchSongs(summaries, trimmed) : summaries;

@@ -714,8 +714,12 @@ testset "recap and home" {
                 phrase_count: 6,
                 r2_key: null,
                 version: 1,
+                services: "Trinity 17 / Michaelmas · Advent 3",
             },
         ];
+        let by_service = search_songs(songs, "trinity 17");
+        assert.equal(by_service.length(), 1);
+        assert.equal(by_service[0].slug, "o-come-o-come-emmanuel");
         let ranked = search_songs(songs, "veni");
         assert.equal(ranked.length(), 1);
         assert.equal(ranked[0].slug, "o-come-o-come-emmanuel");
