@@ -116,6 +116,8 @@ describe("PitchRollRenderer layered stage (strip + ink/labels + overlay)", () =>
     if (!a) throw new Error("no strip animation");
     const px = (s: string) => Number(/translate3d\((-?[\d.]+)px/.exec(s)?.[1]);
     const pxPerSec = ((px(a.from) - px(a.to)) / a.duration) * 1000;
+    // Inline base = start keyframe, so a before-phase frame never flashes a stale position.
+    expect(strip.canvas.style.transform).toBe(a.from);
     expect(pxPerSec).toBeCloseTo(bps * computePixelsPerBeat(390), 0);
 
     // Pause: animation cancelled, strip re-anchored at the beat with the labels baked in, and the

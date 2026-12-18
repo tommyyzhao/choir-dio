@@ -163,7 +163,7 @@ export interface StripElementLike extends CanvasElementLike {
   style: { transform: string; width: string; visibility?: string };
   animate?(
     keyframes: { transform: string }[],
-    options: { duration: number; easing: string; fill: "forwards" },
+    options: { duration: number; easing: string; fill: "both" },
   ): { startTime: unknown; cancel(): void };
 }
 
@@ -1024,12 +1024,18 @@ export class PitchRollRenderer {
       const pxPerSec = ((beat - sc.estBeat) / span) * pxPerBeat;
       const duration = (margin - shift) / pxPerSec;
       if (pxPerSec > 1 && duration > 0.05) {
+        // Base style = start keyframe and fill "both": the frame's timeline time can precede
+        // `startTime` (performance.now() runs ahead of the rAF frame time), and a before-phase frame
+        // must not flash the stale inline transform (measured: one-frame jumps of up to 34 px).
+        const from = `translate3d(${-shift}px,0,0)`;
+        strip.style.transform = from;
         sc.anim = strip.animate(
-          [
-            { transform: `translate3d(${-shift}px,0,0)` },
-            { transform: `translate3d(${-margin}px,0,0)` },
-          ],
-          { duration: duration * 1000, easing: "linear", fill: "forwards" },
+          [{ transform: from }, { transform: `translate3d(${-margin}px,0,0)` }],
+          {
+            duration: duration * 1000,
+            easing: "linear",
+            fill: "both",
+          },
         );
         sc.anim.startTime = nowSec * 1000;
         sc.shift0 = shift;
