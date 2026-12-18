@@ -44,6 +44,11 @@ const BaseAudioWorkletProcessor: WorkletGlobalConstructor =
         }
       };
 
+/** Hops per message: readings are posted in pairs to halve main-thread message tasks (~94 -> 47/s). */
+export const WORKLET_BATCH_HOPS = 2;
+/** Floats per reading in a posted batch: hz (NaN = none), confidence, rms, timestampSec. */
+export const WORKLET_READING_STRIDE = 4;
+
 export interface WorkletPitchMessage {
   hz: number | null;
   confidence: number;
@@ -58,12 +63,9 @@ export class YinWorkletProcessor extends BaseAudioWorkletProcessor {
   private readonly analysisBuffer: Float32Array;
   private readonly detector: YinDetector;
   private readonly scratchResult: YinDetectionResult = { hz: null, confidence: 0, rms: 0 };
-  private readonly messagePayload: WorkletPitchMessage = {
-    hz: null,
-    confidence: 0,
-    rms: 0,
-    timestampSec: 0,
-  };
+  // Each reading keeps its own audio timestamp, so batching adds no scoring/latency misalignment.
+  private readonly batch = new Float64Array(WORKLET_BATCH_HOPS * WORKLET_READING_STRIDE);
+  private batchCount = 0;
 
   private writeIndex = 0;
   private totalWritten = 0;
@@ -160,11 +162,15 @@ export class YinWorkletProcessor extends BaseAudioWorkletProcessor {
         typeof currentTime === "number" ? currentTime : this.totalWritten / Math.max(1, sr);
 
       const res = this.detector.detectInto(analysis, sr, this.scratchResult);
-      this.messagePayload.hz = res.hz;
-      this.messagePayload.confidence = res.confidence;
-      this.messagePayload.rms = res.rms;
-      this.messagePayload.timestampSec = nowSec;
-      this.port.postMessage(this.messagePayload);
+      const o = this.batchCount * WORKLET_READING_STRIDE;
+      this.batch[o] = res.hz ?? Number.NaN;
+      this.batch[o + 1] = res.confidence;
+      this.batch[o + 2] = res.rms;
+      this.batch[o + 3] = nowSec;
+      if (++this.batchCount === WORKLET_BATCH_HOPS) {
+        this.batchCount = 0;
+        this.port.postMessage(this.batch);
+      }
     }
 
     return true;

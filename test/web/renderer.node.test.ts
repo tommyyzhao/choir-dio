@@ -8,6 +8,7 @@ import {
   centsToGradientColor,
   computeDiatonicGrid,
   computeMeasureBarlines,
+  computePixelsPerBeat,
   computeVerticalRange,
   findMagneticSnapBeat,
   NOW_LINE_RATIO,
@@ -82,6 +83,15 @@ function createMockCanvas() {
     ctx,
     getCounts: () => ({ fillTexts, lineStrokes, fills, measureCalls }),
   };
+}
+
+// Private lyric-rail visibility check (verse 1, current score), exercised directly.
+function railShown(renderer: PitchRollRenderer): boolean {
+  const r = renderer as unknown as {
+    prepared: { score: SongScore };
+    hasVisibleLyricRail(s: SongScore, v: number): boolean;
+  };
+  return r.hasVisibleLyricRail(r.prepared.score, 1);
 }
 
 describe("PitchRollRenderer math & rendering", () => {
@@ -164,9 +174,7 @@ describe("PitchRollRenderer math & rendering", () => {
     expect(canvas.height).toBe(1120);
 
     renderer.setScore(emmanuel);
-    const metrics = renderer.getMetrics("Tenor", "my-part", 1);
-    expect(metrics.nowX).toBeCloseTo(390 * NOW_LINE_RATIO, 5);
-    expect(metrics.hasLyricRail).toBe(true);
+    expect(railShown(renderer)).toBe(true);
 
     // Push voiced, drift, off-pitch, and uncertain breath frames
     for (let i = 0; i < 6; i++) {
@@ -240,7 +248,7 @@ describe("PitchRollRenderer math & rendering", () => {
     expect(renderer.getTraceCount()).toBe(1);
 
     // Drag-scrub right->left advances and magnetically snaps to phrase 1 (beat 12)
-    const pxPerBeat = metrics.pixelsPerBeat;
+    const pxPerBeat = computePixelsPerBeat(390);
     renderer.handlePointerDown(200, 1, 10);
     renderer.handlePointerMove(200 - 1.9 * pxPerBeat, 1);
     const snapped = renderer.handlePointerUp(200 - 1.9 * pxPerBeat, 1);
@@ -260,11 +268,11 @@ describe("PitchRollRenderer math & rendering", () => {
       countInBeatsRemaining: 1.5,
       isPlaying: false,
     });
-    expect(renderer.getMetrics("Alto", "full-satb", 1).hasLyricRail).toBe(true);
+    expect(railShown(renderer)).toBe(true);
 
     const suppressed: SongScore = { ...tallis, lyrics_enabled: false };
     renderer.setScore(suppressed);
-    expect(renderer.getMetrics("Alto", "my-part", 1).hasLyricRail).toBe(false);
+    expect(railShown(renderer)).toBe(false);
   });
 
   it("omits non-final Amen bar, loops upcoming next-verse lyrics/notes seamlessly, removes tuning text, and stabilizes marker", () => {
@@ -421,12 +429,11 @@ describe("PitchRollRenderer math & rendering", () => {
 
     // Compact mobile landscape split height (<165px) auto-hides the lyric rail to maximize pitch height
     renderer.resize(390, 140, 2);
-    expect(renderer.getMetrics("Soprano", "my-part", 1).hasLyricRail).toBe(false);
+    expect(railShown(renderer)).toBe(false);
     renderer.resize(390, 520, 2);
 
     // Tap-to-seek on canvas (no drag, localX passed) jumps cleanly to tapped beat
-    const metrics = renderer.getMetrics("Soprano", "my-part", 1);
-    const tapX = metrics.nowX + 4 * metrics.pixelsPerBeat;
+    const tapX = 390 * NOW_LINE_RATIO + 4 * computePixelsPerBeat(390);
     renderer.handlePointerDown(200, 7, 8);
     const tapped = renderer.handlePointerUp(200, 7, tapX);
     expect(tapped).toBe(12);

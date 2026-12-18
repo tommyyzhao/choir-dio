@@ -260,9 +260,20 @@ describe("YinWorkletProcessor and WorkletPitchTracker", () => {
     const processor = new YinWorkletProcessor({
       processorOptions: { windowSamples: 2048, hopSize: 512 },
     });
-    const messages: Array<{ hz: number | null; confidence: number; rms: number }> = [];
-    processor.port.postMessage = (msg: { hz: number | null; confidence: number; rms: number }) => {
-      messages.push({ hz: msg.hz, confidence: msg.confidence, rms: msg.rms });
+    const messages: Array<{ hz: number | null; confidence: number; rms: number; ts: number }> = [];
+    let posts = 0;
+    // Batched: [hz|NaN, confidence, rms, timestampSec] * WORKLET_BATCH_HOPS per post.
+    processor.port.postMessage = (msg: Float64Array) => {
+      posts += 1;
+      for (let i = 0; i < msg.length; i += 4) {
+        const hz = msg[i] as number;
+        messages.push({
+          hz: Number.isNaN(hz) ? null : hz,
+          confidence: msg[i + 1] as number,
+          rms: msg[i + 2] as number,
+          ts: msg[i + 3] as number,
+        });
+      }
     };
 
     const signal = makeVocalSignal({
@@ -278,6 +289,10 @@ describe("YinWorkletProcessor and WorkletPitchTracker", () => {
     }
 
     expect(messages.length).toBeGreaterThanOrEqual(4);
+    expect(posts).toBe(messages.length / 2);
+    for (let i = 1; i < messages.length; i++) {
+      expect(messages[i]?.ts).toBeGreaterThan(messages[i - 1]?.ts ?? 0); // per-reading timestamps
+    }
     for (const msg of messages) {
       expect(msg.hz).not.toBeNull();
       expect(Math.abs(centsBetween(msg.hz ?? 0, 440))).toBeLessThan(5);
@@ -512,8 +527,11 @@ describe("YinWorkletProcessor and WorkletPitchTracker", () => {
       processorOptions: { windowSamples: 2048, hopSize: 512 },
     });
     const messages: Array<{ hz: number | null; rms: number }> = [];
-    processor.port.postMessage = (msg: { hz: number | null; rms: number }) => {
-      messages.push({ hz: msg.hz, rms: msg.rms });
+    processor.port.postMessage = (msg: Float64Array) => {
+      for (let i = 0; i < msg.length; i += 4) {
+        const hz = msg[i] as number;
+        messages.push({ hz: Number.isNaN(hz) ? null : hz, rms: msg[i + 2] as number });
+      }
     };
 
     const silenceCh0 = new Float32Array(128);

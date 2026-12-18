@@ -10,7 +10,8 @@ import {
   type PitchRollRenderState,
 } from "../../src/web/stage/renderer.js";
 
-// Counts draw passes (each render pass starts with setTransform) on a no-op 2D context.
+// Counts draw passes on a no-op 2D context: a stage pass starts with the full background fill,
+// a layer pass (overlay, ink, strip-less fixed layer) with clearRect.
 function mockCanvas() {
   const c = { passes: 0 };
   const noop = () => {};
@@ -18,13 +19,17 @@ function mockCanvas() {
     { measureText: (t: string) => ({ width: t.length * 7 }) } as Record<string, unknown>,
     {
       get: (target, key) =>
-        key === "setTransform"
+        key === "clearRect"
           ? () => {
               c.passes += 1;
             }
-          : key in target
-            ? target[key as string]
-            : noop,
+          : key === "fillRect"
+            ? (x: number, y: number, w: number, h: number) => {
+                if (x === 0 && y === 0 && w >= 100 && h >= 100) c.passes += 1;
+              }
+            : key in target
+              ? target[key as string]
+              : noop,
       set: (target, key, value) => {
         target[key as string] = value;
         return true;

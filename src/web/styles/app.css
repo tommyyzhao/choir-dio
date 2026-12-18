@@ -1682,6 +1682,7 @@ a:focus-visible {
 }
 
 .stage-canvas {
+  position: relative;
   display: block;
   width: 100%;
   height: 100%;
@@ -1689,11 +1690,18 @@ a:focus-visible {
   cursor: grab;
 }
 
-.stage-canvas-overlay {
+.stage-canvas-overlay,
+.stage-canvas-strip {
   position: absolute;
   top: 0;
+  left: 0;
   height: 100%;
   pointer-events: none;
+}
+
+/* Score timeline drawn once, scrolled on the compositor (width set by the renderer). */
+.stage-canvas-strip {
+  will-change: transform;
 }
 
 .stage-canvas:active {

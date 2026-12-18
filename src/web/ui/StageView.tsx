@@ -328,6 +328,8 @@ export function StageView(props: StageViewProps) {
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const overlayRef = useRef<HTMLCanvasElement | null>(null);
+  const stripRef = useRef<HTMLCanvasElement | null>(null);
+  const inkRef = useRef<HTMLCanvasElement | null>(null);
   const wakeTickRef = useRef<() => void>(() => {});
   const canvasWrapRef = useRef<HTMLDivElement | null>(null);
   const rendererRef = useRef<PitchRollRenderer | null>(null);
@@ -744,7 +746,9 @@ export function StageView(props: StageViewProps) {
     audioEngineRef.current = engine;
     pitchTrackerRef.current = tracker;
 
-    const canvas = canvasRef.current;
+    // Layered stage: the renderer's main canvas is the ink/labels layer; the pointer canvas on top
+    // only takes input (no 2D context, so no extra compositor layer).
+    const canvas = inkRef.current;
     if (canvas) {
       const renderer = new PitchRollRenderer(canvas, {
         onSeek: (snappedBeat) => {
@@ -762,6 +766,7 @@ export function StageView(props: StageViewProps) {
         },
       });
       if (overlayRef.current) renderer.setOverlay(overlayRef.current);
+      if (overlayRef.current) renderer.setStrip(stripRef.current);
       rendererRef.current = renderer;
     }
 
@@ -1902,10 +1907,20 @@ export function StageView(props: StageViewProps) {
             ref={canvasWrapRef}
             class={`stage-canvas-wrap ${viewMode === "sheet" ? "stage-pane-hidden" : ""}`}
           >
+            {/* Layers: scrolling score strip < ink + labels < Now line + orb < input surface. */}
+            <canvas ref={stripRef} class="stage-canvas-strip" data-testid="pitch-roll-canvas" />
+            <canvas ref={inkRef} class="stage-canvas-overlay" style={{ width: "100%" }} />
+            <canvas
+              ref={overlayRef}
+              class="stage-canvas-overlay"
+              style={{
+                left: `calc(${NOW_LINE_RATIO * 100}% - ${OVERLAY_HALF_WIDTH}px)`,
+                width: `${OVERLAY_HALF_WIDTH * 2}px`,
+              }}
+            />
             <canvas
               ref={canvasRef}
               class="stage-canvas"
-              data-testid="pitch-roll-canvas"
               aria-label="Pitch guide rehearsal stage"
               onPointerDown={(e) => {
                 const target = e.currentTarget;
@@ -1932,14 +1947,6 @@ export function StageView(props: StageViewProps) {
               onPointerCancel={(e) => {
                 rendererRef.current?.handlePointerCancel(e.pointerId);
                 wakeTickRef.current();
-              }}
-            />
-            <canvas
-              ref={overlayRef}
-              class="stage-canvas-overlay"
-              style={{
-                left: `calc(${NOW_LINE_RATIO * 100}% - ${OVERLAY_HALF_WIDTH}px)`,
-                width: `${OVERLAY_HALF_WIDTH * 2}px`,
               }}
             />
 

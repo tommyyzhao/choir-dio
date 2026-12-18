@@ -32,6 +32,7 @@ const MIN_FULL_SATB_SPAN_SEMITONES = 16;
 const DEFAULT_SNAP_THRESHOLD_BEATS = 0.45;
 const DRAG_ACTIVATION_PX = 4;
 const RMS_VISIBLE = 0.0015;
+const LEAD_IN_BEATS = 0.35;
 /** Half-width (CSS px) of the Now-line overlay; covers orb halo (<=29px) + now-line pulse. */
 export const OVERLAY_HALF_WIDTH = 40;
 
@@ -114,18 +115,6 @@ export interface PitchRollRenderState {
   reducedMotion?: boolean;
 }
 
-export interface PitchRollMetrics {
-  width: number;
-  height: number;
-  nowX: number;
-  pixelsPerBeat: number;
-  stageTop: number;
-  stageBottom: number;
-  hasLyricRail: boolean;
-  minMidi: number;
-  maxMidi: number;
-}
-
 export interface PitchRollRendererOptions {
   onSeek?: (beat: number) => void;
   onScrubStateChange?: (isScrubbing: boolean, previewBeat: number | null) => void;
@@ -167,6 +156,27 @@ export interface CanvasElementLike {
   width: number;
   height: number;
   getContext(contextId: "2d"): Canvas2DContextLike | null;
+}
+
+/** Wide strip canvas scrolled by a transform animation (layered mode). */
+export interface StripElementLike extends CanvasElementLike {
+  style: { transform: string; width: string; visibility?: string };
+  animate?(
+    keyframes: { transform: string }[],
+    options: { duration: number; easing: string; fill: "forwards" },
+  ): { startTime: unknown; cancel(): void };
+}
+
+/** Steady playback scroll of the strip, run by the compositor (Web Animations). */
+interface StripScroll {
+  anim: { startTime: unknown; cancel(): void } | null;
+  /** Shift (CSS px) at t0 and its rate (px/s); valid while the strip has room. */
+  shift0: number;
+  t0: number;
+  pxPerSec: number;
+  /** Tempo estimate: beat/time at the start of steady playback. */
+  estBeat: number;
+  estTime: number;
 }
 
 interface PreparedVerse {
@@ -700,6 +710,35 @@ export class PitchRollRenderer {
   private geoStageTop = TOP_MARKER_BAND;
   private geoStageBottom = 450;
 
+  // Layered mode (setStrip): the score timeline is drawn into a wide strip canvas only when its
+  // content changes (re-anchor, active note/syllable, zoom, theme) and scrolled by a compositor
+  // animation in between; trace, hits, motes and fixed labels on the main canvas; Now line + orb on
+  // the overlay. Each repaints only while it changes.
+  private strip: StripElementLike | null = null;
+  private fixedCountIn = 0;
+  private fixedCaption: string | null = null;
+  private stripCtx: Canvas2DContextLike | null = null;
+  private stripW = 0;
+  private stripAnchor = 0;
+  private stripShiftPx = Number.NaN;
+  private readonly scroll: StripScroll = {
+    anim: null,
+    shift0: 0,
+    t0: 0,
+    pxPerSec: 0,
+    estBeat: Number.NaN,
+    estTime: 0,
+  };
+  private screenDpr = 1;
+  private activeBeat = 0;
+  private inkDirty = false;
+  private inkShown = false;
+  private lastHitBeat = Number.NEGATIVE_INFINITY;
+  /** Beat of the newest voiced trace point (silent frames add no visible ink). */
+  private lastVoicedBeat = Number.NEGATIVE_INFINITY;
+  private overlayBeat = Number.NaN;
+  private readonly fixedSig: unknown[] = [];
+
   // Pre-allocated width caches for zero-GC pure note-name label rendering
   private readonly noteLabelWidths = new Float32Array(128);
   private readonly measureLabelWidths = new Float32Array(512);
@@ -724,7 +763,9 @@ export class PitchRollRenderer {
 
   /** True while a redraw is pending or an animation is in flight (callers keep the frame loop hot). */
   wantsFrame(): boolean {
-    return this.dirty || this.liveDirty || this.baseAnimating || this.liveAnimating;
+    return (
+      this.dirty || this.liveDirty || this.inkDirty || this.baseAnimating || this.liveAnimating
+    );
   }
 
   /** Attach the narrow Now-line overlay canvas (or null to draw the live orb on the stage). */
@@ -735,18 +776,41 @@ export class PitchRollRenderer {
     this.dirty = true;
   }
 
+  /**
+   * Layered mode (needs the overlay): `strip` = wide scrolling score canvas; the main canvas then
+   * holds trace, hit fills, motes and the fixed labels (each extra canvas layer costs main-thread
+   * commit time on every frame, so labels and ink share one); the overlay the Now line and orb.
+   */
+  setStrip(strip: StripElementLike | null): void {
+    this.strip = strip;
+    this.stripCtx = strip?.getContext("2d") ?? null;
+    this.sizeStrip();
+    this.dirty = true;
+  }
+
   private sizeOverlay(): void {
     if (!this.overlayCanvas) return;
     this.overlayCanvas.width = Math.round(OVERLAY_HALF_WIDTH * 2 * this.dpr);
     this.overlayCanvas.height = Math.round(this.height * this.dpr);
   }
 
+  private sizeStrip(): void {
+    if (!this.strip) return;
+    // ponytail: ~1/3 screen (120-320 px) of scroll room. Note/syllable changes redraw the strip a few
+    // times a second anyway, and every committed frame costs more the wider the strip layer is.
+    this.stripW = this.width + Math.max(120, Math.min(320, Math.round(this.width / 3)));
+    this.strip.width = Math.round(this.stripW * this.dpr);
+    this.strip.height = Math.round(this.height * this.dpr);
+    this.strip.style.width = `${this.stripW}px`;
+    this.stopScroll();
+  }
+
   /** Records the drawn render-state signature; true when any field differs from the last frame. */
-  private syncSignature(state: PitchRollRenderState): boolean {
+  private syncSignature(state: PitchRollRenderState, layered = false): boolean {
     const loop = state.loop;
     // Bitwise | (not ||) so every slot is updated, allocation-free.
     return (
-      (this.sigSet(0, this.isDragging ? this.scrubPreviewBeat : state.currentBeat) |
+      (this.sigSet(0, layered ? 0 : this.isDragging ? this.scrubPreviewBeat : state.currentBeat) |
         this.sigSet(1, state.myPart) |
         this.sigSet(2, state.zoomMode) |
         this.sigSet(3, state.audibleParts) |
@@ -766,10 +830,386 @@ export class PitchRollRenderer {
     );
   }
 
-  private sigSet(i: number, v: unknown): number {
-    if (i < this.lastSig.length && Object.is(this.lastSig[i], v)) return 0;
-    this.lastSig[i] = v;
+  private sigSet(i: number, v: unknown, sig: unknown[] = this.lastSig): number {
+    if (i < sig.length && Object.is(sig[i], v)) return 0;
+    sig[i] = v;
     return 1;
+  }
+
+  /** Key of the my-part notes drawn as current / lead-in at `beat` (strip redraws when it changes). */
+  private noteStateKey(myPart: PartName, beat: number): number {
+    const prepared = this.prepared;
+    if (!prepared) return 0;
+    const notes = getPartNotes(prepared.score, myPart);
+    const cycleMax = this.lastVerseEndBeat;
+    let current = 0;
+    let lead = 0;
+    for (let i = 0; i < notes.length; i++) {
+      const note = notes[i];
+      if (!note || note.start_beat >= cycleMax - 1e-4) continue;
+      if (note.start_beat > beat + LEAD_IN_BEATS) break;
+      const end = Math.min(cycleMax, note.start_beat + note.duration_beat);
+      if (end - note.start_beat <= 1e-4) continue;
+      // Sum: both notes count as current on a shared boundary beat.
+      if (beat >= note.start_beat && beat <= end) current += i + 1;
+      else if (note.start_beat > beat) lead = i + 1;
+    }
+    return current + lead * 1e5;
+  }
+
+  /** Key of the active syllable and how many have started (they turn muted) at `beat`. */
+  private syllableStateKey(activeVerseNumber: number, beat: number): number {
+    const prepared = this.prepared;
+    const verse = prepared ? (prepared.verses.get(activeVerseNumber) ?? prepared.firstVerse) : null;
+    if (!verse) return 0;
+    const cycleMax = this.lastVerseEndBeat;
+    let started = 0;
+    let active = 0;
+    for (let i = 0; i < verse.texts.length; i++) {
+      const sb = verse.startBeats[i] ?? 0;
+      if (sb >= cycleMax - 1e-4) continue;
+      if (sb > beat) break;
+      if (sb < beat) started += 1;
+      if (beat < Math.min(cycleMax, verse.endBeats[i] ?? sb + 1)) active = i + 1;
+    }
+    return started * 1e4 + active;
+  }
+
+  private hasLiveMotes(): boolean {
+    for (let m = 0; m < PitchRollRenderer.MOTE_CAPACITY; m++) {
+      if ((this.moteAge[m] ?? -1) >= 0) return true;
+    }
+    return false;
+  }
+
+  /**
+   * Layered frame: redraw the strip only when its content changes, otherwise just move it (compositor
+   * animation); redraw the ink layer only while ink is visible and moving, the orb only while live.
+   */
+  private renderLayered(
+    state: PitchRollRenderState,
+    sctx: Canvas2DContextLike,
+    octx: Canvas2DContextLike,
+    nowTimeSec: number,
+    dt: number,
+    reducedMotion: boolean,
+  ): void {
+    const beat = this.isDragging ? this.scrubPreviewBeat : state.currentBeat;
+    this.lastRenderedBeat = beat;
+    this.activeBeat = beat;
+    this.lastMyPart = state.myPart;
+    this.lastInPocketStreakSec = state.inPocketStreakSec ?? 0;
+    const pxPerBeat = computePixelsPerBeat(this.width);
+
+    const prevMin = this.currentMinMidi;
+    const prevMax = this.currentMaxMidi;
+    if (this.prepared) {
+      this.updateVerticalZoom(this.prepared, state.myPart, state.zoomMode, state.isPlaying);
+    }
+    const zoomMoved = prevMin !== this.currentMinMidi || prevMax !== this.currentMaxMidi;
+    const labelsInStrip = !state.isPlaying && !this.isDragging;
+    const sigChanged =
+      (Number(this.syncSignature(state, true)) |
+        this.sigSet(16, this.noteStateKey(state.myPart, beat)) |
+        this.sigSet(17, this.syllableStateKey(state.activeVerseNumber, beat)) |
+        this.sigSet(18, labelsInStrip)) !==
+      0;
+    const margin = this.stripW - this.width;
+    let shift = (beat - this.stripAnchor) * pxPerBeat;
+    const drawStrip =
+      this.dirty ||
+      sigChanged ||
+      zoomMoved ||
+      !(shift >= 0 && shift <= margin) ||
+      (labelsInStrip && shift !== 0);
+    if (drawStrip) {
+      this.dirty = false;
+      // Scrubbing can go either way: leave room on both sides.
+      this.stripAnchor = this.isDragging ? beat - (margin * 0.5) / pxPerBeat : beat;
+      shift = (beat - this.stripAnchor) * pxPerBeat;
+      this.renderBase(sctx, this.stripW, this.stripAnchor, state);
+      if (labelsInStrip) {
+        this.fixedLabels(state);
+        sctx.save();
+        sctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+        this.drawFixed(sctx, state.canvasTheme ?? LIGHT_STAGE_CANVAS_THEME);
+        sctx.restore();
+      }
+    }
+    if (drawStrip) this.stopScroll();
+    const shiftPx = this.scrollStrip(
+      shift,
+      beat,
+      nowTimeSec,
+      state.isPlaying && !this.isDragging,
+      pxPerBeat,
+      margin,
+    );
+    const displayBeat = this.stripAnchor + shiftPx / pxPerBeat;
+    const fixed = this.syncFixed(state);
+
+    const live = this.liveDirty || this.liveAnimating;
+    const leftBeat = displayBeat - (this.width * NOW_LINE_RATIO) / pxPerBeat;
+    const motes = !reducedMotion && this.hasLiveMotes();
+    const inkVisible =
+      // + gap: the break dot after the last voiced point
+      this.lastVoicedBeat + MAX_TRACE_GAP_BEATS >= leftBeat - 0.5 ||
+      this.lastHitBeat >= leftBeat ||
+      motes;
+    // Paused and not scrubbing, the labels live in the (static) strip and an inkless main layer is
+    // hidden: one canvas layer fewer on every committed frame (e.g. a voice heard while paused).
+    const mainVisible = !labelsInStrip || inkVisible || this.inkShown;
+    const main = (this.canvas as { style?: { visibility: string } }).style;
+    if (main && main.visibility !== (mainVisible ? "" : "hidden")) {
+      main.visibility = mainVisible ? "" : "hidden";
+      this.inkDirty = true;
+    }
+    if (
+      fixed > 0 ||
+      motes ||
+      this.inkDirty ||
+      ((inkVisible || this.inkShown) && displayBeat !== this.overlayBeat)
+    ) {
+      this.inkDirty = false;
+      this.inkShown = inkVisible;
+      this.overlayBeat = displayBeat;
+      this.renderInk(this.ctx, state, displayBeat, dt, reducedMotion, true, !labelsInStrip);
+    }
+    if (fixed === 2 || live) {
+      this.liveDirty = false;
+      this.renderOverlay(octx, state, nowTimeSec, dt, reducedMotion);
+    }
+    this.baseAnimating = state.isPlaying || (!reducedMotion && this.hasLiveMotes());
+    this.liveAnimating = this.hasLiveMotion(nowTimeSec);
+  }
+
+  private stopScroll(): void {
+    this.scroll.anim?.cancel();
+    this.scroll.anim = null;
+    this.stripShiftPx = Number.NaN;
+  }
+
+  /**
+   * Positions the strip for `shift` px and returns the shift actually shown. Steady playback hands
+   * the scroll to a linear Web Animation (no per-frame style writes or canvas uploads; Chrome still
+   * ticks its style each frame); re-synced on > 2 px drift from the audio clock, tempo change, seek
+   * or pause.
+   */
+  private scrollStrip(
+    shift: number,
+    beat: number,
+    nowSec: number,
+    steady: boolean,
+    pxPerBeat: number,
+    margin: number,
+  ): number {
+    const strip = this.strip;
+    if (!strip) return shift;
+    const sc = this.scroll;
+    if (sc.anim) {
+      const predicted = sc.shift0 + (nowSec - sc.t0) * sc.pxPerSec;
+      const drift = Math.abs(predicted - shift);
+      if (steady && drift <= 2 && predicted <= margin) return predicted;
+      // Seek/jump, or drifting again soon after a sync (tempo change): restart the tempo estimate.
+      if (drift > 8 || (drift > 2 && nowSec - sc.t0 < 1)) sc.estBeat = Number.NaN;
+      this.stopScroll();
+    }
+    // Tempo estimate from the audio-clock beat over >= 0.25 s of steady playback.
+    if (!steady || !Number.isFinite(sc.estBeat) || beat < sc.estBeat) {
+      sc.estBeat = steady ? beat : Number.NaN;
+      sc.estTime = nowSec;
+    }
+    const span = nowSec - sc.estTime;
+    if (steady && span >= 0.25 && strip.animate) {
+      const pxPerSec = ((beat - sc.estBeat) / span) * pxPerBeat;
+      const duration = (margin - shift) / pxPerSec;
+      if (pxPerSec > 1 && duration > 0.05) {
+        sc.anim = strip.animate(
+          [
+            { transform: `translate3d(${-shift}px,0,0)` },
+            { transform: `translate3d(${-margin}px,0,0)` },
+          ],
+          { duration: duration * 1000, easing: "linear", fill: "forwards" },
+        );
+        sc.anim.startTime = nowSec * 1000;
+        sc.shift0 = shift;
+        sc.t0 = nowSec;
+        sc.pxPerSec = pxPerSec;
+        return shift;
+      }
+    }
+    // Device-pixel snapped so the strip stays crisp and the overlay ink lines up with it.
+    const sd = this.screenDpr;
+    const shiftPx = Math.round(shift * sd) / sd;
+    if (shiftPx !== this.stripShiftPx) {
+      this.stripShiftPx = shiftPx;
+      strip.style.transform = `translate3d(${-shiftPx}px,0,0)`;
+    }
+    return shiftPx;
+  }
+
+  /**
+   * Updates the fixed labels (left-edge note pills, count-in, phrase caption): 2 = layer
+   * geometry/theme/part changed, 1 = only the count-in or caption changed, 0 = nothing.
+   */
+  private syncFixed(state: PitchRollRenderState): number {
+    const prepared = this.prepared;
+    this.fixedLabels(state);
+    const f = this.fixedSig;
+    const key = `${this.width} ${this.height} ${this.dpr} ${this.currentMinMidi} ${this.currentMaxMidi} ${this.geoStageBottom} ${state.myPart}`;
+    const geo =
+      this.sigSet(0, prepared, f) |
+      this.sigSet(1, state.canvasTheme, f) |
+      this.sigSet(2, key, f) |
+      this.sigSet(3, state.palette, f);
+    const labels = this.sigSet(4, `${this.fixedCountIn} ${this.fixedCaption}`, f);
+    return geo ? 2 : labels;
+  }
+
+  private fixedLabels(state: PitchRollRenderState): void {
+    const prepared = this.prepared;
+    const verse = prepared
+      ? (prepared.verses.get(state.activeVerseNumber) ?? prepared.firstVerse)
+      : null;
+    const hasRail = prepared
+      ? this.hasVisibleLyricRail(prepared.score, state.activeVerseNumber)
+      : false;
+    this.fixedCaption =
+      prepared && hasRail && !(verse && verse.texts.length > 0)
+        ? (prepared.phraseCaptions[state.activePhraseIndex] ?? null)
+        : null;
+    this.fixedCountIn =
+      state.countInBeatsRemaining > 0
+        ? Math.max(1, Math.min(COUNT_IN_LABELS.length - 1, Math.ceil(state.countInBeatsRemaining)))
+        : 0;
+  }
+
+  private drawFixed(ctx: Canvas2DContextLike, theme: StageCanvasTheme): void {
+    const countIn = this.fixedCountIn;
+    const caption = this.fixedCaption;
+    if (this.prepared) {
+      const stageTop = this.geoStageTop;
+      const stageBottom = this.geoStageBottom;
+      this.renderNotePills(
+        ctx,
+        theme,
+        stageTop,
+        stageBottom,
+        this.currentMinMidi,
+        this.currentMaxMidi,
+      );
+      if (countIn > 0) {
+        ctx.fillStyle = theme.brass;
+        ctx.font = "600 13px -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(
+          COUNT_IN_LABELS[countIn] ?? "Breathe · 1",
+          this.width * NOW_LINE_RATIO,
+          stageTop + 14,
+        );
+      }
+      if (caption) {
+        ctx.fillStyle = theme.ink;
+        ctx.font = "500 16px -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(
+          caption,
+          this.width * 0.5,
+          stageBottom + LYRIC_RAIL_HEIGHT * 0.5,
+          this.width - 24,
+        );
+      }
+    }
+  }
+
+  /** Hit fills, vocal ink and motes; `layer` = own canvas (clear first), `labels` = add fixed labels. */
+  private renderInk(
+    octx: Canvas2DContextLike,
+    state: PitchRollRenderState,
+    beat: number,
+    dt: number,
+    reducedMotion: boolean,
+    layer: boolean,
+    labels: boolean,
+  ): void {
+    const ow = this.width;
+    octx.save();
+    octx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+    if (layer) octx.clearRect(0, 0, ow, this.height);
+    const prepared = this.prepared;
+    if (prepared) {
+      const theme = state.canvasTheme ?? LIGHT_STAGE_CANVAS_THEME;
+      const scheme = state.palette ?? DEFAULT_PART_PALETTE;
+      const stageTop = this.geoStageTop;
+      const stageBottom = this.geoStageBottom;
+      const stageHeight = Math.max(40, stageBottom - stageTop);
+      const minMidi = this.currentMinMidi;
+      const maxMidi = this.currentMaxMidi;
+      const nowX = this.width * NOW_LINE_RATIO;
+      const pxPerBeat = computePixelsPerBeat(this.width);
+      const leftBeat = beat - nowX / pxPerBeat;
+      const streak = state.inPocketStreakSec ?? 0;
+      octx.save();
+      octx.beginPath();
+      octx.rect(0, stageTop, ow, stageHeight);
+      octx.clip();
+      if (this.lastHitBeat >= leftBeat) {
+        this.renderMyPart(
+          octx,
+          getPartNotes(prepared.score, state.myPart),
+          prepared.partNoteHitEndBeats[state.myPart],
+          state.myPart,
+          scheme,
+          theme,
+          beat,
+          nowX,
+          pxPerBeat,
+          leftBeat,
+          beat + 0.1,
+          stageTop,
+          stageBottom,
+          minMidi,
+          maxMidi,
+          stageHeight / Math.max(1, maxMidi - minMidi),
+          state.livePitchZone ?? null,
+          0,
+          this.lastVerseEndBeat,
+          true,
+          true,
+        );
+      }
+      this.renderVocalTrace(
+        octx,
+        scheme,
+        theme,
+        state.myPart,
+        beat,
+        nowX,
+        pxPerBeat,
+        leftBeat,
+        stageTop,
+        stageBottom,
+        minMidi,
+        maxMidi,
+        dt,
+        streak,
+        reducedMotion,
+      );
+      octx.restore();
+      if (labels) this.drawFixed(octx, theme);
+    }
+    octx.restore();
+  }
+
+  private strokeNowLine(ctx: Canvas2DContextLike, theme: StageCanvasTheme, x: number): void {
+    ctx.strokeStyle = theme.nowLine;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(x, this.geoStageTop);
+    ctx.lineTo(x, this.geoStageBottom);
+    ctx.stroke();
   }
 
   setScore(score: SongScore | null): void {
@@ -870,6 +1310,7 @@ export class PitchRollRenderer {
     const nextH = Math.max(1, Math.round(cssHeight));
     // ponytail: DPR capped at 2 — 3x phone canvases cost 2.25x the raster/upload for no visible gain.
     const nextDpr = Math.max(1, Math.min(2, devicePixelRatio || 1));
+    this.screenDpr = devicePixelRatio || 1;
     if (nextW === this.width && nextH === this.height && nextDpr === this.dpr) {
       return;
     }
@@ -880,10 +1321,13 @@ export class PitchRollRenderer {
     this.canvas.width = Math.round(nextW * nextDpr);
     this.canvas.height = Math.round(nextH * nextDpr);
     this.sizeOverlay();
+    this.sizeStrip();
   }
 
   clearHits(): void {
     this.dirty = true;
+    this.inkDirty = true;
+    this.lastHitBeat = Number.NEGATIVE_INFINITY;
     if (!this.prepared) return;
     for (let p = 0; p < PART_NAMES.length; p++) {
       const part = PART_NAMES[p];
@@ -918,6 +1362,7 @@ export class PitchRollRenderer {
     this.traceHead = 0;
     this.traceCount = 0;
     this.lastPushedBeat = Number.NEGATIVE_INFINITY;
+    this.lastVoicedBeat = Number.NEGATIVE_INFINITY;
     this.lastMoteEmitBeat = Number.NEGATIVE_INFINITY;
     this.lastInPocketStreakSec = 0;
     this.moteOffsetX.fill(0);
@@ -943,6 +1388,9 @@ export class PitchRollRenderer {
     if (Number.isFinite(this.lastPushedBeat)) {
       this.lastPushedBeat -= prevVerseEndBeat;
     }
+    if (Number.isFinite(this.lastVoicedBeat)) {
+      this.lastVoicedBeat -= prevVerseEndBeat;
+    }
     if (Number.isFinite(this.lastMoteEmitBeat)) {
       this.lastMoteEmitBeat -= prevVerseEndBeat;
     }
@@ -966,7 +1414,10 @@ export class PitchRollRenderer {
     this.latestRmsTimeSec = wallSec;
     // Silent, pitchless frames while paused change nothing on screen once the meter has settled.
     // Playing frames add trace ink / hit fill, so the whole stage repaints.
-    if (isPlaying) this.dirty = true;
+    if (isPlaying) {
+      if (!this.stripCtx) this.dirty = true;
+      else if (frame.midiFloat !== null) this.inkDirty = true;
+    }
     if (this.latestRms > RMS_VISIBLE || this.visualRms > RMS_VISIBLE || frame.midiFloat !== null) {
       this.liveDirty = true;
     }
@@ -1050,6 +1501,7 @@ export class PitchRollRenderer {
       this.traceCount += 1;
     }
     this.lastPushedBeat = frame.beat;
+    if (Number.isFinite(this.traceMidi[idx] ?? Number.NaN)) this.lastVoicedBeat = frame.beat;
 
     // Update Yousician-style per-note hit progress fill (zero allocation).
     if (
@@ -1069,6 +1521,7 @@ export class PitchRollRenderer {
           const nextHit = Math.min(noteEnd, Math.max(note.start_beat, frame.beat));
           if (nextHit > prevHit) {
             hitEnds[i] = nextHit;
+            if (nextHit > this.lastHitBeat) this.lastHitBeat = nextHit;
           }
           break;
         }
@@ -1175,37 +1628,6 @@ export class PitchRollRenderer {
     this.onScrubStateChange?.(false, null);
   }
 
-  getMetrics(
-    myPart: PartName,
-    zoomMode: PitchZoomMode,
-    activeVerseNumber: number,
-  ): PitchRollMetrics {
-    const score = this.prepared?.score ?? null;
-    const range = score
-      ? this.resolveTargetRange(score, myPart, zoomMode)
-      : { minMidi: this.currentMinMidi, maxMidi: this.currentMaxMidi };
-    const hasLyricRail = score ? this.hasVisibleLyricRail(score, activeVerseNumber) : false;
-    const stageTop = TOP_MARKER_BAND;
-    const stageBottom = hasLyricRail ? this.height - LYRIC_RAIL_HEIGHT : this.height - 10;
-    return {
-      width: this.width,
-      height: this.height,
-      nowX: this.width * NOW_LINE_RATIO,
-      pixelsPerBeat: computePixelsPerBeat(this.width),
-      stageTop,
-      stageBottom,
-      hasLyricRail,
-      minMidi: range.minMidi,
-      maxMidi: range.maxMidi,
-    };
-  }
-
-  beatToScreenX(beat: number, currentBeat: number): number {
-    const nowX = this.width * NOW_LINE_RATIO;
-    const pxPerBeat = computePixelsPerBeat(this.width);
-    return nowX + (beat - currentBeat) * pxPerBeat;
-  }
-
   screenXToBeat(screenX: number, currentBeat: number): number {
     const nowX = this.width * NOW_LINE_RATIO;
     const pxPerBeat = computePixelsPerBeat(this.width);
@@ -1225,10 +1647,6 @@ export class PitchRollRenderer {
   }
 
   render(state: PitchRollRenderState): void {
-    const sigChanged = this.syncSignature(state);
-    const live = this.liveDirty || this.liveAnimating;
-    const overlay = this.overlayCtx;
-    const drawBase = sigChanged || this.dirty || this.baseAnimating || (live && !overlay);
     const nowTimeSec = state.nowTimeSec ?? 0;
     const dt =
       this.lastRenderTimeSec > 0 && nowTimeSec > this.lastRenderTimeSec
@@ -1238,24 +1656,62 @@ export class PitchRollRenderer {
     if (nowTimeSec > 0) {
       this.lastRenderTimeSec = nowTimeSec;
     }
+    const reducedMotion = state.reducedMotion ?? this.lastReducedMotion;
+    this.lastReducedMotion = reducedMotion;
+    const overlay = this.overlayCtx;
+    if (this.stripCtx && overlay) {
+      this.renderLayered(state, this.stripCtx, overlay, nowTimeSec, dt, reducedMotion);
+      return;
+    }
+    const sigChanged = this.syncSignature(state);
+    const live = this.liveDirty || this.liveAnimating;
+    const drawBase = sigChanged || this.dirty || this.baseAnimating || (live && !overlay);
+    this.inkDirty = false;
     if (!drawBase && !live) return;
     this.dirty = false;
     this.liveDirty = false;
-    const reducedMotion = state.reducedMotion ?? this.lastReducedMotion;
-    this.lastReducedMotion = reducedMotion;
 
-    if (drawBase) this.renderBase(state, nowTimeSec, dt, reducedMotion);
-    if (overlay) this.renderOverlay(overlay, state, nowTimeSec, dt, reducedMotion);
-
-    this.baseAnimating = state.isPlaying;
-    if (!this.baseAnimating && !reducedMotion) {
-      for (let m = 0; m < PitchRollRenderer.MOTE_CAPACITY; m++) {
-        if ((this.moteAge[m] ?? -1) >= 0) {
-          this.baseAnimating = true;
-          break;
+    if (drawBase) {
+      // Single canvas (no strip attached): every layer composed onto the main canvas.
+      const beat = this.isDragging ? this.scrubPreviewBeat : state.currentBeat;
+      const ctx = this.ctx;
+      this.lastRenderedBeat = beat;
+      this.activeBeat = beat;
+      if (this.prepared) {
+        this.updateVerticalZoom(this.prepared, state.myPart, state.zoomMode, state.isPlaying);
+      }
+      this.renderBase(ctx, this.width, beat, state);
+      this.renderInk(ctx, state, beat, dt, reducedMotion, false, false);
+      if (this.prepared) {
+        const theme = state.canvasTheme ?? LIGHT_STAGE_CANVAS_THEME;
+        const nowX = this.width * NOW_LINE_RATIO;
+        ctx.save();
+        ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+        this.strokeNowLine(ctx, theme, nowX);
+        if (!overlay) {
+          this.renderLivePitchIndicator(
+            ctx,
+            theme,
+            nowX,
+            this.geoStageTop,
+            this.geoStageBottom,
+            this.currentMinMidi,
+            this.currentMaxMidi,
+            nowTimeSec,
+            dt,
+            state.inPocketStreakSec ?? 0,
+            Boolean(state.micActive),
+            reducedMotion,
+          );
         }
+        this.syncFixed(state);
+        this.drawFixed(ctx, theme);
+        ctx.restore();
       }
     }
+    if (overlay) this.renderOverlay(overlay, state, nowTimeSec, dt, reducedMotion);
+
+    this.baseAnimating = state.isPlaying || (!reducedMotion && this.hasLiveMotes());
     this.liveAnimating = this.hasLiveMotion(nowTimeSec);
   }
 
@@ -1268,13 +1724,16 @@ export class PitchRollRenderer {
     reducedMotion: boolean,
   ): void {
     const dpr = this.dpr;
+    const theme = state.canvasTheme ?? LIGHT_STAGE_CANVAS_THEME;
     octx.save();
     octx.setTransform(dpr, 0, 0, dpr, 0, 0);
     octx.clearRect(0, 0, OVERLAY_HALF_WIDTH * 2, this.height);
     if (this.prepared) {
+      // Layered mode: the Now line sits above the ink and under the orb, as on the single canvas.
+      if (this.stripCtx) this.strokeNowLine(octx, theme, OVERLAY_HALF_WIDTH);
       this.renderLivePitchIndicator(
         octx,
-        state.canvasTheme ?? LIGHT_STAGE_CANVAS_THEME,
+        theme,
         OVERLAY_HALF_WIDTH,
         this.geoStageTop,
         this.geoStageBottom,
@@ -1290,14 +1749,18 @@ export class PitchRollRenderer {
     octx.restore();
   }
 
+  /**
+   * Draws the score timeline into `ctx` (`width` CSS px wide, positions relative to `beat`; active
+   * and lead-in state from `this.activeBeat`). Trace, hits, Now line, orb, left-edge pills and the
+   * count-in are separate passes (renderInk / renderOverlay / drawFixed) so they can live on their
+   * own layers.
+   */
   private renderBase(
+    ctx: Canvas2DContextLike,
+    width: number,
+    beat: number,
     state: PitchRollRenderState,
-    nowTimeSec: number,
-    dt: number,
-    reducedMotion: boolean,
   ): void {
-    const ctx = this.ctx;
-    const width = this.width;
     const height = this.height;
     const dpr = this.dpr;
 
@@ -1319,11 +1782,7 @@ export class PitchRollRenderer {
     const score = prepared.score;
     const scheme = state.palette ?? DEFAULT_PART_PALETTE;
     // Paused: hold the current-note halo still so a live voice only repaints the Now-line overlay.
-    const haloStill = reducedMotion || !state.isPlaying;
-    const inPocketStreakSec = state.inPocketStreakSec ?? 0;
-    this.lastInPocketStreakSec = inPocketStreakSec;
-    const beat = this.isDragging ? this.scrubPreviewBeat : state.currentBeat;
-    this.lastRenderedBeat = beat;
+    this.lastInPocketStreakSec = state.inPocketStreakSec ?? 0;
     this.lastMyPart = state.myPart;
 
     const isMultiVerseStrophic = score.is_strophic && prepared.sortedVerseNumbers.length > 1;
@@ -1368,8 +1827,7 @@ export class PitchRollRenderer {
         ? Math.max(0.5, prepared.amenCodaStartBeat)
         : score.total_beats;
 
-    // Update smooth vertical range
-    this.updateVerticalZoom(prepared, state.myPart, state.zoomMode, state.isPlaying);
+    // Smooth vertical range: lerped once per frame by render()
     const minMidi = this.currentMinMidi;
     const maxMidi = this.currentMaxMidi;
 
@@ -1380,8 +1838,8 @@ export class PitchRollRenderer {
     this.geoStageTop = stageTop;
     this.geoStageBottom = stageBottom;
     const pxPerSemitone = stageHeight / Math.max(1, maxMidi - minMidi);
-    const nowX = width * NOW_LINE_RATIO;
-    const pxPerBeat = computePixelsPerBeat(width);
+    const nowX = this.width * NOW_LINE_RATIO;
+    const pxPerBeat = computePixelsPerBeat(this.width);
     const leftBeat = beat - nowX / pxPerBeat;
     const rightBeat = beat + (width - nowX) / pxPerBeat;
     const showPrevWrap = prevVerseNumber !== null && leftBeat < -1e-4;
@@ -1605,12 +2063,10 @@ export class PitchRollRenderer {
         minMidi,
         maxMidi,
         pxPerSemitone,
-        nowTimeSec,
         null,
         -prevVerseEndBeat,
         prevVerseEndBeat,
         false,
-        haloStill,
       );
     }
     this.renderMyPart(
@@ -1630,12 +2086,10 @@ export class PitchRollRenderer {
       minMidi,
       maxMidi,
       pxPerSemitone,
-      nowTimeSec,
       state.livePitchZone ?? null,
       0,
       verseEndBeat,
       true,
-      haloStill,
     );
     if (showNextWrap) {
       this.renderMyPart(
@@ -1655,78 +2109,17 @@ export class PitchRollRenderer {
         minMidi,
         maxMidi,
         pxPerSemitone,
-        nowTimeSec,
         null,
         verseEndBeat,
         nextVerseEndBeat,
         false,
-        haloStill,
       );
     }
 
-    // 7. Trailing vocal ink ribbon + in-pocket motes
-    this.renderVocalTrace(
-      ctx,
-      scheme,
-      theme,
-      state.myPart,
-      beat,
-      nowX,
-      pxPerBeat,
-      leftBeat,
-      stageTop,
-      stageBottom,
-      minMidi,
-      maxMidi,
-      dt,
-      inPocketStreakSec,
-      reducedMotion,
-    );
-
-    // 7b. Haloed left-edge Do/Sol & bar-number labels above note borders
-    this.renderStageLabelPills(ctx, theme, stageTop, stageBottom, minMidi, maxMidi);
+    // 7b. Bar-number labels above note borders (left-edge note pills: renderFixed)
+    this.renderStageLabelPills(ctx, theme, stageTop);
 
     ctx.restore();
-
-    // 8. Fixed asymmetric Now Line
-    ctx.strokeStyle = theme.nowLine;
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.moveTo(nowX, stageTop);
-    ctx.lineTo(nowX, stageBottom);
-    ctx.stroke();
-
-    // 8b. Stabilized live vocal pitch orb, target tether, directional chevron & smooth RMS meter (no tuning text)
-    if (!this.overlayCtx) {
-      this.renderLivePitchIndicator(
-        ctx,
-        theme,
-        nowX,
-        stageTop,
-        stageBottom,
-        minMidi,
-        maxMidi,
-        nowTimeSec,
-        dt,
-        state.inPocketStreakSec ?? 0,
-        Boolean(state.micActive),
-        reducedMotion,
-      );
-    }
-
-    // Count-in indicator badge near Now line
-    if (state.countInBeatsRemaining > 0) {
-      ctx.fillStyle = theme.brass;
-      ctx.font = "600 13px -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif";
-      ctx.textAlign = "center";
-      ctx.textBaseline = "middle";
-      const remainingInt = Math.max(
-        1,
-        Math.min(COUNT_IN_LABELS.length - 1, Math.ceil(state.countInBeatsRemaining)),
-      );
-      const countLabel = COUNT_IN_LABELS[remainingInt] ?? "Breathe · 1";
-      ctx.fillText(countLabel, nowX, stageTop + 14);
-    }
 
     // 9. Syllable-synced lyrics rail seamlessly looping into the upcoming verse
     if (hasLyricRail) {
@@ -1735,7 +2128,6 @@ export class PitchRollRenderer {
         prepared,
         theme,
         state.activeVerseNumber,
-        state.activePhraseIndex,
         beat,
         nowX,
         pxPerBeat,
@@ -1783,16 +2175,6 @@ export class PitchRollRenderer {
     }
     this.targetMinMidi = paddedMin;
     this.targetMaxMidi = paddedMax;
-  }
-
-  private resolveTargetRange(
-    score: SongScore,
-    myPart: PartName,
-    zoomMode: PitchZoomMode,
-  ): VerticalRange {
-    if (!this.prepared) return computeVerticalRange(score, myPart, zoomMode);
-    this.computeTargetZoomBounds(this.prepared, myPart, zoomMode);
-    return { minMidi: this.targetMinMidi, maxMidi: this.targetMaxMidi };
   }
 
   private updateVerticalZoom(
@@ -1941,9 +2323,6 @@ export class PitchRollRenderer {
     ctx: Canvas2DContextLike,
     theme: StageCanvasTheme,
     stageTop: number,
-    stageBottom: number,
-    minMidi: number,
-    maxMidi: number,
   ): void {
     ctx.font = "500 10px -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif";
 
@@ -1969,8 +2348,20 @@ export class PitchRollRenderer {
       ctx.fillStyle = theme.inkMuted;
       ctx.fillText(label, x + 6, stageTop + 8.5);
     }
+  }
 
-    // Left-edge pure note-name pills on tonic & fifth anchor lines (zero solfège)
+  /** Left-edge pure note-name pills on tonic & fifth anchor lines (zero solfège). */
+  private renderNotePills(
+    ctx: Canvas2DContextLike,
+    theme: StageCanvasTheme,
+    stageTop: number,
+    stageBottom: number,
+    minMidi: number,
+    maxMidi: number,
+  ): void {
+    ctx.font = "500 10px -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif";
+    ctx.textAlign = "left";
+    ctx.textBaseline = "middle";
     const minLabelY = stageTop + 22;
     const maxLabelY = stageBottom - 9;
     for (let i = 0; i < this.gridCount; i++) {
@@ -2149,13 +2540,13 @@ export class PitchRollRenderer {
     minMidi: number,
     maxMidi: number,
     pxPerSemitone: number,
-    nowTimeSec: number,
     livePitchZone: PitchFrame["zone"] | null,
     beatOffset: number,
     cycleMaxBeat: number,
     allowActiveAndHits: boolean,
-    reducedMotion: boolean,
+    hitsPass = false,
   ): void {
+    const activeBeat = this.activeBeat;
     // Vertical height physically represents the ±40¢ (0.8 semitone) in-tune pocket
     const pocketHeight = Math.max(12, pxPerSemitone * ((CHORAL_POCKET_CENTS * 2) / 100));
     const halfPocket = pocketHeight * 0.5;
@@ -2164,7 +2555,9 @@ export class PitchRollRenderer {
     const goldFill = theme.isDark ? GOLD_FILL_DARK : GOLD_FILL_LIGHT;
     const goldStroke = theme.isDark ? GOLD_STROKE_DARK : GOLD_STROKE_LIGHT;
     const inPocketNow = livePitchZone === "in-pocket";
-    const pulse = reducedMotion ? 0.45 : 0.5 + 0.5 * Math.sin(nowTimeSec * 4.5);
+    // ponytail: halo held still (a breathing halo would force a strip redraw every frame); upgrade
+    // path = a CSS-animated halo element on the strip.
+    const pulse = 0.45;
 
     for (let i = 0; i < notes.length; i++) {
       const note = notes[i];
@@ -2180,22 +2573,37 @@ export class PitchRollRenderer {
       const gap = note.articulated ? 1.5 : 0;
       const w = Math.max(4, dur * pxPerBeat - gap);
       const cy = this.midiToScreenY(note.midi, stageTop, stageBottom, minMidi, maxMidi);
-      const isCurrent = allowActiveAndHits && beat >= shiftedStart && beat <= shiftedEnd;
+      const isCurrent =
+        allowActiveAndHits && activeBeat >= shiftedStart && activeBeat <= shiftedEnd;
       // Subtle lead-in anticipation glow on upcoming target note (~200ms before entrance) so
       // singer's eye & breath prepare naturally without ever faking the live pitch orb.
-      const beatsUntilStart = shiftedStart - beat;
-      const leadInRatio =
-        !isCurrent && allowActiveAndHits && beatsUntilStart > 0 && beatsUntilStart <= 0.35
-          ? 1 - beatsUntilStart / 0.35
-          : 0;
+      const beatsUntilStart = shiftedStart - activeBeat;
+      const inLeadIn =
+        !isCurrent && allowActiveAndHits && beatsUntilStart > 0 && beatsUntilStart <= LEAD_IN_BEATS;
+      // ponytail: lead-in glow at mid strength (one strip redraw per note instead of every frame of
+      // the 0.35-beat ramp).
+      const leadInRatio = inLeadIn ? 0.5 : 0;
       const isGolden =
         allowActiveAndHits &&
         note.phrase_index >= 0 &&
         note.phrase_index < this.goldenPhrases.length &&
         this.goldenPhrases[note.phrase_index] === 1;
 
-      // Soft fuzzy glow halo on currently sounding note ribbon, lead-in note, or Golden Phrase
-      if (isCurrent) {
+      if (hitsPass) {
+        // Ink layer: Yousician-style progressive fill for the sung in-pocket portion (gilded gold
+        // for Golden Phrases), then the outline re-stroked on top as on the strip.
+        const hitEnd = hitEndBeats[i] ?? -1;
+        if (!(hitEnd > note.start_beat + 0.01)) continue;
+        const ratio = Math.max(0, Math.min(1, (hitEnd - note.start_beat) / Math.max(0.05, dur)));
+        ctx.save();
+        drawRoundedBar(ctx, x, cy - halfPocket, w, pocketHeight, radius);
+        ctx.clip();
+        ctx.globalAlpha = isGolden ? (theme.isDark ? 0.54 : 0.44) : theme.isDark ? 0.42 : 0.34;
+        ctx.fillStyle = isGolden ? goldFill : theme.sage;
+        ctx.fillRect(x, cy - halfPocket, Math.max(4, w * ratio), pocketHeight);
+        ctx.restore();
+      } else if (isCurrent) {
+        // Soft fuzzy glow halo on currently sounding note ribbon, lead-in note, or Golden Phrase
         const pad = 4 + (inPocketNow ? 2.5 * pulse : 1.2 * pulse);
         drawRoundedBar(
           ctx,
@@ -2239,43 +2647,26 @@ export class PitchRollRenderer {
         ctx.globalAlpha = 1;
       }
 
-      drawRoundedBar(ctx, x, cy - halfPocket, w, pocketHeight, radius);
-      ctx.fillStyle = isCurrent ? colors.ribbonActiveFill : colors.ribbonFill;
-      ctx.fill();
-
-      // Yousician-style progressive fill for sung in-pocket portion (gilded gold for Golden Phrases)
-      const hitEnd = allowActiveAndHits ? (hitEndBeats[i] ?? -1) : -1;
-      if (hitEnd > note.start_beat + 0.01) {
-        const ratio = Math.max(0, Math.min(1, (hitEnd - note.start_beat) / Math.max(0.05, dur)));
-        const fillW = Math.max(4, w * ratio);
-        ctx.save();
+      if (!hitsPass) {
         drawRoundedBar(ctx, x, cy - halfPocket, w, pocketHeight, radius);
-        ctx.clip();
-        ctx.globalAlpha = isGolden ? (theme.isDark ? 0.54 : 0.44) : theme.isDark ? 0.42 : 0.34;
-        ctx.fillStyle = isGolden ? goldFill : theme.sage;
-        ctx.fillRect(x, cy - halfPocket, fillW, pocketHeight);
-        ctx.restore();
+        ctx.fillStyle = isCurrent ? colors.ribbonActiveFill : colors.ribbonFill;
+        ctx.fill();
       }
 
-      drawRoundedBar(ctx, x, cy - halfPocket, w, pocketHeight, radius);
-      ctx.strokeStyle = isGolden
+      const accent = isGolden
         ? goldStroke
         : isCurrent
           ? inPocketNow
             ? theme.sage
             : theme.brass
-          : colors.ribbonStroke;
+          : null;
+      drawRoundedBar(ctx, x, cy - halfPocket, w, pocketHeight, radius);
+      ctx.strokeStyle = accent ?? colors.ribbonStroke;
       ctx.lineWidth = isCurrent ? (inPocketNow ? 2.1 : 1.85) : isGolden ? 1.75 : 1.25;
       ctx.stroke();
 
       // Exact target pitch center line inside the ±40¢ pocket
-      ctx.strokeStyle = isGolden
-        ? goldStroke
-        : isCurrent
-          ? inPocketNow
-            ? theme.sage
-            : theme.brass
-          : colors.ribbonCenter;
+      ctx.strokeStyle = accent ?? colors.ribbonCenter;
       ctx.lineWidth = 1.5;
       ctx.beginPath();
       ctx.moveTo(x + 2, cy);
@@ -2723,7 +3114,9 @@ export class PitchRollRenderer {
       if (shiftedStart < leftBeat - 2 || shiftedStart > rightBeat + 1) continue;
 
       const text = verse.texts[i] ?? "";
-      const isActive = allowActiveHighlight && beat >= shiftedStart && beat < shiftedEnd;
+      const activeBeat = this.activeBeat;
+      const isActive =
+        allowActiveHighlight && activeBeat >= shiftedStart && activeBeat < shiftedEnd;
       ctx.font = isActive
         ? "700 17px -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif"
         : "500 16px -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif";
@@ -2750,7 +3143,7 @@ export class PitchRollRenderer {
         ctx.fill();
         ctx.fillStyle = theme.ink;
       } else {
-        ctx.fillStyle = shiftedStart < beat ? theme.inkMuted : theme.ink;
+        ctx.fillStyle = shiftedStart < activeBeat ? theme.inkMuted : theme.ink;
       }
 
       ctx.fillText(text, drawX, cy);
@@ -2765,7 +3158,6 @@ export class PitchRollRenderer {
     prepared: PreparedScore,
     theme: StageCanvasTheme,
     activeVerseNumber: number,
-    activePhraseIndex: number,
     beat: number,
     nowX: number,
     pxPerBeat: number,
@@ -2868,21 +3260,7 @@ export class PitchRollRenderer {
           );
         }
       }
-      return;
     }
-
-    // Fallback to phrase-level caption subtitle when syllable anchors are absent
-    const caption = prepared.phraseCaptions[activePhraseIndex];
-    if (caption) {
-      ctx.fillStyle = theme.ink;
-      ctx.font = "500 16px -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif";
-      ctx.textAlign = "center";
-      ctx.textBaseline = "middle";
-      ctx.fillText(caption, width * 0.5, railY + LYRIC_RAIL_HEIGHT * 0.5, width - 24);
-    }
-  }
-
-  getLastRenderedBeat(): number {
-    return this.lastRenderedBeat;
+    // No syllable anchors: phrase caption drawn by drawFixed.
   }
 }

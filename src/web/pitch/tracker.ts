@@ -380,13 +380,29 @@ export class WorkletPitchTracker implements PitchTracker {
           workletNode.connect(silentSink);
           silentSink.connect(targetCtx.destination);
 
-          workletNode.port.onmessage = (event: MessageEvent<WorkletReading>) => {
-            if (!this._isActive || !event.data) return;
-            this.workletFramesReceived++;
+          workletNode.port.onmessage = (event: MessageEvent<WorkletReading | Float64Array>) => {
+            const data = event.data;
+            if (!this._isActive || !data) return;
             if (this.usingAnalyserFallback) {
               this.stopAnalyserFallback();
             }
-            this.ingestWorkletReading(event.data);
+            if (!(data instanceof Float64Array)) {
+              this.workletFramesReceived++;
+              this.ingestWorkletReading(data);
+              return;
+            }
+            // Batched readings [hz|NaN, confidence, rms, timestampSec] * n (see yin-worklet.ts).
+            for (let i = 0; i + 3 < data.length; i += 4) {
+              if (!this._isActive) return;
+              this.workletFramesReceived++;
+              const hz = data[i] as number;
+              this.ingestWorkletReading({
+                hz: Number.isNaN(hz) ? null : hz,
+                confidence: data[i + 1] as number,
+                rms: data[i + 2] as number,
+                timestampSec: data[i + 3] as number,
+              });
+            }
           };
         } catch (workletErr) {
           if (myGen !== this.startGen || !analyserNode) {
