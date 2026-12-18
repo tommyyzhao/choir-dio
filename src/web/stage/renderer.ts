@@ -31,6 +31,9 @@ const MIN_MY_PART_SPAN_SEMITONES = 12;
 const MIN_FULL_SATB_SPAN_SEMITONES = 16;
 const DEFAULT_SNAP_THRESHOLD_BEATS = 0.45;
 const DRAG_ACTIVATION_PX = 4;
+const RMS_VISIBLE = 0.0015;
+/** Half-width (CSS px) of the Now-line overlay; covers orb halo (<=29px) + now-line pulse. */
+export const OVERLAY_HALF_WIDTH = 40;
 
 // Sunlit-gold accents for completed Golden Phrases & sustained-streak motes (zero per-frame alloc)
 const GOLD_FILL_LIGHT = "#D99B26";
@@ -684,6 +687,19 @@ export class PitchRollRenderer {
   private scrubPreviewBeat = 0;
   private lastRenderedBeat = 0;
 
+  // Render-on-demand: skip redraws when nothing visible changed (idle stage costs ~0 CPU).
+  private dirty = true;
+  private baseAnimating = false;
+  private liveDirty = false;
+  private liveAnimating = false;
+  private readonly lastSig: unknown[] = [];
+  // Optional narrow canvas centred on the Now line holding the live pitch orb + meter, so a voice
+  // heard while paused repaints ~80px instead of the whole stage.
+  private overlayCanvas: CanvasElementLike | null = null;
+  private overlayCtx: Canvas2DContextLike | null = null;
+  private geoStageTop = TOP_MARKER_BAND;
+  private geoStageBottom = 450;
+
   // Pre-allocated width caches for zero-GC pure note-name label rendering
   private readonly noteLabelWidths = new Float32Array(128);
   private readonly measureLabelWidths = new Float32Array(512);
@@ -706,7 +722,58 @@ export class PitchRollRenderer {
     }
   }
 
+  /** True while a redraw is pending or an animation is in flight (callers keep the frame loop hot). */
+  wantsFrame(): boolean {
+    return this.dirty || this.liveDirty || this.baseAnimating || this.liveAnimating;
+  }
+
+  /** Attach the narrow Now-line overlay canvas (or null to draw the live orb on the stage). */
+  setOverlay(canvas: CanvasElementLike | null): void {
+    this.overlayCanvas = canvas;
+    this.overlayCtx = canvas?.getContext("2d") ?? null;
+    this.sizeOverlay();
+    this.dirty = true;
+  }
+
+  private sizeOverlay(): void {
+    if (!this.overlayCanvas) return;
+    this.overlayCanvas.width = Math.round(OVERLAY_HALF_WIDTH * 2 * this.dpr);
+    this.overlayCanvas.height = Math.round(this.height * this.dpr);
+  }
+
+  /** Records the drawn render-state signature; true when any field differs from the last frame. */
+  private syncSignature(state: PitchRollRenderState): boolean {
+    const loop = state.loop;
+    // Bitwise | (not ||) so every slot is updated, allocation-free.
+    return (
+      (this.sigSet(0, this.isDragging ? this.scrubPreviewBeat : state.currentBeat) |
+        this.sigSet(1, state.myPart) |
+        this.sigSet(2, state.zoomMode) |
+        this.sigSet(3, state.audibleParts) |
+        this.sigSet(4, state.activeVerseNumber) |
+        this.sigSet(5, state.activePhraseIndex) |
+        this.sigSet(6, loop?.startBeat) |
+        this.sigSet(7, loop?.endBeat) |
+        this.sigSet(8, state.loopSong) |
+        this.sigSet(9, state.countInBeatsRemaining) |
+        this.sigSet(10, state.isPlaying) |
+        this.sigSet(11, state.palette) |
+        this.sigSet(12, state.canvasTheme) |
+        this.sigSet(13, state.livePitchZone === "in-pocket") |
+        this.sigSet(14, state.micActive) |
+        this.sigSet(15, state.reducedMotion)) !==
+      0
+    );
+  }
+
+  private sigSet(i: number, v: unknown): number {
+    if (i < this.lastSig.length && Object.is(this.lastSig[i], v)) return 0;
+    this.lastSig[i] = v;
+    return 1;
+  }
+
   setScore(score: SongScore | null): void {
+    this.dirty = true;
     this.prepared = score ? prepareScore(score) : null;
     this.lastVerseEndBeat = score ? score.total_beats : Number.POSITIVE_INFINITY;
     this.hasZoomTarget = false;
@@ -738,6 +805,7 @@ export class PitchRollRenderer {
   }
 
   resetGoldenPhrases(): void {
+    this.dirty = true;
     this.goldenPhrases.fill(0);
   }
 
@@ -753,6 +821,7 @@ export class PitchRollRenderer {
     if (phraseIndex < 0 || phraseIndex >= this.goldenPhrases.length) return;
     if (this.goldenPhrases[phraseIndex] === 1) return;
     this.goldenPhrases[phraseIndex] = 1;
+    this.dirty = true;
 
     if (this.lastReducedMotion) return;
     const centerMidi = (this.currentMinMidi + this.currentMaxMidi) * 0.5;
@@ -799,18 +868,22 @@ export class PitchRollRenderer {
   resize(cssWidth: number, cssHeight: number, devicePixelRatio = 1): void {
     const nextW = Math.max(1, Math.round(cssWidth));
     const nextH = Math.max(1, Math.round(cssHeight));
-    const nextDpr = Math.max(1, Math.min(3, devicePixelRatio || 1));
+    // ponytail: DPR capped at 2 — 3x phone canvases cost 2.25x the raster/upload for no visible gain.
+    const nextDpr = Math.max(1, Math.min(2, devicePixelRatio || 1));
     if (nextW === this.width && nextH === this.height && nextDpr === this.dpr) {
       return;
     }
+    this.dirty = true;
     this.width = nextW;
     this.height = nextH;
     this.dpr = nextDpr;
     this.canvas.width = Math.round(nextW * nextDpr);
     this.canvas.height = Math.round(nextH * nextDpr);
+    this.sizeOverlay();
   }
 
   clearHits(): void {
+    this.dirty = true;
     if (!this.prepared) return;
     for (let p = 0; p < PART_NAMES.length; p++) {
       const part = PART_NAMES[p];
@@ -821,6 +894,7 @@ export class PitchRollRenderer {
   }
 
   resetMarker(): void {
+    this.dirty = true;
     this.latestDisplayMidi = Number.NaN;
     this.latestTargetMidi = Number.NaN;
     this.latestCents = Number.NaN;
@@ -890,6 +964,12 @@ export class PitchRollRenderer {
       nowTimeSec ?? (this.lastRenderTimeSec > 0 ? this.lastRenderTimeSec : frame.timestampSec);
     this.latestRms = Number.isFinite(frame.rms) ? frame.rms : 0;
     this.latestRmsTimeSec = wallSec;
+    // Silent, pitchless frames while paused change nothing on screen once the meter has settled.
+    // Playing frames add trace ink / hit fill, so the whole stage repaints.
+    if (isPlaying) this.dirty = true;
+    if (this.latestRms > RMS_VISIBLE || this.visualRms > RMS_VISIBLE || frame.midiFloat !== null) {
+      this.liveDirty = true;
+    }
     this.latestIsBleedUncertain = frame.isBleedUncertain;
 
     // Octave-fold display pitch into the target note's register so octave-matched singers stay visible.
@@ -1027,6 +1107,7 @@ export class PitchRollRenderer {
 
   handlePointerDown(clientX: number, pointerId: number, currentBeat: number): void {
     if (!this.prepared) return;
+    this.dirty = true;
     this.pointerId = pointerId;
     this.dragStartX = clientX;
     this.dragStartBeat = currentBeat;
@@ -1036,6 +1117,7 @@ export class PitchRollRenderer {
 
   handlePointerMove(clientX: number, pointerId: number): number | null {
     if (this.pointerId !== pointerId || !this.prepared) return null;
+    this.dirty = true;
     const dx = clientX - this.dragStartX;
     if (!this.isDragging && Math.abs(dx) >= DRAG_ACTIVATION_PX) {
       this.isDragging = true;
@@ -1053,6 +1135,7 @@ export class PitchRollRenderer {
 
   handlePointerUp(clientX: number, pointerId: number, localX?: number): number | null {
     if (this.pointerId !== pointerId || !this.prepared) return null;
+    this.dirty = true;
     const dx = clientX - this.dragStartX;
     const wasDragging = this.isDragging || Math.abs(dx) >= DRAG_ACTIVATION_PX;
     this.pointerId = null;
@@ -1086,6 +1169,7 @@ export class PitchRollRenderer {
 
   handlePointerCancel(pointerId: number): void {
     if (this.pointerId !== pointerId) return;
+    this.dirty = true;
     this.pointerId = null;
     this.isDragging = false;
     this.onScrubStateChange?.(false, null);
@@ -1141,6 +1225,77 @@ export class PitchRollRenderer {
   }
 
   render(state: PitchRollRenderState): void {
+    const sigChanged = this.syncSignature(state);
+    const live = this.liveDirty || this.liveAnimating;
+    const overlay = this.overlayCtx;
+    const drawBase = sigChanged || this.dirty || this.baseAnimating || (live && !overlay);
+    const nowTimeSec = state.nowTimeSec ?? 0;
+    const dt =
+      this.lastRenderTimeSec > 0 && nowTimeSec > this.lastRenderTimeSec
+        ? Math.min(0.05, nowTimeSec - this.lastRenderTimeSec)
+        : 0.016;
+    // Keep the wall clock fresh even on skipped frames: pushPitchFrame() falls back to it.
+    if (nowTimeSec > 0) {
+      this.lastRenderTimeSec = nowTimeSec;
+    }
+    if (!drawBase && !live) return;
+    this.dirty = false;
+    this.liveDirty = false;
+    const reducedMotion = state.reducedMotion ?? this.lastReducedMotion;
+    this.lastReducedMotion = reducedMotion;
+
+    if (drawBase) this.renderBase(state, nowTimeSec, dt, reducedMotion);
+    if (overlay) this.renderOverlay(overlay, state, nowTimeSec, dt, reducedMotion);
+
+    this.baseAnimating = state.isPlaying;
+    if (!this.baseAnimating && !reducedMotion) {
+      for (let m = 0; m < PitchRollRenderer.MOTE_CAPACITY; m++) {
+        if ((this.moteAge[m] ?? -1) >= 0) {
+          this.baseAnimating = true;
+          break;
+        }
+      }
+    }
+    this.liveAnimating = this.hasLiveMotion(nowTimeSec);
+  }
+
+  /** Live pitch orb, tether, chevrons and RMS meter on the narrow Now-line overlay canvas. */
+  private renderOverlay(
+    octx: Canvas2DContextLike,
+    state: PitchRollRenderState,
+    nowTimeSec: number,
+    dt: number,
+    reducedMotion: boolean,
+  ): void {
+    const dpr = this.dpr;
+    octx.save();
+    octx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    octx.clearRect(0, 0, OVERLAY_HALF_WIDTH * 2, this.height);
+    if (this.prepared) {
+      this.renderLivePitchIndicator(
+        octx,
+        state.canvasTheme ?? LIGHT_STAGE_CANVAS_THEME,
+        OVERLAY_HALF_WIDTH,
+        this.geoStageTop,
+        this.geoStageBottom,
+        this.currentMinMidi,
+        this.currentMaxMidi,
+        nowTimeSec,
+        dt,
+        state.inPocketStreakSec ?? 0,
+        Boolean(state.micActive),
+        reducedMotion,
+      );
+    }
+    octx.restore();
+  }
+
+  private renderBase(
+    state: PitchRollRenderState,
+    nowTimeSec: number,
+    dt: number,
+    reducedMotion: boolean,
+  ): void {
     const ctx = this.ctx;
     const width = this.width;
     const height = this.height;
@@ -1150,14 +1305,6 @@ export class PitchRollRenderer {
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
     const theme = state.canvasTheme ?? LIGHT_STAGE_CANVAS_THEME;
-    const nowTimeSec = state.nowTimeSec ?? 0;
-    const dt =
-      this.lastRenderTimeSec > 0 && nowTimeSec > this.lastRenderTimeSec
-        ? Math.min(0.05, nowTimeSec - this.lastRenderTimeSec)
-        : 0.016;
-    if (nowTimeSec > 0) {
-      this.lastRenderTimeSec = nowTimeSec;
-    }
 
     // Background fill adapted to light/dark sanctuary style
     ctx.fillStyle = theme.background;
@@ -1171,8 +1318,8 @@ export class PitchRollRenderer {
 
     const score = prepared.score;
     const scheme = state.palette ?? DEFAULT_PART_PALETTE;
-    const reducedMotion = state.reducedMotion ?? this.lastReducedMotion;
-    this.lastReducedMotion = reducedMotion;
+    // Paused: hold the current-note halo still so a live voice only repaints the Now-line overlay.
+    const haloStill = reducedMotion || !state.isPlaying;
     const inPocketStreakSec = state.inPocketStreakSec ?? 0;
     this.lastInPocketStreakSec = inPocketStreakSec;
     const beat = this.isDragging ? this.scrubPreviewBeat : state.currentBeat;
@@ -1230,6 +1377,8 @@ export class PitchRollRenderer {
     const stageTop = TOP_MARKER_BAND;
     const stageBottom = hasLyricRail ? height - LYRIC_RAIL_HEIGHT : height - 10;
     const stageHeight = Math.max(40, stageBottom - stageTop);
+    this.geoStageTop = stageTop;
+    this.geoStageBottom = stageBottom;
     const pxPerSemitone = stageHeight / Math.max(1, maxMidi - minMidi);
     const nowX = width * NOW_LINE_RATIO;
     const pxPerBeat = computePixelsPerBeat(width);
@@ -1461,7 +1610,7 @@ export class PitchRollRenderer {
         -prevVerseEndBeat,
         prevVerseEndBeat,
         false,
-        reducedMotion,
+        haloStill,
       );
     }
     this.renderMyPart(
@@ -1486,7 +1635,7 @@ export class PitchRollRenderer {
       0,
       verseEndBeat,
       true,
-      reducedMotion,
+      haloStill,
     );
     if (showNextWrap) {
       this.renderMyPart(
@@ -1511,7 +1660,7 @@ export class PitchRollRenderer {
         verseEndBeat,
         nextVerseEndBeat,
         false,
-        reducedMotion,
+        haloStill,
       );
     }
 
@@ -1548,20 +1697,22 @@ export class PitchRollRenderer {
     ctx.stroke();
 
     // 8b. Stabilized live vocal pitch orb, target tether, directional chevron & smooth RMS meter (no tuning text)
-    this.renderLivePitchIndicator(
-      ctx,
-      theme,
-      nowX,
-      stageTop,
-      stageBottom,
-      minMidi,
-      maxMidi,
-      nowTimeSec,
-      dt,
-      state.inPocketStreakSec ?? 0,
-      Boolean(state.micActive),
-      reducedMotion,
-    );
+    if (!this.overlayCtx) {
+      this.renderLivePitchIndicator(
+        ctx,
+        theme,
+        nowX,
+        stageTop,
+        stageBottom,
+        minMidi,
+        maxMidi,
+        nowTimeSec,
+        dt,
+        state.inPocketStreakSec ?? 0,
+        Boolean(state.micActive),
+        reducedMotion,
+      );
+    }
 
     // Count-in indicator badge near Now line
     if (state.countInBeatsRemaining > 0) {
@@ -1601,6 +1752,16 @@ export class PitchRollRenderer {
     }
 
     ctx.restore();
+  }
+
+  /** Live orb still gliding/fading or RMS meter still moving. */
+  private hasLiveMotion(nowTimeSec: number): boolean {
+    if (Number.isFinite(this.visualDisplayMidi) || this.visualRms > RMS_VISIBLE) return true;
+    return (
+      this.latestRms > RMS_VISIBLE &&
+      this.latestRmsTimeSec >= 0 &&
+      Math.abs(nowTimeSec - this.latestRmsTimeSec) <= 0.6
+    );
   }
 
   private computeTargetZoomBounds(

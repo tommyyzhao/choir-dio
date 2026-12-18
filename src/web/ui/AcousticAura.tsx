@@ -175,6 +175,18 @@ function getHarmonizingParts(part: PartName): [PartName, PartName] {
   }
 }
 
+const SETTLE_EPS = 0.003;
+const IDLE_POLL_MS = 100;
+const AURA_FRAME_MS = 48;
+
+function near3(cur: readonly number[], target: readonly number[]): boolean {
+  return (
+    Math.abs((target[0] ?? 0) - (cur[0] ?? 0)) < SETTLE_EPS &&
+    Math.abs((target[1] ?? 0) - (cur[1] ?? 0)) < SETTLE_EPS &&
+    Math.abs((target[2] ?? 0) - (cur[2] ?? 0)) < SETTLE_EPS
+  );
+}
+
 function lerp3(
   cur: [number, number, number],
   target: readonly [number, number, number],
@@ -389,10 +401,41 @@ export function AcousticAura(props: AcousticAuraProps) {
       ro.observe(canvas);
     }
 
+    // Settled = no playback energy, no touch ripple, and every lerped uniform at its target.
+    // ponytail: caustics hold still while idle/paused (drift resumes on Play); the static frame
+    // costs nothing, whereas ambient drift re-rasterized the aura and every glass blur above it.
+    const settled = (): boolean => {
+      const rx = props.reactiveRef?.current;
+      if ((rx?.energy ?? 0.14) > 0.2 || (rx?.touchPulse ?? 0) > 0.001) return false;
+      const { style, part } = targetRef.current;
+      const [secPart, tertPart] = getHarmonizingParts(part);
+      return (
+        near3(curBack, style.backdropRgb) &&
+        near3(curPrimary, getPartColors(part, style.palette).rgb) &&
+        near3(curSecondary, getPartColors(secPart, style.palette).rgb) &&
+        near3(curTertiary, getPartColors(tertPart, style.palette).rgb) &&
+        Math.abs(style.auraIntensity - curIntensity) < SETTLE_EPS &&
+        Math.abs((style.tone === "dark" ? 1 : 0) - curIsDark) < SETTLE_EPS &&
+        Math.abs((rx?.energy ?? 0.14) - curEnergy) < SETTLE_EPS &&
+        Math.abs((rx?.resonance ?? 0) - curResonance) < SETTLE_EPS
+      );
+    };
+
+    let idleTimer = 0;
     const tick = (nowMs: number) => {
       if (disposed) return;
-      // 30fps cadence for slow ambient caustics halves mobile GPU load without visual change.
-      if (lastDrawMs === 0 || nowMs - lastDrawMs >= 32) {
+      if (settled()) {
+        // Nothing to draw: poll cheaply (no frame requests) until playback, a tap or a theme change.
+        lastMs = nowMs;
+        if (!reducedMotion && !document.hidden) {
+          idleTimer = window.setTimeout(() => tick(performance.now()), IDLE_POLL_MS);
+        }
+        return;
+      }
+      // ~20fps for the slow playback drift (each frame also re-blurs every glass panel above it);
+      // 30fps while a touch ripple runs so the faster rings stay smooth.
+      const frameMs = (props.reactiveRef?.current.touchPulse ?? 0) > 0.001 ? 32 : AURA_FRAME_MS;
+      if (lastDrawMs === 0 || nowMs - lastDrawMs >= frameMs) {
         drawFrame(nowMs);
       }
       if (!reducedMotion && !document.hidden) {
@@ -402,6 +445,7 @@ export function AcousticAura(props: AcousticAuraProps) {
 
     const kick = () => {
       window.cancelAnimationFrame(rafId);
+      window.clearTimeout(idleTimer);
       lastMs = performance.now();
       drawFrame(lastMs);
       if (!reducedMotion && !document.hidden) {
@@ -419,6 +463,7 @@ export function AcousticAura(props: AcousticAuraProps) {
     const onContextLost = (e: Event) => {
       e.preventDefault();
       window.cancelAnimationFrame(rafId);
+      window.clearTimeout(idleTimer);
       setFallbackMode(true);
     };
 
@@ -430,6 +475,7 @@ export function AcousticAura(props: AcousticAuraProps) {
     return () => {
       disposed = true;
       window.cancelAnimationFrame(rafId);
+      window.clearTimeout(idleTimer);
       ro?.disconnect();
       document.removeEventListener("visibilitychange", onVisibility);
       motionMq?.removeEventListener?.("change", onMotionChange);

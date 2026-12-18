@@ -30,7 +30,12 @@ import {
 } from "../../shared/player-contracts.js";
 import { findAmenCodaStartBeat, findPhraseIndexAtBeat, WebAudioEngine } from "../audio/engine.js";
 import { type PitchTrackerDiagnostics, WorkletPitchTracker } from "../pitch/tracker.js";
-import { PitchRollRenderer, type PitchRollRenderState } from "../stage/renderer.js";
+import {
+  NOW_LINE_RATIO,
+  OVERLAY_HALF_WIDTH,
+  PitchRollRenderer,
+  type PitchRollRenderState,
+} from "../stage/renderer.js";
 import { computeRunInsights, type NextStepSuggestion, type RunContext } from "../state/insights.js";
 import {
   alignRecordedSamplesForScoring,
@@ -44,7 +49,7 @@ import { type DesignStyleSpec, toggleDesignTone } from "../theme/styles.js";
 import { type AuraReactiveState, createInitialAuraReactiveState } from "./AcousticAura.js";
 import { RecapSheet } from "./RecapSheet.js";
 import { type MicDeviceOption, SettingsPopover } from "./SettingsPopover.js";
-import { SheetMusicStage } from "./SheetMusicView.js";
+import { createBeatSignal, SheetMusicStage } from "./SheetMusicView.js";
 import { SongPickerModal } from "./SongPickerModal.js";
 import {
   GITHUB_REPO_URL,
@@ -120,6 +125,8 @@ declare global {
     __choirDioTest?: ChoirDioTestHook;
   }
 }
+
+const IDLE_TICK_MS = 50;
 
 const ALL_AUDIBLE: VoiceToggleMap = {
   Soprano: true,
@@ -241,7 +248,10 @@ export function StageView(props: StageViewProps) {
   const [loading, setLoading] = useState(!score);
   const [error, setError] = useState<string | null>(null);
   const [status, setStatus] = useState<PlaybackTransportStatus>("stopped");
-  const [displayBeat, setDisplayBeat] = useState(0);
+  // Playhead beat for the sheet view & pitch-cue label, kept out of Stage state so playback
+  // doesn't re-render this whole view ~12x/s.
+  const beatSignalRef = useRef(createBeatSignal());
+  const [startingNoteName, setStartingNoteName] = useState<string | null>(null);
   const [myPart, setMyPart] = useState<PartName>(snapshot.preferredPart);
   const [scaffoldMode, setScaffoldMode] = useState<ScaffoldMode>(snapshot.prefs.scaffoldMode);
   const [timbre, setTimbre] = useState<TimbreId>(snapshot.prefs.timbre);
@@ -317,6 +327,8 @@ export function StageView(props: StageViewProps) {
   });
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const overlayRef = useRef<HTMLCanvasElement | null>(null);
+  const wakeTickRef = useRef<() => void>(() => {});
   const canvasWrapRef = useRef<HTMLDivElement | null>(null);
   const rendererRef = useRef<PitchRollRenderer | null>(null);
   const audioEngineRef = useRef<WebAudioEngine | null>(null);
@@ -447,6 +459,9 @@ export function StageView(props: StageViewProps) {
     } else {
       live.zone = null;
       live.streakStartSec = 0;
+      // Unvoiced/silent frames leave the mood to the Stage tick's 0.65s settle; they used to latch
+      // "singing", keeping the companion breathing forever on a silent paused stage.
+      return;
     }
 
     // Hold "radiant" companion celebration calmly for ~1.4s without twitching back early.
@@ -734,7 +749,7 @@ export function StageView(props: StageViewProps) {
       const renderer = new PitchRollRenderer(canvas, {
         onSeek: (snappedBeat) => {
           engine.seek(snappedBeat);
-          setDisplayBeat(snappedBeat);
+          beatSignalRef.current.set(snappedBeat);
           setActivePhraseIndex(resolveStagePhraseIndex(scoreRef.current, snappedBeat));
         },
         onScrubStateChange: (isScrubbing, previewBeat) => {
@@ -746,10 +761,21 @@ export function StageView(props: StageViewProps) {
           }
         },
       });
+      if (overlayRef.current) renderer.setOverlay(overlayRef.current);
       rendererRef.current = renderer;
     }
 
     let rafId = 0;
+    // Idle stage (paused, nothing animating): poll at IDLE_TICK_MS instead of every frame; pitch
+    // frames, transport changes and pointer input wake the frame loop immediately.
+    let idleTimer = 0;
+    const wakeTick = () => {
+      if (idleTimer === 0) return;
+      window.clearTimeout(idleTimer);
+      idleTimer = 0;
+      rafId = window.requestAnimationFrame(tick);
+    };
+    wakeTickRef.current = wakeTick;
     let lastPhrase = -1;
     let lastVerse = -1;
     let lastStatus: PlaybackTransportStatus = "stopped";
@@ -802,6 +828,7 @@ export function StageView(props: StageViewProps) {
           : frame;
 
       rendererRef.current?.pushPitchFrame(alignedFrame, isPlayingNow, nowSec);
+      if (rendererRef.current?.wantsFrame()) wakeTick();
       recordLivePitchSample(alignedFrame);
       if (tracker.bleedHintRecommended) {
         setBleedRecommended(true);
@@ -829,6 +856,7 @@ export function StageView(props: StageViewProps) {
       if (partial.status) {
         setStatus(partial.status);
       }
+      wakeTick();
     });
 
     const snapScratch = snapScratchRef.current;
@@ -845,7 +873,7 @@ export function StageView(props: StageViewProps) {
 
       if (Math.abs(snap.beat - lastUiBeat) >= 0.12) {
         lastUiBeat = snap.beat;
-        setDisplayBeat(snap.beat);
+        beatSignalRef.current.set(snap.beat);
       }
 
       const currentScore = scoreRef.current;
@@ -885,11 +913,15 @@ export function StageView(props: StageViewProps) {
       const livePitch = pitchLiveRef.current;
       const playingNow = snap.status === "playing" || snap.status === "counting-in";
       const inRadiantWindow = nowSec < livePitch.radiantUntilSec;
-      if (livePitch.zone !== null && nowSec - livePitch.lastFrameAtSec > 0.65) {
+      const idleMood: VoiceIconMood = playingNow ? "singing" : "idle";
+      // Voice gone for 0.65s: settle the companion (silent frames no longer latch a mood).
+      if (
+        nowSec - livePitch.lastFrameAtSec > 0.65 &&
+        (livePitch.zone !== null || livePitch.mood !== idleMood)
+      ) {
         livePitch.zone = null;
         livePitch.streakStartSec = 0;
         if (!inRadiantWindow) {
-          const idleMood: VoiceIconMood = playingNow ? "singing" : "idle";
           if (livePitch.mood !== idleMood) {
             livePitch.mood = idleMood;
             setCompanionMood(idleMood);
@@ -932,13 +964,23 @@ export function StageView(props: StageViewProps) {
       rs.micActive = liveRefs.current.micEnabled;
       rs.reducedMotion = reducedMotionRef.current;
 
-      rendererRef.current?.render(rs);
-      rafId = window.requestAnimationFrame(tick);
+      const renderer = rendererRef.current;
+      renderer?.render(rs);
+      if (playingNow || !renderer || renderer.wantsFrame()) {
+        rafId = window.requestAnimationFrame(tick);
+      } else {
+        idleTimer = window.setTimeout(() => {
+          idleTimer = 0;
+          tick();
+        }, IDLE_TICK_MS);
+      }
     };
     rafId = window.requestAnimationFrame(tick);
 
     return () => {
       window.cancelAnimationFrame(rafId);
+      window.clearTimeout(idleTimer);
+      wakeTickRef.current = () => {};
       if (pitchCueTimerRef.current) clearTimeout(pitchCueTimerRef.current);
       if (statusToastTimerRef.current) clearTimeout(statusToastTimerRef.current);
       unsubTracker();
@@ -1117,7 +1159,7 @@ export function StageView(props: StageViewProps) {
     setLoopSong(false);
     liveRefs.current.loopSong = false;
     setStatus("stopped");
-    setDisplayBeat(0);
+    beatSignalRef.current.set(0);
     simulatedSamplesRef.current = [];
     pitchTrackerRef.current?.clearSamples();
     rendererRef.current?.clearTrace();
@@ -1232,7 +1274,7 @@ export function StageView(props: StageViewProps) {
         rs.nowTimeSec = typeof performance !== "undefined" ? performance.now() * 0.001 : 0;
         rs.livePitchZone = pitchLiveRef.current.zone;
         rs.canvasTheme = liveRefs.current.designStyle.canvasTheme;
-        setDisplayBeat(beat);
+        beatSignalRef.current.set(beat);
         renderer.render(rs);
         return fullFrame;
       },
@@ -1254,7 +1296,7 @@ export function StageView(props: StageViewProps) {
       seekBeat: (beat) => {
         audioEngineRef.current?.seek(beat);
         renderStateRef.current.currentBeat = beat;
-        setDisplayBeat(beat);
+        beatSignalRef.current.set(beat);
         rendererRef.current?.render(renderStateRef.current);
       },
       getState: () => {
@@ -1318,11 +1360,15 @@ export function StageView(props: StageViewProps) {
     return pills;
   }, [score, activeVerseNumber]);
 
-  const startingNoteName = useMemo(() => {
-    if (!score) return null;
-    const target = findTargetNoteAtBeat(score, myPart, displayBeat);
-    return target ? midiToNoteName(target.midi) : null;
-  }, [score, myPart, displayBeat]);
+  useEffect(() => {
+    const signal = beatSignalRef.current;
+    const update = (beat: number) => {
+      const target = score ? findTargetNoteAtBeat(score, myPart, beat) : null;
+      setStartingNoteName(target ? midiToNoteName(target.midi) : null);
+    };
+    update(signal.beat);
+    return signal.subscribe(update);
+  }, [score, myPart]);
 
   const ensureMicForAction = useCallback((): Promise<boolean> | undefined => {
     if (liveRefs.current.micEnabled) {
@@ -1380,7 +1426,7 @@ export function StageView(props: StageViewProps) {
     const clamped = currentScore ? Math.max(0, Math.min(maxBeat, beat)) : Math.max(0, beat);
     audioEngineRef.current?.seek(clamped);
     renderStateRef.current.currentBeat = clamped;
-    setDisplayBeat(clamped);
+    beatSignalRef.current.set(clamped);
     setActivePhraseIndex(resolveStagePhraseIndex(currentScore, clamped));
     rendererRef.current?.render(renderStateRef.current);
   }, []);
@@ -1489,7 +1535,7 @@ export function StageView(props: StageViewProps) {
         rendererRef.current?.resetGoldenPhrases();
         audioEngineRef.current?.updateConfig({ loop: nextLoop });
         audioEngineRef.current?.stop();
-        setDisplayBeat(phrase.start_beat);
+        beatSignalRef.current.set(phrase.start_beat);
         void audioEngineRef.current?.play(phrase.start_beat);
         return;
       }
@@ -1519,7 +1565,7 @@ export function StageView(props: StageViewProps) {
     pitchTrackerRef.current?.clearSamples();
     rendererRef.current?.clearTrace();
     rendererRef.current?.resetGoldenPhrases();
-    setDisplayBeat(0);
+    beatSignalRef.current.set(0);
     void audioEngineRef.current?.play(0);
   }, []);
 
@@ -1779,12 +1825,14 @@ export function StageView(props: StageViewProps) {
             data-testid="stage-part-badge"
             onClick={() => setSettingsOpen(true)}
           >
-            <VoiceIcon
-              family={designStyle.iconFamily}
-              part={myPart}
-              size={22}
-              mood={effectiveCompanionMood}
-            />
+            <span class="voice-icon-wrap">
+              <VoiceIcon
+                family={designStyle.iconFamily}
+                part={myPart}
+                size={22}
+                mood={effectiveCompanionMood}
+              />
+            </span>
             <span class="stage-part-chip-name">{myPart}</span>
             {score && (
               <span class="stage-part-chip-meter">
@@ -1842,7 +1890,7 @@ export function StageView(props: StageViewProps) {
               score={score}
               myPart={myPart}
               activeVerseNumber={activeVerseNumber}
-              currentBeat={displayBeat}
+              beatSignal={beatSignalRef.current}
               loop={loop}
               compactSplit={viewMode === "split"}
               palette={palette}
@@ -1870,16 +1918,28 @@ export function StageView(props: StageViewProps) {
                 }
                 const snap = audioEngineRef.current?.getPlaybackSnapshot();
                 rendererRef.current?.handlePointerDown(e.clientX, e.pointerId, snap?.beat ?? 0);
+                wakeTickRef.current();
               }}
               onPointerMove={(e) => {
                 rendererRef.current?.handlePointerMove(e.clientX, e.pointerId);
+                wakeTickRef.current();
               }}
               onPointerUp={(e) => {
                 const rect = e.currentTarget.getBoundingClientRect();
                 rendererRef.current?.handlePointerUp(e.clientX, e.pointerId, e.clientX - rect.left);
+                wakeTickRef.current();
               }}
               onPointerCancel={(e) => {
                 rendererRef.current?.handlePointerCancel(e.pointerId);
+                wakeTickRef.current();
+              }}
+            />
+            <canvas
+              ref={overlayRef}
+              class="stage-canvas-overlay"
+              style={{
+                left: `calc(${NOW_LINE_RATIO * 100}% - ${OVERLAY_HALF_WIDTH}px)`,
+                width: `${OVERLAY_HALF_WIDTH * 2}px`,
               }}
             />
 

@@ -34,7 +34,12 @@ const DEFAULT_MAX_HZ = 1400;
 const SMOOTHER_CAPACITY = 16;
 
 /**
- * Zero-GC YIN / pYIN pitch detector using pre-allocated CMNDF scratch buffers.
+ * Zero-GC YIN / pYIN pitch detector.
+ *
+ * Cost per hop is O(N log N): the YIN difference function is built from an FFT
+ * cross-correlation on a ~11 kHz decimated copy of the frame (d(τ) = e₀ + e_τ − 2·r(τ)), then the
+ * chosen lag is refined on the full-rate signal with a handful of direct difference sums.
+ * All scratch buffers and twiddle tables are allocated once in the constructor.
  */
 export class YinDetector {
   readonly windowSamples: number;
@@ -44,8 +49,10 @@ export class YinDetector {
   readonly minHz: number;
   readonly maxHz: number;
 
-  private readonly halfWindow: number;
   private readonly cmndf: Float32Array;
+  private readonly dec: Float64Array;
+  private readonly re: Float64Array;
+  private readonly im: Float64Array;
 
   constructor(options?: YinDetectorOptions) {
     this.windowSamples = Math.max(256, options?.windowSamples ?? DEFAULT_WINDOW_SAMPLES);
@@ -55,8 +62,13 @@ export class YinDetector {
     this.minHz = options?.minHz ?? DEFAULT_MIN_HZ;
     this.maxHz = options?.maxHz ?? DEFAULT_MAX_HZ;
 
-    this.halfWindow = Math.floor(this.windowSamples / 2);
-    this.cmndf = new Float32Array(this.halfWindow + 1);
+    const n = this.windowSamples;
+    this.cmndf = new Float32Array(Math.floor(n / 2) + 1);
+    this.dec = new Float64Array(n);
+    let size = 2;
+    while (size < n) size <<= 1;
+    this.re = new Float64Array(size);
+    this.im = new Float64Array(size);
   }
 
   detect(frame: Float32Array, sampleRate: number): YinDetectionResult {
@@ -74,19 +86,16 @@ export class YinDetector {
       return out;
     }
 
-    // Compute DC-removed RMS so phone mic bias never trips the energy gate.
-    let mean = 0;
-    for (let i = 0; i < n; i++) {
-      mean += frame[i] as number;
-    }
-    mean /= n;
-
+    // DC-removed RMS (single pass, float64) so phone mic bias never trips the energy gate.
+    let sum = 0;
     let sumSq = 0;
     for (let i = 0; i < n; i++) {
-      const d = (frame[i] as number) - mean;
-      sumSq += d * d;
+      const v = frame[i] as number;
+      sum += v;
+      sumSq += v * v;
     }
-    const rms = Math.sqrt(sumSq / n);
+    const mean = sum / n;
+    const rms = Math.sqrt(Math.max(0, sumSq / n - mean * mean));
     out.rms = rms;
 
     if (rms < this.rmsGate) {
@@ -95,25 +104,78 @@ export class YinDetector {
       return out;
     }
 
-    const minLag = Math.max(2, Math.floor(sampleRate / this.maxHz));
-    const maxLag = Math.min(half - 1, Math.ceil(sampleRate / this.minHz));
+    const minLagFull = Math.max(2, Math.floor(sampleRate / this.maxHz));
+    const maxLagFull = Math.min(half - 1, Math.ceil(sampleRate / this.minHz));
+    if (maxLagFull <= minLagFull + 2) {
+      out.hz = null;
+      out.confidence = 0;
+      return out;
+    }
+    // Coarse pass at ~11-12 kHz (48k/4, 44.1k/4): a boxcar average (nulls at multiples of the
+    // coarse rate) is a cheap anti-alias for voice; the full-rate refinement below restores
+    // sub-cent lag precision.
+    const factor = Math.max(1, Math.floor(sampleRate / 11_025));
+    const sr = sampleRate / factor;
+    const m = Math.floor(n / factor);
+    const w = m >> 1;
+    const dec = this.dec;
+    const scale = 1 / factor;
+    for (let i = 0, j = 0; i < m; i++) {
+      let acc = 0;
+      for (let k = 0; k < factor; k++, j++) acc += frame[j] as number;
+      dec[i] = acc * scale - mean;
+    }
+    const minLag = Math.max(2, Math.floor(sr / this.maxHz));
+    const maxLag = Math.min(w - 1, Math.ceil(sr / this.minHz));
     if (maxLag <= minLag + 2) {
       out.hz = null;
       out.confidence = 0;
       return out;
     }
 
+    // r(τ) = Σ_{j<w} x[j]·x[j+τ] via one packed complex FFT (a = x[0..w) real, b = x[0..m) imag).
+    // w + maxLag < m ≤ size, so circular wrap never reaches the lags we read.
+    let size = 2;
+    while (size < m) size <<= 1;
+    const re = this.re;
+    const im = this.im;
+    for (let i = 0; i < size; i++) {
+      const v = i < m ? (dec[i] as number) : 0;
+      re[i] = i < w ? v : 0;
+      im[i] = v;
+    }
+    this.fft(size);
+    const halfSize = size >> 1;
+    for (let k = 0; k <= halfSize; k++) {
+      const k2 = (size - k) & (size - 1);
+      const zr = re[k] as number;
+      const zi = im[k] as number;
+      const wr = re[k2] as number;
+      const wi = im[k2] as number;
+      const ar = (zr + wr) * 0.5;
+      const ai = (zi - wi) * 0.5;
+      const br = (zi + wi) * 0.5;
+      const bi = (wr - zr) * 0.5;
+      // P = conj(A)·B is Hermitian; store conj(P) so a forward FFT yields size·r(τ).
+      const pr = ar * br + ai * bi;
+      const pi = ar * bi - ai * br;
+      re[k] = pr;
+      im[k] = -pi;
+      re[k2] = pr;
+      im[k2] = pi;
+    }
+    this.fft(size);
+
+    // d(τ) = e(0) + e(τ) − 2·r(τ), e(τ) = Σ_{j<w} x[τ+j]² updated as a sliding window.
+    let e0 = 0;
+    for (let i = 0; i < w; i++) e0 += (dec[i] as number) ** 2;
+    let eTau = e0;
     const cmndf = this.cmndf;
     cmndf[0] = 1;
-
     let runningSum = 0;
     for (let tau = 1; tau <= maxLag; tau++) {
-      let sqDiff = 0;
-      // 2x sample stride halves AudioWorklet CPU cost while preserving <6¢ sub-sample YIN accuracy.
-      for (let j = 0; j < half; j += 2) {
-        const delta = (frame[j] as number) - (frame[j + tau] as number);
-        sqDiff += delta * delta;
-      }
+      eTau += (dec[tau + w - 1] as number) ** 2 - (dec[tau - 1] as number) ** 2;
+      const sqDiff = Math.max(0, e0 + eTau - (2 * (re[tau] as number)) / size);
       runningSum += sqDiff;
       cmndf[tau] = runningSum > 1e-12 ? (sqDiff * tau) / runningSum : 1;
     }
@@ -181,14 +243,29 @@ export class YinDetector {
     // Parabolic interpolation around bestTau for sub-sample frequency precision.
     let refinedTau = bestTau;
     if (bestTau > minLag && bestTau < maxLag) {
-      const s0 = cmndf[bestTau - 1] ?? cmndfVal;
-      const s1 = cmndfVal;
-      const s2 = cmndf[bestTau + 1] ?? cmndfVal;
-      const denom = 2 * (s0 - 2 * s1 + s2);
-      if (Math.abs(denom) > 1e-12) {
-        const shift = Math.max(-0.5, Math.min(0.5, (s0 - s2) / denom));
-        refinedTau = bestTau + shift;
+      refinedTau += parabola(cmndf[bestTau - 1] as number, cmndfVal, cmndf[bestTau + 1] as number);
+    }
+
+    // Full-rate refinement: descend the exact difference function from the coarse lag (a few
+    // direct sums of `half` samples), then parabolic-interpolate the true minimum.
+    if (factor > 1) {
+      const lo = Math.max(2, minLagFull - 1);
+      let c = Math.min(maxLagFull, Math.max(lo, Math.round(refinedTau * factor)));
+      let dl = diffAt(frame, half, c - 1);
+      let dc = diffAt(frame, half, c);
+      let dr = diffAt(frame, half, c + 1);
+      for (let step = 0; step <= factor; step++) {
+        if (dl < dc && dl <= dr && c > lo) {
+          dr = dc;
+          dc = dl;
+          dl = diffAt(frame, half, --c - 1);
+        } else if (dr < dc && c < maxLagFull) {
+          dl = dc;
+          dc = dr;
+          dr = diffAt(frame, half, ++c + 1);
+        } else break;
       }
+      refinedTau = c + parabola(dl, dc, dr);
     }
 
     const hz = sampleRate / refinedTau;
@@ -201,6 +278,65 @@ export class YinDetector {
     out.hz = hz;
     return out;
   }
+
+  /** In-place radix-2 forward FFT of (re, im)[0..size), size a power of two. */
+  private fft(size: number): void {
+    const re = this.re;
+    const im = this.im;
+    for (let i = 1, j = 0; i < size; i++) {
+      let bit = size >> 1;
+      for (; j & bit; bit >>= 1) j ^= bit;
+      j ^= bit;
+      if (i < j) {
+        const tr = re[i] as number;
+        re[i] = re[j] as number;
+        re[j] = tr;
+        const ti = im[i] as number;
+        im[i] = im[j] as number;
+        im[j] = ti;
+      }
+    }
+    for (let len = 2; len <= size; len <<= 1) {
+      const h = len >> 1;
+      const stepR = Math.cos(Math.PI / h);
+      const stepI = -Math.sin(Math.PI / h);
+      let wr = 1;
+      let wi = 0;
+      for (let k = 0; k < h; k++) {
+        for (let a = k; a < size; a += len) {
+          const b = a + h;
+          const xr = re[b] as number;
+          const xi = im[b] as number;
+          const tr = xr * wr - xi * wi;
+          const ti = xr * wi + xi * wr;
+          const ur = re[a] as number;
+          const ui = im[a] as number;
+          re[a] = ur + tr;
+          im[a] = ui + ti;
+          re[b] = ur - tr;
+          im[b] = ui - ti;
+        }
+        const t = wr * stepR - wi * stepI;
+        wi = wr * stepI + wi * stepR;
+        wr = t;
+      }
+    }
+  }
+}
+
+/** Vertex offset of the parabola through (−1, a), (0, b), (1, c), clamped to ±0.5. */
+function parabola(a: number, b: number, c: number): number {
+  const denom = 2 * (a - 2 * b + c);
+  return denom > 1e-12 ? Math.max(-0.5, Math.min(0.5, (a - c) / denom)) : 0;
+}
+
+function diffAt(frame: Float32Array, len: number, tau: number): number {
+  let s = 0;
+  for (let j = 0; j < len; j++) {
+    const d = (frame[j] as number) - (frame[j + tau] as number);
+    s += d * d;
+  }
+  return s;
 }
 
 /**
@@ -209,9 +345,11 @@ export class YinDetector {
  */
 export class VibratoCenterSmoother {
   private readonly smoothingSec: number;
-  private readonly histTimes = new Float64Array(SMOOTHER_CAPACITY);
-  private readonly histMidis = new Float64Array(SMOOTHER_CAPACITY);
-  private readonly sortScratch = new Float64Array(SMOOTHER_CAPACITY);
+  // Allocated in the constructor (not field initializers) so Bun can tree-shake this class out
+  // of the AudioWorklet bundle.
+  private readonly histTimes: Float64Array;
+  private readonly histMidis: Float64Array;
+  private readonly sortScratch: Float64Array;
   private count = 0;
   private writeIndex = 0;
   private emaMidi: number | null = null;
@@ -220,6 +358,9 @@ export class VibratoCenterSmoother {
 
   constructor(smoothingMs = 65) {
     this.smoothingSec = Math.max(0.015, smoothingMs / 1000);
+    this.histTimes = new Float64Array(SMOOTHER_CAPACITY);
+    this.histMidis = new Float64Array(SMOOTHER_CAPACITY);
+    this.sortScratch = new Float64Array(SMOOTHER_CAPACITY);
   }
 
   reset(): void {

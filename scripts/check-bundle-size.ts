@@ -27,8 +27,9 @@ const KIB = 1024;
 const MIB = 1024 * 1024;
 
 const BUDGETS = {
-  clientJsMainGzipBytes: 85 * KIB,
-  clientJsTotalGzipBytes: 85 * KIB,
+  // ponytail: +3 KiB (2026-12-18) bought 25x cheaper YIN + on-demand Stage rendering; past ~88 KiB, trim or go v2 (Rust/WASM).
+  clientJsMainGzipBytes: 88 * KIB,
+  clientJsTotalGzipBytes: 88 * KIB,
   clientCssTotalGzipBytes: 20 * KIB,
   samplesRawTotalBytes: 1536 * KIB,
   workerGzipTotalBytes: Math.round(8.5 * MIB),

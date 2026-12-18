@@ -7,6 +7,7 @@ import {
   type ClefKind,
   type EngravedNote,
   type EngravedRest,
+  type EngravedSheet,
   type EngravedStaff,
   type EngravedSystem,
   engraveSheetMusic,
@@ -661,11 +662,34 @@ export function SheetMusicThumbnail(props: SheetMusicThumbnailProps) {
   );
 }
 
+/** Tiny observable beat: lets the playhead follow playback without re-rendering the whole Stage. */
+export interface BeatSignal {
+  beat: number;
+  set(beat: number): void;
+  subscribe(fn: (beat: number) => void): () => void;
+}
+
+export function createBeatSignal(initial = 0): BeatSignal {
+  const subs = new Set<(beat: number) => void>();
+  return {
+    beat: initial,
+    set(beat) {
+      if (Object.is(beat, this.beat)) return;
+      this.beat = beat;
+      for (const fn of subs) fn(beat);
+    },
+    subscribe(fn) {
+      subs.add(fn);
+      return () => subs.delete(fn);
+    },
+  };
+}
+
 export interface SheetMusicStageProps {
   score: SongScore | null;
   myPart: PartName;
   activeVerseNumber: number;
-  currentBeat: number;
+  beatSignal: BeatSignal;
   loop: LoopRange | null;
   compactSplit?: boolean;
   palette?: PartPaletteScheme;
@@ -678,7 +702,7 @@ export interface SheetMusicStageProps {
  * and all stacked verses on desktop or full Sheet Music mode.
  */
 export function SheetMusicStage(props: SheetMusicStageProps) {
-  const { score, myPart, activeVerseNumber, currentBeat, loop, compactSplit = false } = props;
+  const { score, myPart, activeVerseNumber, beatSignal, loop, compactSplit = false } = props;
   const scheme = props.palette ?? getActivePalette();
   const partTokens = getPartColors(myPart, scheme);
   const scrollWrapRef = useRef<HTMLDivElement | null>(null);
@@ -739,11 +763,6 @@ export function SheetMusicStage(props: SheetMusicStageProps) {
     });
   }, [score, myPart, activeVerseNumber, activeVerseOnly, containerWidth, verseMeta]);
 
-  const playhead = useMemo(() => {
-    if (!engraved) return null;
-    return engraved.beatToPosition(currentBeat);
-  }, [engraved, currentBeat]);
-
   // Memoize the static engraved SVG tree so 30Hz playback only updates the lightweight playhead & active-note halo.
   const staticSystemsSvg = useMemo(() => {
     if (!engraved) return null;
@@ -763,65 +782,6 @@ export function SheetMusicStage(props: SheetMusicStageProps) {
       ),
     );
   }, [engraved, myPart, scheme, loop]);
-
-  const activeNoteHalo = useMemo(() => {
-    if (!engraved || !playhead) return null;
-    const sys = engraved.systems[playhead.systemIndex];
-    if (!sys) return null;
-    const rx = engraved.stepGap * 1.18;
-    const ry = engraved.stepGap * 0.88;
-    const activeNotes: EngravedNote[] = [];
-    for (let i = 0; i < sys.notes.length; i++) {
-      const n = sys.notes[i];
-      if (n?.isMyPart && currentBeat >= n.startBeat - 0.02 && currentBeat < n.endBeat + 0.02) {
-        activeNotes.push(n);
-      }
-    }
-    if (activeNotes.length === 0) return null;
-    return (
-      <g pointer-events="none">
-        {activeNotes.map((note) => (
-          <g key={`halo-${note.id}`}>
-            <ellipse
-              cx={note.x}
-              cy={note.y}
-              rx={rx + 6.5}
-              ry={ry + 6.5}
-              fill={partTokens.soft}
-              opacity="0.65"
-            />
-            <ellipse cx={note.x} cy={note.y} rx={rx + 3.8} ry={ry + 3.8} fill={partTokens.soft} />
-          </g>
-        ))}
-      </g>
-    );
-  }, [engraved, playhead, currentBeat, partTokens.soft]);
-
-  // Scroll smoothly on natural 1-system advance; snap cleanly on multi-system jumps or verse wraps
-  useEffect(() => {
-    const el = scrollWrapRef.current;
-    if (!el || !playhead || !engraved) return;
-    const prevSys = lastScrolledSystemRef.current;
-    if (prevSys === playhead.systemIndex) return;
-    lastScrolledSystemRef.current = playhead.systemIndex;
-
-    const sys = engraved.systems[playhead.systemIndex];
-    if (!sys) return;
-    const svgEl = el.querySelector("svg");
-    const scale = svgEl ? svgEl.clientWidth / engraved.width : 1;
-    const targetTop = Math.max(0, sys.y * scale - 6);
-    if (Math.abs(el.scrollTop - targetTop) > 16) {
-      const reduceMotion =
-        typeof window !== "undefined" &&
-        typeof window.matchMedia === "function" &&
-        window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-      const isNaturalSingleStep = prevSys >= 0 && playhead.systemIndex === prevSys + 1;
-      el.scrollTo({
-        top: targetTop,
-        behavior: reduceMotion || !isNaturalSingleStep ? "auto" : "smooth",
-      });
-    }
-  }, [playhead, engraved]);
 
   const handleSvgClick = (event: MouseEvent & { currentTarget: HTMLButtonElement }) => {
     if (!engraved) return;
@@ -853,11 +813,11 @@ export function SheetMusicStage(props: SheetMusicStageProps) {
     if (event.key === "ArrowLeft") {
       event.preventDefault();
       event.stopPropagation();
-      props.onSeekBeat(Math.max(0, currentBeat - 1));
+      props.onSeekBeat(Math.max(0, beatSignal.beat - 1));
     } else if (event.key === "ArrowRight") {
       event.preventDefault();
       event.stopPropagation();
-      props.onSeekBeat(Math.min(score.total_beats, currentBeat + 1));
+      props.onSeekBeat(Math.min(score.total_beats, beatSignal.beat + 1));
     }
   };
 
@@ -884,25 +844,129 @@ export function SheetMusicStage(props: SheetMusicStageProps) {
               aria-hidden="true"
             >
               {staticSystemsSvg}
-              {activeNoteHalo}
-
-              {playhead && (
-                <g pointer-events="none" data-testid="sheet-playhead">
-                  <rect
-                    x={playhead.x - 1.5}
-                    y={playhead.topY}
-                    width="3"
-                    height={Math.max(20, playhead.bottomY - playhead.topY)}
-                    rx="1.5"
-                    fill={partTokens.main}
-                    opacity="0.76"
-                  />
-                </g>
-              )}
             </svg>
+            <SheetPlayheadOverlay
+              engraved={engraved}
+              beatSignal={beatSignal}
+              main={partTokens.main}
+              soft={partTokens.soft}
+              scrollWrapRef={scrollWrapRef}
+              lastScrolledSystemRef={lastScrolledSystemRef}
+            />
           </button>
         )}
       </div>
     </section>
+  );
+}
+
+interface SheetPlayheadOverlayProps {
+  engraved: EngravedSheet;
+  beatSignal: BeatSignal;
+  main: string;
+  soft: string;
+  scrollWrapRef: { current: HTMLDivElement | null };
+  lastScrolledSystemRef: { current: number };
+}
+
+/**
+ * Playhead + active-note halo on their own SVG layer, subscribed to the beat signal so playback
+ * re-renders only this small tree (not the engraved score or the Stage).
+ */
+function SheetPlayheadOverlay(props: SheetPlayheadOverlayProps) {
+  const { engraved, beatSignal, scrollWrapRef, lastScrolledSystemRef } = props;
+  const [currentBeat, setCurrentBeat] = useState(beatSignal.beat);
+  useEffect(() => {
+    setCurrentBeat(beatSignal.beat);
+    return beatSignal.subscribe(setCurrentBeat);
+  }, [beatSignal]);
+
+  const playhead = useMemo(() => {
+    if (!engraved) return null;
+    return engraved.beatToPosition(currentBeat);
+  }, [engraved, currentBeat]);
+
+  const activeNoteHalo = useMemo(() => {
+    if (!engraved || !playhead) return null;
+    const sys = engraved.systems[playhead.systemIndex];
+    if (!sys) return null;
+    const rx = engraved.stepGap * 1.18;
+    const ry = engraved.stepGap * 0.88;
+    const activeNotes: EngravedNote[] = [];
+    for (let i = 0; i < sys.notes.length; i++) {
+      const n = sys.notes[i];
+      if (n?.isMyPart && currentBeat >= n.startBeat - 0.02 && currentBeat < n.endBeat + 0.02) {
+        activeNotes.push(n);
+      }
+    }
+    if (activeNotes.length === 0) return null;
+    return (
+      <g pointer-events="none">
+        {activeNotes.map((note) => (
+          <g key={`halo-${note.id}`}>
+            <ellipse
+              cx={note.x}
+              cy={note.y}
+              rx={rx + 6.5}
+              ry={ry + 6.5}
+              fill={props.soft}
+              opacity="0.65"
+            />
+            <ellipse cx={note.x} cy={note.y} rx={rx + 3.8} ry={ry + 3.8} fill={props.soft} />
+          </g>
+        ))}
+      </g>
+    );
+  }, [engraved, playhead, currentBeat, props.soft]);
+
+  // Scroll smoothly on natural 1-system advance; snap cleanly on multi-system jumps or verse wraps
+  useEffect(() => {
+    const el = scrollWrapRef.current;
+    if (!el || !playhead || !engraved) return;
+    const prevSys = lastScrolledSystemRef.current;
+    if (prevSys === playhead.systemIndex) return;
+    lastScrolledSystemRef.current = playhead.systemIndex;
+
+    const sys = engraved.systems[playhead.systemIndex];
+    if (!sys) return;
+    const svgEl = el.querySelector("svg");
+    const scale = svgEl ? svgEl.clientWidth / engraved.width : 1;
+    const targetTop = Math.max(0, sys.y * scale - 6);
+    if (Math.abs(el.scrollTop - targetTop) > 16) {
+      const reduceMotion =
+        typeof window !== "undefined" &&
+        typeof window.matchMedia === "function" &&
+        window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      const isNaturalSingleStep = prevSys >= 0 && playhead.systemIndex === prevSys + 1;
+      el.scrollTo({
+        top: targetTop,
+        behavior: reduceMotion || !isNaturalSingleStep ? "auto" : "smooth",
+      });
+    }
+  }, [playhead, engraved, scrollWrapRef, lastScrolledSystemRef]);
+
+  // Own compositor layer (see .sheet-stage-overlay): the moving playhead never repaints the score.
+  return (
+    <svg
+      class="sheet-stage-overlay"
+      viewBox={`0 0 ${engraved.width} ${engraved.height}`}
+      aria-hidden="true"
+    >
+      {activeNoteHalo}
+
+      {playhead && (
+        <g pointer-events="none" data-testid="sheet-playhead">
+          <rect
+            x={playhead.x - 1.5}
+            y={playhead.topY}
+            width="3"
+            height={Math.max(20, playhead.bottomY - playhead.topY)}
+            rx="1.5"
+            fill={props.main}
+            opacity="0.76"
+          />
+        </g>
+      )}
+    </svg>
   );
 }

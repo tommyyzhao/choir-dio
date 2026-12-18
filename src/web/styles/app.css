@@ -253,16 +253,28 @@ a:focus-visible {
 }
 
 .btn-play-live {
+  position: relative;
+}
+
+/* Pulse the wider glow via opacity on a pseudo-element: compositor-only, no per-frame repaint. */
+.btn-play-live::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: 0 4px 24px var(--play-glow, rgba(15, 118, 123, 0.52));
+  opacity: 0;
+  pointer-events: none;
   animation: playPulse 2.4s ease-in-out infinite;
 }
 
 @keyframes playPulse {
   0%,
   100% {
-    box-shadow: 0 4px 16px var(--play-glow, rgba(15, 118, 123, 0.3));
+    opacity: 0;
   }
   50% {
-    box-shadow: 0 4px 24px var(--play-glow, rgba(15, 118, 123, 0.52));
+    opacity: 1;
   }
 }
 
@@ -370,6 +382,26 @@ a:focus-visible {
 .voice-icon-in-pocket {
   animation: voicePocket 1.4s ease-in-out infinite;
   filter: drop-shadow(0 0 6px currentColor);
+}
+
+/* Stage chip: run the looping breath on an HTML wrapper — Chromium can't composite animations on
+   SVG elements, so on the <svg> they restyle the page every frame. */
+.voice-icon-wrap {
+  display: inline-flex;
+  flex-shrink: 0;
+}
+
+.voice-icon-wrap .voice-icon-singing,
+.voice-icon-wrap .voice-icon-in-pocket {
+  animation: none;
+}
+
+.stage-part-chip-singing .voice-icon-wrap {
+  animation: voiceBreath 2.2s ease-in-out infinite;
+}
+
+.stage-part-chip-in-pocket .voice-icon-wrap {
+  animation: voicePocket 1.4s ease-in-out infinite;
 }
 
 .voice-icon-radiant {
@@ -1591,6 +1623,7 @@ a:focus-visible {
 }
 
 .sheet-stage-interactive {
+  position: relative;
   display: block;
   width: 100%;
   min-height: 44px;
@@ -1605,6 +1638,15 @@ a:focus-visible {
   display: block;
   width: 100%;
   height: auto;
+}
+
+.sheet-stage-overlay {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  will-change: transform;
 }
 
 .sheet-stage-empty {
@@ -1645,6 +1687,13 @@ a:focus-visible {
   height: 100%;
   touch-action: none;
   cursor: grab;
+}
+
+.stage-canvas-overlay {
+  position: absolute;
+  top: 0;
+  height: 100%;
+  pointer-events: none;
 }
 
 .stage-canvas:active {
@@ -2704,8 +2753,9 @@ a:focus-visible {
   .voice-icon-active,
   .voice-icon-singing,
   .voice-icon-in-pocket,
+  .voice-icon-wrap,
   .voice-icon-radiant,
-  .btn-play-live,
+  .btn-play-live::after,
   .mic-dot-requesting,
   .pulse-popover,
   .rose-window-petal-highlight .rose-window-petal-ring,
