@@ -39,10 +39,10 @@ function loadEmmanuel(): SongScore {
   ) as SongScore;
 }
 
-describe("ClientSession persistence, offline recap, and account claim", () => {
+describe("ClientSession persistence and offline recap", () => {
   const score = loadEmmanuel();
 
-  it("persists anon_client_id, preferred_part, and anonymous runs across reloads", async () => {
+  it("persists anon_client_id, preferred_part, and personal bests across reloads", async () => {
     const storage = createMemoryStorage();
     const offlineFetch: FetchLike = async () => {
       throw new Error("offline");
@@ -89,12 +89,11 @@ describe("ClientSession persistence, offline recap, and account claim", () => {
     expect(recap.is_new_personal_best).toBe(false);
     expect(recap.summary_line).toBe("70% · First run");
 
-    // Second instance reading same storage restores anon_client_id, part, best, and pending anon runs
+    // Second instance reading same storage restores anon_client_id, part, and best
     const session2 = new ClientSession({ storage, fetchFn: offlineFetch });
     expect(session2.getAnonClientId()).toBe(anonId);
     expect(session2.getPreferredPart()).toBe(PartName.Tenor);
     expect(session2.getPersonalBest(score.slug, PartName.Tenor)).toBe(70);
-    expect(session2.getSnapshot().anonRunsCount).toBe(1);
 
     // Mic-off run records Completed silently
     const micOffRecap = await session2.submitRun(
@@ -110,140 +109,6 @@ describe("ClientSession persistence, offline recap, and account claim", () => {
       score.phrases,
     );
     expect(micOffRecap.summary_line).toBe("Completed");
-    expect(session2.getSnapshot().anonRunsCount).toBe(2);
-  });
-
-  it("verifies Email OTP and claims anonymous runs cleanly into account history", async () => {
-    const storage = createMemoryStorage();
-    const calls: { url: string; method: string; body?: unknown }[] = [];
-    let authenticated = false;
-
-    const mockFetch: FetchLike = async (input, init) => {
-      const url = typeof input === "string" ? input : input.toString();
-      const method = init?.method ?? "GET";
-      const body = typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
-      calls.push({ url, method, body });
-
-      if (url === "/api/runs" && method === "POST") {
-        return new Response(
-          JSON.stringify({
-            run_id: 1,
-            completed_at: "2026-12-04T12:00:00Z",
-            recap: {
-              song_slug: score.slug,
-              part: PartName.Bass,
-              mic_enabled: true,
-              accuracy_pct: 82,
-              previous_best_pct: null,
-              personal_best_delta: null,
-              is_new_personal_best: true,
-              phrase_scores: [],
-              weakest_phrase_idx: 2,
-              weakest_phrase_label: "Verse (Phrase 3)",
-              total_voiced_frames: 20,
-              summary_line: "82% (First recorded run)",
-            },
-          }),
-          { status: 201 },
-        );
-      }
-
-      if (url === "/api/auth/email/start") {
-        return new Response(JSON.stringify({ ok: true, expires_in_sec: 600, dev_code: "424242" }), {
-          status: 200,
-        });
-      }
-
-      if (url === "/api/auth/email/verify") {
-        authenticated = true;
-        return new Response(
-          JSON.stringify({
-            ok: true,
-            user: { id: 7, email: "singer@parish.org", display_name: null, preferred_part: "Bass" },
-            claimed_count: 1,
-          }),
-          { status: 200 },
-        );
-      }
-
-      if (url === "/api/me/claim") {
-        return new Response(
-          JSON.stringify({
-            ok: true,
-            claimed_count: 1,
-            imported_count: 1,
-            user: { id: 7, email: "singer@parish.org", display_name: null, preferred_part: "Bass" },
-          }),
-          { status: 200 },
-        );
-      }
-
-      if (url === "/api/me") {
-        return new Response(
-          JSON.stringify({
-            authenticated,
-            user: authenticated
-              ? { id: 7, email: "singer@parish.org", display_name: null, preferred_part: "Bass" }
-              : null,
-            runs: authenticated
-              ? [
-                  {
-                    id: 1,
-                    song_slug: score.slug,
-                    part: PartName.Bass,
-                    mic_enabled: true,
-                    accuracy_pct: 82,
-                    weakest_phrase_idx: 2,
-                    tempo_scale: 1,
-                    completed_at: "2026-12-04T12:00:00Z",
-                  },
-                ]
-              : [],
-            personal_bests: authenticated
-              ? [{ song_slug: score.slug, part: PartName.Bass, best_accuracy_pct: 82 }]
-              : [],
-          }),
-          { status: 200 },
-        );
-      }
-
-      if (url === "/api/auth/logout") {
-        authenticated = false;
-        return new Response(JSON.stringify({ ok: true }), { status: 200 });
-      }
-
-      return new Response(JSON.stringify({ error: "not_found" }), { status: 404 });
-    };
-
-    const session = new ClientSession({ storage, fetchFn: mockFetch });
-    await session.setPreferredPart(PartName.Bass);
-    await session.submitRun(
-      {
-        song_slug: score.slug,
-        part: PartName.Bass,
-        mic_enabled: true,
-        accuracy_pct: 82,
-        phrase_scores: [],
-        weakest_phrase_idx: 2,
-        tempo_scale: 1,
-      },
-      score.phrases,
-    );
-    expect(session.getSnapshot().anonRunsCount).toBe(1);
-
-    const otpStart = await session.startEmailOtp("singer@parish.org");
-    expect(otpStart.dev_code).toBe("424242");
-
-    await session.verifyEmailOtp("singer@parish.org", "424242");
-    const snap = session.getSnapshot();
-    expect(snap.authenticated).toBe(true);
-    expect(snap.anonRunsCount).toBe(0);
-    expect(snap.historyRuns).toHaveLength(1);
-    expect(calls.some((c) => c.url === "/api/me/claim")).toBe(true);
-
-    await session.logout();
-    expect(session.getSnapshot().authenticated).toBe(false);
-    expect(session.getPreferredPart()).toBe(PartName.Bass);
   });
 
   it("remembers tempo scale per song (defaulting others to 1.0x) and persists stage viewMode", () => {

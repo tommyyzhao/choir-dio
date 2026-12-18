@@ -31,7 +31,7 @@ Help congregants and choir members (mixed ear-learners and sight-readers who gen
 - **This Sunday (default view):** Active `ServiceSet` displayed front-and-center in liturgical order (e.g., *Procession*, *Sermon*, *Offering*, *Communion 1/2*, *Closing*), visually distinct from archived music.
 - **Community Pulse Strip:** Compact, anonymous aggregate metrics (e.g., *"47 parts rehearsed for Advent 2 · S 14 · A 12 · T 13 · B 8"*). Private per-singer data is never exposed.
 - **Permanent Searchable Archive:** Instant filter/search below or via tab (by title, tune name, or service/season).
-- **Optional Sign-In Pill:** Google OAuth or Email OTP. Anonymous practice stats persist in `localStorage` and merge seamlessly upon signing in.
+- **No sign-in:** practice stats persist anonymously in `localStorage` (accounts removed 2026-12; see git history).
 
 ### 2.2 Rehearsal Stage (`/song/:slug`)
 Built **natively for mobile portrait** (~390×844 viewport), expanding lookahead horizon naturally in **landscape** and on **MacBook**.
@@ -220,12 +220,12 @@ Because 300-DPI scanned hymnals (`Advent 2.pdf`, `Advent 3.pdf`) still cause occ
 | **API & Edge Logic** | Cloudflare Worker (TypeScript + BAML WASM runtime) | Included in $5/mo Workers Paid (10M req/mo) |
 | **Relational DB** | **Cloudflare D1** (SQLite) | Included (5 GB storage, 25B rows read/mo) |
 | **Object Storage** | **Cloudflare R2** (versioned Song JSON + cached piano/pad audio samples) | Free tier (10 GB storage, zero egress fees) |
-| **Auth** | Native **Google OAuth 2.0 (PKCE)** + **Email 6-digit OTP** (via Resend free tier) + `HttpOnly` D1 session cookies | $0/mo (no third-party auth SaaS) |
+| **Auth** | None for singers; bearer `ADMIN_PUBLISH_TOKEN` for publishing | $0/mo |
 
 ### Core D1 Tables
 - `songs` (`id`, `slug`, `title`, `tune_name`, `key_tonic_pc`, `default_bpm`, `has_lyrics`, `r2_key`, `version`, `created_at`)
 - `service_sets` (`id`, `slug`, `label`, `service_date`, `is_current`) + `service_set_songs` (`service_set_id`, `song_id`, `sort_order`, `liturgical_role`)
-- `users` (`id`, `email`, `google_sub`, `display_name`, `preferred_part`, `created_at`) + `sessions` + `email_otps`
+- `users` + `sessions` + `email_otps` + `oauth_states` (legacy, unused since accounts were removed)
 - `practice_runs` (`id`, `user_id` nullable, `anon_client_id`, `song_id`, `part`, `mic_enabled`, `accuracy_pct`, `phrase_scores_json`, `weakest_phrase_idx`, `completed_at`)
 - `service_pulse_cache` (fast rollup table/KV key updated via `ctx.waitUntil()` on every completed run for sub-10 ms Home metrics)
 
@@ -233,9 +233,7 @@ Because 300-DPI scanned hymnals (`Advent 2.pdf`, `Advent 3.pdf`) still cause occ
 - `GET /api/home` — Current `ServiceSet` + song summaries + Home community pulse metrics.
 - `GET /api/songs?q=` — Searchable archive.
 - `GET /api/songs/:slug` — Song metadata + immutable R2 `SongScore` JSON (edge-cached).
-- `POST /api/runs` — Record run (anonymous or signed-in), return updated personal best/delta, async-update aggregate counters.
-- `GET /api/me` / `PATCH /api/me` — Preferred part + private history (plus `POST /api/me/claim` to merge `localStorage` anonymous runs on sign-in).
-- `POST /api/auth/{google,email/start,email/verify,logout}` — Optional auth endpoints.
+- `POST /api/runs` — Record run (anonymous), return updated personal best/delta, async-update aggregate counters.
 - `POST /api/admin/publish` — Signed bearer-token endpoint used by `choir-ingest publish`.
 
 ---
@@ -261,6 +259,5 @@ Because 300-DPI scanned hymnals (`Advent 2.pdf`, `Advent 3.pdf`) still cause occ
    - AudioWorklet octave-equivalent YIN/pYIN engine + speaker-bleed AEC/gating + smooth hit/miss gradient trace.
    - `baml/recap.baml` WASM logic + Rocksmith-style end-of-run recap + one-tap `Practice Weakest Phrase`.
    - Anonymous Home aggregate metrics (`parts rehearsed` pulse strip).
-3. **Phase 3 — Optional Accounts & Polish**
-   - Google OAuth + Email OTP login, `localStorage` run-history merge, personal bests & preferred part sync.
+3. **Phase 3 — Polish**
    - Offline PWA caching and real-device QA pass on iPhone Safari + MacBook.

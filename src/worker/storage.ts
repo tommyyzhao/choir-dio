@@ -665,7 +665,6 @@ export class ChoirRepository {
 
   async recordRun(
     body: RunSubmissionBody,
-    userId: number | null,
     waitUntil: (promise: Promise<unknown>) => void,
   ): Promise<RecordRunResponse> {
     const songSlug = typeof body.song_slug === "string" ? body.song_slug.trim() : "";
@@ -690,8 +689,7 @@ export class ChoirRepository {
       );
     }
 
-    const rawAnonId = typeof body.anon_client_id === "string" ? body.anon_client_id.trim() : "";
-    const anonClientId = rawAnonId || (userId !== null ? `user:${userId}` : "");
+    const anonClientId = typeof body.anon_client_id === "string" ? body.anon_client_id.trim() : "";
     if (!anonClientId || anonClientId.length > 128) {
       throw new HttpError(400, "anon_client_id is required");
     }
@@ -719,46 +717,25 @@ export class ChoirRepository {
         : null;
 
     // Query 1: Fetch song identity, R2 key, and previous personal best in a single indexed SQL statement.
-    const lookupStmt =
-      userId !== null
-        ? this.db
-            .prepare(`
-              SELECT
-                s.id AS song_id,
-                s.r2_key AS r2_key,
-                (
-                  SELECT MAX(pr.accuracy_pct)
-                  FROM practice_runs pr
-                  WHERE pr.user_id = ?1
-                    AND pr.song_id = s.id
-                    AND pr.part = ?2
-                    AND pr.mic_enabled = 1
-                    AND pr.accuracy_pct IS NOT NULL
-                ) AS previous_best_pct
-              FROM songs s
-              WHERE s.slug = ?3
-              LIMIT 1
-            `)
-            .bind(userId, body.part, songSlug)
-        : this.db
-            .prepare(`
-              SELECT
-                s.id AS song_id,
-                s.r2_key AS r2_key,
-                (
-                  SELECT MAX(pr.accuracy_pct)
-                  FROM practice_runs pr
-                  WHERE pr.anon_client_id = ?1
-                    AND pr.song_id = s.id
-                    AND pr.part = ?2
-                    AND pr.mic_enabled = 1
-                    AND pr.accuracy_pct IS NOT NULL
-                ) AS previous_best_pct
-              FROM songs s
-              WHERE s.slug = ?3
-              LIMIT 1
-            `)
-            .bind(anonClientId, body.part, songSlug);
+    const lookupStmt = this.db
+      .prepare(`
+          SELECT
+            s.id AS song_id,
+            s.r2_key AS r2_key,
+            (
+              SELECT MAX(pr.accuracy_pct)
+              FROM practice_runs pr
+              WHERE pr.anon_client_id = ?1
+                AND pr.song_id = s.id
+                AND pr.part = ?2
+                AND pr.mic_enabled = 1
+                AND pr.accuracy_pct IS NOT NULL
+            ) AS previous_best_pct
+          FROM songs s
+          WHERE s.slug = ?3
+          LIMIT 1
+        `)
+      .bind(anonClientId, body.part, songSlug);
 
     const lookup = await lookupStmt.first<RunLookupRow>();
     if (!lookup) {
@@ -787,16 +764,15 @@ export class ChoirRepository {
     const inserted = await this.db
       .prepare(`
         INSERT INTO practice_runs (
-          user_id, anon_client_id, song_id, part, mic_enabled,
+          anon_client_id, song_id, part, mic_enabled,
           accuracy_pct, phrase_scores_json, weakest_phrase_idx, tempo_scale, completed_at, client_run_id
         ) VALUES (
-          ?1, ?2, ?3, ?4, ?5,
-          ?6, ?7, ?8, ?9, COALESCE(?10, strftime('%Y-%m-%dT%H:%M:%fZ', 'now')), ?11
+          ?1, ?2, ?3, ?4,
+          ?5, ?6, ?7, ?8, COALESCE(?9, strftime('%Y-%m-%dT%H:%M:%fZ', 'now')), ?10
         )
         RETURNING id, completed_at
       `)
       .bind(
-        userId,
         anonClientId,
         lookup.song_id,
         recap.part,

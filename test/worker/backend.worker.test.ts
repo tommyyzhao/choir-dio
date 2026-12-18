@@ -9,9 +9,7 @@ import migration0002 from "../../migrations/0002_auth_and_indexes.sql?raw";
 import migration0003 from "../../migrations/0003_optimize_indexes.sql?raw";
 import migration0004 from "../../migrations/0004_service_date_rollover_index.sql?raw";
 import {
-  type ClaimRunsResponse,
   type HomeResponse,
-  type MeResponse,
   PartName,
   type PublishPayload,
   type RecordRunResponse,
@@ -19,8 +17,7 @@ import {
   type SongScore,
   type SongSearchResponse,
 } from "../../src/shared/baml.js";
-import { createApp, type WorkerAppDeps } from "../../src/worker/app.js";
-import { MemoryConsoleEmailSender, ResendEmailSender } from "../../src/worker/auth.js";
+import { createApp } from "../../src/worker/app.js";
 import type { HealthResponse, PublishResponse, WorkerEnv } from "../../src/worker/contracts.js";
 import { ACTIVE_SERVICE_SET_ID_SQL } from "../../src/worker/service-schedule.js";
 
@@ -79,22 +76,8 @@ function makeTestEnv(overrides: Partial<WorkerEnv> = {}): WorkerEnv {
   return {
     ...baseBindings,
     ADMIN_PUBLISH_TOKEN: ADMIN_TOKEN,
-    GOOGLE_CLIENT_ID: "google-client-id-123",
-    GOOGLE_CLIENT_SECRET: "google-client-secret-456",
     ...overrides,
   };
-}
-
-function extractCookies(headers: Headers): string {
-  const rawList =
-    typeof (headers as { getSetCookie?: () => string[] }).getSetCookie === "function"
-      ? (headers as { getSetCookie: () => string[] }).getSetCookie()
-      : [headers.get("Set-Cookie") ?? ""].filter(Boolean);
-
-  return rawList
-    .map((entry) => entry.split(";")[0]?.trim() ?? "")
-    .filter(Boolean)
-    .join("; ");
 }
 
 async function dispatch(
@@ -559,391 +542,6 @@ describe("Choir-Dio Worker Backend (D1 + R2 + Cache API + BAML WASM)", () => {
     );
   });
 
-  it("handles Email OTP salted SHA-256 auth, attempt cap, rate limits, /api/me, and idempotent claim merge", async () => {
-    const emailSender = new MemoryConsoleEmailSender();
-    const deps: WorkerAppDeps = { emailSender };
-    const app = createApp(deps);
-    await publishGoldenFixtureSet(app);
-
-    // Anonymous /api/me returns 200 unauthenticated; mutations return 401
-    const anonMeRes = await dispatch(app, new Request("https://choir-dio.test/api/me"));
-    expect(anonMeRes.status).toBe(200);
-    const anonMe = (await anonMeRes.json()) as MeResponse;
-    expect(anonMe.authenticated).toBe(false);
-    expect(anonMe.user).toBeNull();
-
-    const unauthPatch = await dispatch(
-      app,
-      new Request("https://choir-dio.test/api/me", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ preferred_part: PartName.Alto }),
-      }),
-    );
-    expect(unauthPatch.status).toBe(401);
-
-    // Record an anonymous run on the server first
-    const anonClientId = "anon-claim-user-99";
-    await dispatch(
-      app,
-      new Request("https://choir-dio.test/api/runs", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          anon_client_id: anonClientId,
-          song_slug: oComeScore.slug,
-          part: PartName.Alto,
-          mic_enabled: true,
-          tempo_scale: 1,
-          phrase_scores: [
-            {
-              phrase_index: 0,
-              section_name: "Verse",
-              accuracy_pct: 80,
-              voiced_frames: 10,
-              in_pocket_frames: 8,
-              mean_abs_cents: 18,
-            },
-          ],
-        }),
-      }),
-    );
-
-    // Start Email OTP & verify dev_code is omitted on public prod host / when RESEND_API_KEY set
-    const prodStartRes = await dispatch(
-      app,
-      new Request("https://choir-dio.app/api/auth/email/start", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email: "singer@example.org" }),
-      }),
-    );
-    expect(prodStartRes.status).toBe(200);
-    const prodStart = (await prodStartRes.json()) as { ok: boolean; dev_code?: string };
-    expect(prodStart.ok).toBe(true);
-    expect(prodStart.dev_code).toBeUndefined();
-    expect(emailSender.sent).toHaveLength(1);
-
-    // Localhost start includes dev_code & verify attempt cap (5 wrong -> 429)
-    const localStartRes = await dispatch(
-      app,
-      new Request("http://127.0.0.1:8787/api/auth/email/start", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email: "singer@example.org" }),
-      }),
-    );
-    expect(localStartRes.status).toBe(200);
-    const localStart = (await localStartRes.json()) as { ok: boolean; dev_code?: string };
-    expect(localStart.dev_code).toMatch(/^\d{6}$/);
-
-    // 5 failed attempts -> 401, 6th -> 429
-    for (let i = 0; i < 5; i++) {
-      const badVerify = await dispatch(
-        app,
-        new Request("https://choir-dio.test/api/auth/email/verify", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ email: "singer@example.org", code: "000000" }),
-        }),
-      );
-      expect(badVerify.status).toBe(401);
-    }
-    const lockedVerify = await dispatch(
-      app,
-      new Request("https://choir-dio.test/api/auth/email/verify", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email: "singer@example.org", code: localStart.dev_code }),
-      }),
-    );
-    expect(lockedVerify.status).toBe(429);
-
-    // 3rd OTP request succeeds; 4th within 10 minutes hits rate limit (429)
-    const thirdStartRes = await dispatch(
-      app,
-      new Request("https://choir-dio.test/api/auth/email/start", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email: "singer@example.org" }),
-      }),
-    );
-    expect(thirdStartRes.status).toBe(200);
-    const thirdStart = (await thirdStartRes.json()) as { dev_code?: string };
-    expect(thirdStart.dev_code).toMatch(/^\d{6}$/);
-
-    const rateLimitedRes = await dispatch(
-      app,
-      new Request("https://choir-dio.test/api/auth/email/start", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email: "singer@example.org" }),
-      }),
-    );
-    expect(rateLimitedRes.status).toBe(429);
-    expect(rateLimitedRes.headers.get("Retry-After")).toBe("60");
-
-    // Verify valid 3rd code -> HttpOnly; Secure; SameSite=Lax cookie
-    const verifyRes = await dispatch(
-      app,
-      new Request("https://choir-dio.test/api/auth/email/verify", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          email: "singer@example.org",
-          code: thirdStart.dev_code,
-        }),
-      }),
-    );
-    expect(verifyRes.status).toBe(200);
-    const setCookieHeader = verifyRes.headers.get("Set-Cookie") ?? "";
-    expect(setCookieHeader).toContain("choir_session=");
-    expect(setCookieHeader).toContain("HttpOnly");
-    expect(setCookieHeader).toContain("Secure");
-    expect(setCookieHeader).toContain("SameSite=Lax");
-    const sessionCookie = extractCookies(verifyRes.headers);
-
-    // OTP replay fails
-    const replayRes = await dispatch(
-      app,
-      new Request("https://choir-dio.test/api/auth/email/verify", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          email: "singer@example.org",
-          code: thirdStart.dev_code,
-        }),
-      }),
-    );
-    expect(replayRes.status).toBe(401);
-
-    // PATCH /api/me updates preferred_part and display_name
-    const patchRes = await dispatch(
-      app,
-      new Request("https://choir-dio.test/api/me", {
-        method: "PATCH",
-        headers: {
-          Cookie: sessionCookie,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          preferred_part: PartName.Alto,
-          display_name: "Ada Choir",
-        }),
-      }),
-    );
-    expect(patchRes.status).toBe(200);
-
-    // Idempotent POST /api/me/claim merges server anon runs + localStorage offline runs once
-    const claimPayload = {
-      anon_client_id: anonClientId,
-      runs: [
-        {
-          song_slug: oldHundredthScore.slug,
-          part: PartName.Alto,
-          mic_enabled: true,
-          accuracy_pct: 92,
-          tempo_scale: 1,
-          completed_at: "2026-12-04T10:00:00.000Z",
-          phrase_scores: [
-            {
-              phrase_index: 0,
-              section_name: "Verse",
-              accuracy_pct: 92,
-              voiced_frames: 25,
-              in_pocket_frames: 23,
-              mean_abs_cents: 11,
-            },
-          ],
-        },
-      ],
-    };
-
-    const claim1Res = await dispatch(
-      app,
-      new Request("https://choir-dio.test/api/me/claim", {
-        method: "POST",
-        headers: {
-          Cookie: sessionCookie,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify(claimPayload),
-      }),
-    );
-    expect(claim1Res.status).toBe(200);
-    const claim1 = (await claim1Res.json()) as ClaimRunsResponse;
-    expect(claim1.claimed_count).toBe(1);
-    expect(claim1.imported_count).toBe(1);
-
-    // Second identical claim is completely idempotent
-    const claim2Res = await dispatch(
-      app,
-      new Request("https://choir-dio.test/api/me/claim", {
-        method: "POST",
-        headers: {
-          Cookie: sessionCookie,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify(claimPayload),
-      }),
-    );
-    expect(claim2Res.status).toBe(200);
-    const claim2 = (await claim2Res.json()) as ClaimRunsResponse;
-    expect(claim2.claimed_count).toBe(0);
-    expect(claim2.imported_count).toBe(0);
-
-    // GET /api/me returns profile, runs, and personal bests
-    const meRes = await dispatch(
-      app,
-      new Request("https://choir-dio.test/api/me", {
-        headers: { Cookie: sessionCookie },
-      }),
-    );
-    expect(meRes.status).toBe(200);
-    const me = (await meRes.json()) as MeResponse;
-    expect(me.authenticated).toBe(true);
-    expect(me.user?.display_name).toBe("Ada Choir");
-    expect(me.user?.preferred_part).toBe(PartName.Alto);
-    expect(me.runs).toHaveLength(2);
-    expect(me.personal_bests).toHaveLength(2);
-
-    // Logout clears session cookie & invalidates token in D1
-    const logoutRes = await dispatch(
-      app,
-      new Request("https://choir-dio.test/api/auth/logout", {
-        method: "POST",
-        headers: { Cookie: sessionCookie },
-      }),
-    );
-    expect(logoutRes.status).toBe(200);
-    expect(logoutRes.headers.get("Set-Cookie")).toContain("Max-Age=0");
-
-    const postLogoutMeRes = await dispatch(
-      app,
-      new Request("https://choir-dio.test/api/me", {
-        headers: { Cookie: sessionCookie },
-      }),
-    );
-    const postLogoutMe = (await postLogoutMeRes.json()) as MeResponse;
-    expect(postLogoutMe.authenticated).toBe(false);
-  });
-
-  it("supports Resend REST EmailSender adapter cleanly when RESEND_API_KEY is configured", async () => {
-    const calls: Array<{ url: string; auth: string | null; body: unknown }> = [];
-    const resend = new ResendEmailSender({
-      apiKey: "re_test_key",
-      from: "Choir <choir@example.org>",
-      fetchImpl: async (input, init) => {
-        const headers = new Headers(init?.headers);
-        calls.push({
-          url: String(input),
-          auth: headers.get("Authorization"),
-          body: JSON.parse(String(init?.body ?? "{}")),
-        });
-        return new Response(JSON.stringify({ id: "email_123" }), { status: 200 });
-      },
-    });
-
-    await resend.send({
-      to: "tenor@example.org",
-      subject: "Code",
-      text: "123456",
-    });
-    expect(calls).toHaveLength(1);
-    expect(calls[0]?.url).toBe("https://api.resend.com/emails");
-    expect(calls[0]?.auth).toBe("Bearer re_test_key");
-  });
-
-  it("executes native Google OAuth 2.0 PKCE flow with D1 oauth_states and CSRF cookie binding", async () => {
-    let seenCodeVerifier = "";
-    const app = createApp({
-      oauthFetch: async (input, init) => {
-        const url = String(input);
-        if (url === "https://oauth2.googleapis.com/token") {
-          const params = new URLSearchParams(String(init?.body ?? ""));
-          seenCodeVerifier = params.get("code_verifier") ?? "";
-          return new Response(JSON.stringify({ access_token: "goog-access-token" }), {
-            status: 200,
-          });
-        }
-        if (url === "https://openidconnect.googleapis.com/v1/userinfo") {
-          return new Response(
-            JSON.stringify({
-              sub: "google-sub-777",
-              email: "soprano@example.org",
-              email_verified: true,
-              name: "Clara Soprano",
-            }),
-            { status: 200 },
-          );
-        }
-        return new Response("unexpected", { status: 500 });
-      },
-    });
-
-    const startRes = await dispatch(
-      app,
-      new Request("https://choir-dio.test/api/auth/google?redirect_to=/song/old-hundredth"),
-    );
-    expect(startRes.status).toBe(302);
-    const location = startRes.headers.get("Location");
-    expect(location).toBeTruthy();
-    const googleUrl = new URL(location ?? "https://invalid");
-    expect(googleUrl.origin).toBe("https://accounts.google.com");
-    expect(googleUrl.searchParams.get("code_challenge_method")).toBe("S256");
-    const state = googleUrl.searchParams.get("state") ?? "";
-    const codeChallenge = googleUrl.searchParams.get("code_challenge") ?? "";
-    expect(state.length).toBeGreaterThan(10);
-    expect(codeChallenge.length).toBeGreaterThan(20);
-    const stateCookie = extractCookies(startRes.headers);
-    expect(stateCookie).toContain("choir_oauth_state=");
-
-    // Missing cookie rejects callback (CSRF guard)
-    const missingCookieRes = await dispatch(
-      app,
-      new Request(
-        `https://choir-dio.test/api/auth/google/callback?code=auth-code-1&state=${encodeURIComponent(state)}`,
-      ),
-    );
-    expect(missingCookieRes.status).toBe(400);
-
-    // Valid callback exchanges PKCE verifier, creates session, and redirects cleanly
-    const cbRes = await dispatch(
-      app,
-      new Request(
-        `https://choir-dio.test/api/auth/google/callback?code=auth-code-1&state=${encodeURIComponent(state)}`,
-        { headers: { Cookie: stateCookie } },
-      ),
-    );
-    expect(cbRes.status).toBe(302);
-    expect(cbRes.headers.get("Location")).toBe("/song/old-hundredth");
-    expect(seenCodeVerifier.length).toBeGreaterThanOrEqual(43);
-
-    const sessionCookie = extractCookies(cbRes.headers);
-    expect(sessionCookie).toContain("choir_session=");
-
-    // Replaying consumed state fails
-    const replayCbRes = await dispatch(
-      app,
-      new Request(
-        `https://choir-dio.test/api/auth/google/callback?code=auth-code-1&state=${encodeURIComponent(state)}`,
-        { headers: { Cookie: stateCookie } },
-      ),
-    );
-    expect(replayCbRes.status).toBe(400);
-
-    const meRes = await dispatch(
-      app,
-      new Request("https://choir-dio.test/api/me", {
-        headers: { Cookie: sessionCookie },
-      }),
-    );
-    const me = (await meRes.json()) as MeResponse;
-    expect(me.authenticated).toBe(true);
-    expect(me.user?.email).toBe("soprano@example.org");
-    expect(me.user?.display_name).toBe("Clara Soprano");
-  });
-
   it("verifies hot SQLite queries use indexes via EXPLAIN QUERY PLAN", async () => {
     const planChecks: Array<{ name: string; sql: string; binds: unknown[] }> = [
       {
@@ -992,16 +590,6 @@ describe("Choir-Dio Worker Backend (D1 + R2 + Cache API + BAML WASM)", () => {
         binds: [],
       },
       {
-        name: "personal best user lookup",
-        sql: `
-          EXPLAIN QUERY PLAN
-          SELECT MAX(pr.accuracy_pct)
-          FROM practice_runs pr
-          WHERE pr.user_id = ?1 AND pr.song_id = ?2 AND pr.part = ?3 AND pr.mic_enabled = 1 AND pr.accuracy_pct IS NOT NULL
-        `,
-        binds: [1, 1, "Tenor"],
-      },
-      {
         name: "personal best anon lookup",
         sql: `
           EXPLAIN QUERY PLAN
@@ -1010,53 +598,6 @@ describe("Choir-Dio Worker Backend (D1 + R2 + Cache API + BAML WASM)", () => {
           WHERE pr.anon_client_id = ?1 AND pr.song_id = ?2 AND pr.part = ?3 AND pr.mic_enabled = 1 AND pr.accuracy_pct IS NOT NULL
         `,
         binds: ["anon-1", 1, "Tenor"],
-      },
-      {
-        name: "me user runs history",
-        sql: `
-          EXPLAIN QUERY PLAN
-          SELECT pr.id, s.slug, s.title, pr.part, pr.mic_enabled, pr.accuracy_pct, pr.weakest_phrase_idx, pr.tempo_scale, pr.completed_at
-          FROM practice_runs pr
-          JOIN songs s ON s.id = pr.song_id
-          WHERE pr.user_id = ?1
-          ORDER BY pr.completed_at DESC, pr.id DESC
-          LIMIT 200
-        `,
-        binds: [1],
-      },
-      {
-        name: "session user join",
-        sql: `
-          EXPLAIN QUERY PLAN
-          SELECT u.id, u.email
-          FROM sessions s
-          JOIN users u ON u.id = s.user_id
-          WHERE s.token_hash = ?1 AND s.expires_at > ?2
-          LIMIT 1
-        `,
-        binds: ["hash", "2026-01-01T00:00:00Z"],
-      },
-      {
-        name: "active email otp lookup",
-        sql: `
-          EXPLAIN QUERY PLAN
-          SELECT id, code_hash, consumed_at
-          FROM email_otps
-          WHERE email = ?1
-          ORDER BY created_at DESC, id DESC
-          LIMIT 1
-        `,
-        binds: ["singer@example.org"],
-      },
-      {
-        name: "google user lookup by sub",
-        sql: "EXPLAIN QUERY PLAN SELECT id, email FROM users WHERE google_sub = ?1 LIMIT 1",
-        binds: ["sub-1"],
-      },
-      {
-        name: "google user lookup by email",
-        sql: "EXPLAIN QUERY PLAN SELECT id, email FROM users WHERE email = ?1 LIMIT 1",
-        binds: ["singer@example.org"],
       },
     ];
 
@@ -1068,9 +609,7 @@ describe("Choir-Dio Worker Backend (D1 + R2 + Cache API + BAML WASM)", () => {
       expect(planText, `${check.name}: ${planText}`).toMatch(/USING|VIRTUAL TABLE/);
       expect(planText, `${check.name}: ${planText}`).not.toContain("USE TEMP B-TREE FOR ORDER BY");
       expect(planText, `${check.name}: ${planText}`).not.toContain("SCAN practice_runs");
-      expect(planText, `${check.name}: ${planText}`).not.toContain("SCAN email_otps");
       expect(planText, `${check.name}: ${planText}`).not.toContain("SCAN service_sets");
-      expect(planText, `${check.name}: ${planText}`).not.toContain("SCAN users");
     }
   });
 

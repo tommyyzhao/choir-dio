@@ -5,12 +5,6 @@ export interface WorkerEnv {
   BUCKET: R2Bucket;
   ASSETS?: Fetcher;
   ADMIN_PUBLISH_TOKEN?: string;
-  GOOGLE_CLIENT_ID?: string;
-  GOOGLE_CLIENT_SECRET?: string;
-  GOOGLE_REDIRECT_URI?: string;
-  RESEND_API_KEY?: string;
-  EMAIL_FROM?: string;
-  ALLOW_DEV_OTP?: string;
   BUILD_SHA?: string;
   SERVICE_TIMEZONE?: string;
   SERVICE_ROLLOVER_HOUR?: string;

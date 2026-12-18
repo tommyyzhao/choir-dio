@@ -1,21 +1,11 @@
 import type { Context } from "hono";
 import { Hono } from "hono/tiny";
-import type {
-  BamlRuntime,
-  ClaimRunsBody,
-  PublishPayload,
-  RunSubmissionBody,
-} from "../shared/baml.js";
-import { ChoirAuth, type EmailSender } from "./auth.js";
+import type { BamlRuntime, PublishPayload, RunSubmissionBody } from "../shared/baml.js";
+import { requireAdminToken } from "./auth.js";
 import { HttpError, type WorkerEnv } from "./contracts.js";
 import { ChoirRepository } from "./storage.js";
 
 export interface WorkerAppDeps {
-  emailSender?: EmailSender;
-  oauthFetch?: (
-    input: Parameters<typeof fetch>[0],
-    init?: Parameters<typeof fetch>[1],
-  ) => Promise<Response>;
   baml?: BamlRuntime;
   cache?: Cache;
   now?: () => Date;
@@ -54,13 +44,6 @@ export function createApp(deps: WorkerAppDeps = {}): Hono<{ Bindings: WorkerEnv 
       serviceTimeZone: env.SERVICE_TIMEZONE,
       sundayRolloverHour: env.SERVICE_ROLLOVER_HOUR,
       now: deps.now,
-    });
-
-  const authFor = (env: WorkerEnv) =>
-    new ChoirAuth({
-      db: env.DB,
-      emailSender: deps.emailSender,
-      oauthFetch: deps.oauthFetch,
     });
 
   app.onError((err, c) => {
@@ -144,100 +127,14 @@ export function createApp(deps: WorkerAppDeps = {}): Hono<{ Bindings: WorkerEnv 
 
   app.post("/api/runs", async (c) => {
     const body = await readJsonBody<RunSubmissionBody>(c);
-    const user = await authFor(c.env).resolveSessionUser(c.req.raw);
-    const result = await repoFor(c.env).recordRun(body, user?.id ?? null, getWaitUntil(c));
+    const result = await repoFor(c.env).recordRun(body, getWaitUntil(c));
     return c.json(result, 201, {
       "Cache-Control": "no-store",
     });
   });
 
-  app.get("/api/me", async (c) => {
-    const me = await authFor(c.env).getMeForRequest(c.req.raw);
-    return c.json(me, 200, {
-      "Cache-Control": "no-store",
-    });
-  });
-
-  app.patch("/api/me", async (c) => {
-    const auth = authFor(c.env);
-    const user = await auth.resolveSessionUser(c.req.raw);
-    if (!user) {
-      return c.json({ error: "Authentication required" }, 401);
-    }
-    const body = await readJsonBody<{ preferred_part?: unknown; display_name?: unknown }>(c);
-    const updated = await auth.updateMe(user, body);
-    return c.json(updated, 200, {
-      "Cache-Control": "no-store",
-    });
-  });
-
-  app.post("/api/me/claim", async (c) => {
-    const auth = authFor(c.env);
-    const user = await auth.resolveSessionUser(c.req.raw);
-    if (!user) {
-      return c.json({ error: "Authentication required" }, 401);
-    }
-    const body = await readJsonBody<ClaimRunsBody>(c);
-    const claimed = await auth.claimRuns(user, body);
-    return c.json(claimed, 200, {
-      "Cache-Control": "no-store",
-    });
-  });
-
-  app.get("/api/auth/google", async (c) => {
-    const { redirectUrl, stateCookie } = await authFor(c.env).startGoogleOAuth(c.req.url, c.env);
-    const headers = new Headers({
-      Location: redirectUrl,
-      "Cache-Control": "no-store",
-    });
-    headers.append("Set-Cookie", stateCookie);
-    return new Response(null, { status: 302, headers });
-  });
-
-  app.get("/api/auth/google/callback", async (c) => {
-    const { redirectTo, sessionCookie, clearOAuthCookie } = await authFor(
-      c.env,
-    ).completeGoogleOAuth(c.req.raw, c.env);
-    const headers = new Headers({
-      Location: redirectTo,
-      "Cache-Control": "no-store",
-    });
-    headers.append("Set-Cookie", sessionCookie);
-    headers.append("Set-Cookie", clearOAuthCookie);
-    return new Response(null, { status: 302, headers });
-  });
-
-  app.post("/api/auth/email/start", async (c) => {
-    const body = await readJsonBody<{ email?: unknown }>(c);
-    const result = await authFor(c.env).startEmailOtp(body, c.req.url, c.env);
-    return c.json(result, 200, {
-      "Cache-Control": "no-store",
-    });
-  });
-
-  app.post("/api/auth/email/verify", async (c) => {
-    const body = await readJsonBody<{
-      email?: unknown;
-      code?: unknown;
-      anon_client_id?: unknown;
-    }>(c);
-    const { body: result, sessionCookie } = await authFor(c.env).verifyEmailOtp(body);
-    return c.json(result, 200, {
-      "Set-Cookie": sessionCookie,
-      "Cache-Control": "no-store",
-    });
-  });
-
-  app.post("/api/auth/logout", async (c) => {
-    const { ok, clearSessionCookie } = await authFor(c.env).logout(c.req.raw);
-    return c.json({ ok }, 200, {
-      "Set-Cookie": clearSessionCookie,
-      "Cache-Control": "no-store",
-    });
-  });
-
   app.post("/api/admin/publish", async (c) => {
-    await authFor(c.env).requireAdminToken(c.req.raw, c.env);
+    await requireAdminToken(c.req.raw, c.env);
     const payload = await readJsonBody<PublishPayload>(c);
     const result = await repoFor(c.env).publishService(payload);
     return c.json(result, 200, {

@@ -1,26 +1,19 @@
 import {
-  type ClaimRunsResponse,
-  type EmailOtpStartResponse,
-  type EmailOtpVerifyResponse,
   getPartNotes,
   type HomePulse,
   type HomeResponse,
   isPartName,
-  type MeResponse,
   PART_NAMES,
   PartName,
-  type PersonalBestRecord,
   type Phrase,
   type PhraseScore,
   type PitchSample,
   type PracticeRunInput,
-  type PracticeRunRecord,
   type RecapSummary,
   type RecordRunResponse,
   type SongDetailResponse,
   type SongScore,
   type SongSearchResponse,
-  type UserProfile,
 } from "../../shared/baml.js";
 import {
   CHORAL_POCKET_CENTS,
@@ -42,18 +35,11 @@ import {
 const STORAGE_KEYS = {
   anonClientId: "choir_dio_anon_client_id",
   preferredPart: "choir_dio_preferred_part",
-  anonRuns: "choir_dio_anon_runs",
   personalBests: "choir_dio_personal_bests",
   mastery: "choir_dio_mastery_v1",
   stagePrefs: "choir_dio_stage_prefs",
   bleedHintDismissed: "choir_dio_bleed_hint_dismissed",
 } as const;
-
-const MAX_LOCAL_ANON_RUNS = 50;
-
-export interface StoredAnonRun extends PracticeRunInput {
-  client_run_id: string;
-}
 
 export type PersistedViewMode = "split" | "sheet" | "pitch";
 
@@ -81,12 +67,8 @@ export interface ClientSessionOptions {
 export interface ClientSessionSnapshot {
   anonClientId: string;
   preferredPart: PartName;
-  user: UserProfile | null;
-  authenticated: boolean;
   personalBests: Record<string, number>;
   mastery: Record<string, MasteryRecord>;
-  historyRuns: PracticeRunRecord[];
-  anonRunsCount: number;
   prefs: StagePreferences;
   bleedHintDismissed: boolean;
 }
@@ -488,7 +470,7 @@ function normalizeServerRecap(
 
 /**
  * Deep client state & API module owning anonymous localStorage persistence,
- * account session/OTP/OAuth sync, anonymous run claiming, and song/run APIs.
+ * and song/run APIs.
  */
 export class ClientSession {
   private readonly storage: Storage;
@@ -500,12 +482,8 @@ export class ClientSession {
 
   private anonClientId: string;
   private preferredPart: PartName;
-  private user: UserProfile | null = null;
-  private authenticated = false;
   private personalBests: Record<string, number> = {};
   private mastery: Record<string, MasteryRecord> = {};
-  private historyRuns: PracticeRunRecord[] = [];
-  private anonRuns: StoredAnonRun[] = [];
   private prefs: StagePreferences;
   private bleedHintDismissed: boolean;
 
@@ -529,7 +507,6 @@ export class ClientSession {
     const storedPart = this.storage.getItem(STORAGE_KEYS.preferredPart);
     this.preferredPart = storedPart && isPartName(storedPart) ? storedPart : PartName.Soprano;
 
-    this.anonRuns = this.readJson<StoredAnonRun[]>(STORAGE_KEYS.anonRuns, []);
     this.personalBests = this.readJson<Record<string, number>>(STORAGE_KEYS.personalBests, {});
     const storedMastery = this.readJson<Record<string, MasteryRecord>>(STORAGE_KEYS.mastery, {});
     this.mastery =
@@ -570,12 +547,8 @@ export class ClientSession {
     return {
       anonClientId: this.anonClientId,
       preferredPart: this.preferredPart,
-      user: this.user,
-      authenticated: this.authenticated,
       personalBests: { ...this.personalBests },
       mastery: cloneMasteryMap(this.mastery),
-      historyRuns: [...this.historyRuns],
-      anonRunsCount: this.anonRuns.length,
       prefs: { ...this.prefs, tempoBySlug: { ...this.prefs.tempoBySlug } },
       bleedHintDismissed: this.bleedHintDismissed,
     };
@@ -674,19 +647,6 @@ export class ClientSession {
     this.preferredPart = part;
     this.safeSetItem(STORAGE_KEYS.preferredPart, part);
     this.notify();
-
-    if (this.authenticated) {
-      try {
-        const res = await this.requestJson<{ user: UserProfile }>("/api/me", {
-          method: "PATCH",
-          body: JSON.stringify({ preferred_part: part }),
-        });
-        this.user = res.user;
-        this.notify();
-      } catch {
-        // Keep optimistic local preference when offline.
-      }
-    }
   }
 
   async loadHome(): Promise<HomeResponse> {
@@ -726,45 +686,6 @@ export class ClientSession {
     return promise;
   }
 
-  async loadMe(): Promise<MeResponse> {
-    const res = await this.requestJson<MeResponse>("/api/me");
-    this.authenticated = Boolean(res.authenticated && res.user);
-    this.user = res.user;
-    this.historyRuns = res.runs ?? [];
-    this.mergePersonalBests(res.personal_bests);
-
-    if (this.authenticated && res.user?.preferred_part && isPartName(res.user.preferred_part)) {
-      this.preferredPart = res.user.preferred_part;
-      this.safeSetItem(STORAGE_KEYS.preferredPart, this.preferredPart);
-    }
-
-    if (this.authenticated && this.anonRuns.length > 0) {
-      await this.claimAnonymousRuns();
-      const refreshed = await this.requestJson<MeResponse>("/api/me");
-      this.historyRuns = refreshed.runs ?? this.historyRuns;
-      this.mergePersonalBests(refreshed.personal_bests);
-    }
-
-    this.notify();
-    return res;
-  }
-
-  private mergePersonalBests(list: PersonalBestRecord[] | undefined): void {
-    if (!list || list.length === 0) return;
-    let changed = false;
-    for (const pb of list) {
-      const key = bestKey(pb.song_slug, pb.part);
-      const current = this.personalBests[key];
-      if (current === undefined || pb.best_accuracy_pct > current) {
-        this.personalBests[key] = pb.best_accuracy_pct;
-        changed = true;
-      }
-    }
-    if (changed) {
-      this.safeSetItem(STORAGE_KEYS.personalBests, JSON.stringify(this.personalBests));
-    }
-  }
-
   async submitRun(
     run: PracticeRunInput,
     phrases: readonly Phrase[],
@@ -776,12 +697,6 @@ export class ClientSession {
     const clientRunId = generateClientUuid();
     const completedAt = run.completed_at ?? new Date().toISOString();
 
-    const storedRun: StoredAnonRun = {
-      ...run,
-      completed_at: completedAt,
-      client_run_id: clientRunId,
-    };
-
     const key = bestKey(run.song_slug, run.part);
     if (localRecap.mic_enabled && (prevBest === null || localRecap.accuracy_pct > prevBest)) {
       this.personalBests[key] = localRecap.accuracy_pct;
@@ -789,7 +704,6 @@ export class ClientSession {
     }
 
     let finalRecap: RecapSummaryWithInsights = insights ? { ...localRecap, insights } : localRecap;
-    let syncedToServer = false;
 
     try {
       const payload = {
@@ -817,91 +731,12 @@ export class ClientSession {
           }
         }
       }
-      syncedToServer = true;
     } catch {
-      // Offline or transient network failure: preserve run locally for future claim.
-    }
-
-    if (!this.authenticated || !syncedToServer) {
-      this.anonRuns = [storedRun, ...this.anonRuns].slice(0, MAX_LOCAL_ANON_RUNS);
-      this.safeSetItem(STORAGE_KEYS.anonRuns, JSON.stringify(this.anonRuns));
-    } else {
-      this.historyRuns = [
-        {
-          id: Date.now(),
-          song_slug: run.song_slug,
-          part: run.part,
-          mic_enabled: run.mic_enabled,
-          accuracy_pct: finalRecap.mic_enabled ? finalRecap.accuracy_pct : null,
-          weakest_phrase_idx: finalRecap.weakest_phrase_idx ?? null,
-          tempo_scale: run.tempo_scale,
-          completed_at: completedAt,
-        },
-        ...this.historyRuns,
-      ];
+      // Offline: keep the local recap.
     }
 
     this.notify();
     return finalRecap;
-  }
-
-  async claimAnonymousRuns(): Promise<ClaimRunsResponse> {
-    const res = await this.requestJson<ClaimRunsResponse>("/api/me/claim", {
-      method: "POST",
-      body: JSON.stringify({
-        anon_client_id: this.anonClientId,
-        runs: this.anonRuns,
-        preferred_part: this.preferredPart,
-      }),
-    });
-    if (res.ok) {
-      this.anonRuns = [];
-      this.safeSetItem(STORAGE_KEYS.anonRuns, "[]");
-      if (res.user) {
-        this.user = res.user;
-      }
-      this.notify();
-    }
-    return res;
-  }
-
-  async startEmailOtp(email: string): Promise<EmailOtpStartResponse> {
-    return this.requestJson<EmailOtpStartResponse>("/api/auth/email/start", {
-      method: "POST",
-      body: JSON.stringify({ email: email.trim() }),
-    });
-  }
-
-  async verifyEmailOtp(email: string, code: string): Promise<EmailOtpVerifyResponse> {
-    const res = await this.requestJson<EmailOtpVerifyResponse>("/api/auth/email/verify", {
-      method: "POST",
-      body: JSON.stringify({
-        email: email.trim(),
-        code: code.trim(),
-        anon_client_id: this.anonClientId,
-      }),
-    });
-    if (res.ok) {
-      this.authenticated = true;
-      this.user = res.user;
-      await this.loadMe().catch(() => undefined);
-      this.notify();
-    }
-    return res;
-  }
-
-  getGoogleAuthUrl(redirectTo = "/"): string {
-    return `${this.baseUrl}/api/auth/google?redirect_to=${encodeURIComponent(redirectTo)}`;
-  }
-
-  async logout(): Promise<void> {
-    await this.requestJson<{ ok: boolean }>("/api/auth/logout", {
-      method: "POST",
-    });
-    this.authenticated = false;
-    this.user = null;
-    this.historyRuns = [];
-    this.notify();
   }
 
   private async requestJson<T>(path: string, init?: RequestInit): Promise<T> {

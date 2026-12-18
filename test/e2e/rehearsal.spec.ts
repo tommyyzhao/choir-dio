@@ -615,11 +615,9 @@ test.describe("choir-dio E2E rehearsal smoke", () => {
 
     const anonStorage = await page.evaluate(() => ({
       anonClientId: localStorage.getItem("choir_dio_anon_client_id"),
-      anonRuns: localStorage.getItem("choir_dio_anon_runs"),
       personalBests: localStorage.getItem("choir_dio_personal_bests"),
     }));
     expect(anonStorage.anonClientId).toBeTruthy();
-    expect(JSON.parse(anonStorage.anonRuns ?? "[]").length).toBeGreaterThanOrEqual(1);
     expect(
       Object.keys(JSON.parse(anonStorage.personalBests ?? "{}")).length,
     ).toBeGreaterThanOrEqual(1);
