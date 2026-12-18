@@ -316,6 +316,9 @@ function score_song_match(song: SongSummary, normalized_query: string, tokens: s
         }
         hit
     });
+    if (tokens.length() > 1 && !all_tokens_hit) {
+        return 0.0;
+    }
     if (all_tokens_hit && tokens.length() > 1) {
         score += 20.0;
     }

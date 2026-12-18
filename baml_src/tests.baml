@@ -720,6 +720,7 @@ testset "recap and home" {
         let by_service = search_songs(songs, "trinity 17");
         assert.equal(by_service.length(), 1);
         assert.equal(by_service[0].slug, "o-come-o-come-emmanuel");
+        assert.equal(search_songs(songs, "trinity 18").length(), 0);
         let ranked = search_songs(songs, "veni");
         assert.equal(ranked.length(), 1);
         assert.equal(ranked[0].slug, "o-come-o-come-emmanuel");
