@@ -116,6 +116,8 @@ export interface PitchTrackerConfig {
   rmsGate?: number;
   confidenceGate?: number;
   smoothingMs?: number;
+  /** Consecutive voiced hops (within a semitone) before a pitch shows; default 3. */
+  voicedRunHops?: number;
   onsetGraceMs?: number;
   pocketCents?: number;
   driftCents?: number;

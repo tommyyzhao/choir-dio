@@ -521,9 +521,18 @@ export class PitchFrameProcessor {
   private lastTimestampSec = -1;
   private sustainedBleedMs = 0;
   private _bleedHintRecommended = false;
+  // Voicing persistence: a pitch shows only after voicedRunHops consecutive hops within a semitone.
+  // Isolated hits from room rumble (heater, fan, traffic) never chain (measured 4-6% of hops at
+  // 55-100 Hz, -> ~0%; sung tone at >= 10 dB SNR keeps 95-100%): evidence micnoise-20261218.
+  // ponytail: a steady mains/motor hum is a real pitch and still passes; add a learned
+  // stationary-tone notch if users report one.
+  private readonly voicedRunHops: number;
+  private voicedRun = 0;
+  private lastRawHz = 0;
 
   constructor(config?: PitchTrackerConfig) {
     this.smoother = new VibratoCenterSmoother(config?.smoothingMs ?? 65);
+    this.voicedRunHops = config?.voicedRunHops ?? 3;
     this.onsetGraceMs = config?.onsetGraceMs ?? ONSET_GRACE_MS;
     this.pocketCents = config?.pocketCents ?? CHORAL_POCKET_CENTS;
     this.driftCents = config?.driftCents ?? DRIFT_CENTS;
@@ -535,6 +544,7 @@ export class PitchFrameProcessor {
 
   reset(): void {
     this.smoother.reset();
+    this.voicedRun = 0;
     this.lastTimestampSec = -1;
     this.sustainedBleedMs = 0;
     this._bleedHintRecommended = false;
@@ -571,6 +581,12 @@ export class PitchFrameProcessor {
       this.lastTimestampSec >= 0 ? Math.max(0, (timestampSec - this.lastTimestampSec) * 1000) : 16;
     this.lastTimestampSec = timestampSec;
 
+    if (hz !== null) {
+      const r = hz / this.lastRawHz; // within a semitone of the previous hop
+      this.voicedRun = r > 0.944 && r < 1.059 ? this.voicedRun + 1 : 1;
+      this.lastRawHz = hz;
+      if (this.voicedRun < this.voicedRunHops) hz = null;
+    } else this.voicedRun = 0;
     const smoothedHz = this.smoother.push(hz, timestampSec);
     const midiFloat = smoothedHz !== null ? hzToMidiFloat(smoothedHz) : null;
     let targetMidi = ref.myPartMidi;

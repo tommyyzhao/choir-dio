@@ -98,7 +98,7 @@ Runs on Cloudflare Workers Paid ($5/mo for Workers + D1 + R2 + Static Assets, in
 
 ## CI/CD & Verification
 
-- **`deploy/check.ts` (`bun run check`)**: Shared parallel verifier running `baml check && baml test`, `biome check .`, `tsc --noEmit`, the client build, `bun test` (Node) and Vitest in `workerd`, and `scripts/check-bundle-size.ts` (enforcing <= 88 KiB gzip JS, <= 20 KiB gzip CSS, <= 1536 KiB samples, <= 8.5 MiB gzip Worker when `--require-worker` is passed).
+- **`deploy/check.ts` (`bun run check`)**: Shared parallel verifier running `baml check && baml test`, `biome check .`, `tsc --noEmit`, the client build, `bun test` (Node) and Vitest in `workerd`, and `scripts/check-bundle-size.ts` (enforcing <= 89 KiB gzip JS (88 main), <= 20 KiB gzip CSS, <= 1536 KiB samples, <= 8.5 MiB gzip Worker when `--require-worker` is passed).
 - **`.github/workflows/ci.yml`**: Concurrency-cancelled PR/main workflow running two parallel jobs from t=0 with cached Bun and BAML `0.26.0`:
   - `check`: runs `bun deploy/check.ts --require-worker`.
   - `e2e`: builds client in parallel with local D1/fixture seeding and runs the Playwright smoke suite against local `wrangler dev` (`390×844`, `844×390`, `1280×800`) using preinstalled system Chrome on CI when present.

@@ -117,7 +117,7 @@ describe("YinDetector and DSP pipeline", () => {
   });
 
   it("scores octave equivalence with 0¢ error across octaves and flags 100ms onset grace", () => {
-    const processor = new PitchFrameProcessor();
+    const processor = new PitchFrameProcessor({ voicedRunHops: 1 }); // single-frame zone checks
     const refGrace: AccompanimentReference = {
       activeMidis: [69],
       accompanimentGain: 0,
@@ -149,7 +149,7 @@ describe("YinDetector and DSP pipeline", () => {
     expect(highOctaveFrame.isOnsetGrace).toBe(false);
 
     // Drift (50 cents) and off-pitch (95 cents)
-    const driftProc = new PitchFrameProcessor();
+    const driftProc = new PitchFrameProcessor({ voicedRunHops: 1 });
     const driftHz = 440 * 2 ** (52 / 1200);
     const driftFrame = driftProc.process({
       detection: { hz: driftHz, confidence: 0.92, rms: 0.14 },
@@ -160,7 +160,7 @@ describe("YinDetector and DSP pipeline", () => {
     });
     expect(driftFrame.zone).toBe("drift");
 
-    const offProc = new PitchFrameProcessor();
+    const offProc = new PitchFrameProcessor({ voicedRunHops: 1 });
     const offHz = 440 * 2 ** (-95 / 1200);
     const offFrame = offProc.process({
       detection: { hz: offHz, confidence: 0.92, rms: 0.14 },
@@ -410,7 +410,7 @@ describe("YinWorkletProcessor and WorkletPitchTracker", () => {
     const scored = bamlNode.scorePitchSamplesSync(samples, [
       { index: 0, start_beat: 0, end_beat: 12, section_name: "Verse", caption: null },
     ]);
-    expect(scored[0]?.voiced_frames).toBe(6);
+    expect(scored[0]?.voiced_frames).toBe(4); // first 2 hops held back by the voicing-persistence gate
     expect(scored[0]?.accuracy_pct).toBe(100);
 
     // Verify frames emitted while paused (isPlaying=false) notify live listeners but do NOT pollute recorded samples.
@@ -564,7 +564,7 @@ describe("YinWorkletProcessor and WorkletPitchTracker", () => {
     expect(Math.abs(centsBetween(snappedHz ?? 0, cs4))).toBeLessThan(8);
 
     // Bidirectional transition grace: early arrival on next note within 110ms of note end counts in-pocket.
-    const proc = new PitchFrameProcessor();
+    const proc = new PitchFrameProcessor({ voicedRunHops: 1 });
     const boundaryFrame = proc.process({
       detection: { hz: cs4, confidence: 0.94, rms: 0.14 },
       timestampSec: 0.2,
