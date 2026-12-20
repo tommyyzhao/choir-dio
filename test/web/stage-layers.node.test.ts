@@ -105,6 +105,8 @@ describe("PitchRollRenderer layered stage (strip + ink/labels + overlay)", () =>
     // A handful of redraws (re-anchor every 130 px + note/syllable changes), never per frame.
     expect(strip.c.passes).toBeGreaterThan(1);
     expect(strip.c.passes).toBeLessThan(20);
+    // Note changes repaint in place; the scroll restarts only when its room runs out (~1.6 s here).
+    expect(strip.anims.length).toBeLessThanOrEqual(3);
     // Silent mic: ink/labels layer and Now line + meter drawn once, untouched after.
     expect(ink.c.passes).toBe(1);
     expect(over.c.passes).toBe(1);

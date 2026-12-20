@@ -922,11 +922,18 @@ export class PitchRollRenderer {
       zoomMoved ||
       !(shift >= 0 && shift <= margin) ||
       (labelsInStrip && shift !== 0);
+    // Steady playback with scroll room left (note/syllable changes, ~3/s): repaint in place and
+    // let the running scroll continue. Re-anchoring swaps pixels and transform together, which
+    // Safari can commit a frame apart (a visible one-frame jump).
+    const inPlace =
+      drawStrip && state.isPlaying && !this.isDragging && shift >= 0 && shift <= margin;
     if (drawStrip) {
       this.dirty = false;
-      // Scrubbing can go either way: leave room on both sides.
-      this.stripAnchor = this.isDragging ? beat - (margin * 0.5) / pxPerBeat : beat;
-      shift = (beat - this.stripAnchor) * pxPerBeat;
+      if (!inPlace) {
+        // Scrubbing can go either way: leave room on both sides.
+        this.stripAnchor = this.isDragging ? beat - (margin * 0.5) / pxPerBeat : beat;
+        shift = (beat - this.stripAnchor) * pxPerBeat;
+      }
       this.renderBase(sctx, this.stripW, this.stripAnchor, state);
       if (labelsInStrip) {
         this.fixedLabels(state);
@@ -936,7 +943,7 @@ export class PitchRollRenderer {
         sctx.restore();
       }
     }
-    if (drawStrip) this.stopScroll();
+    if (drawStrip && !inPlace) this.stopScroll();
     const shiftPx = this.scrollStrip(
       shift,
       beat,
