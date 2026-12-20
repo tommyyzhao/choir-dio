@@ -132,6 +132,18 @@ function check_metadata_bounds(score: SongScore, issues: ValidationIssue[]) -> v
             `default_bpm must be ${MIN_BPM}..${MAX_BPM}, got ${score.default_bpm}`,
         );
     }
+    // Compound meters (6/8, 9/8, 12/8) play default_bpm as dotted-quarter beats.
+    if (
+        score.beat_unit == 8 && score.beats_per_measure >= 6 && score.beats_per_measure % 3 == 0
+            && score.default_bpm > 100
+    ) {
+        push_issue(
+            issues,
+            ValidationSeverity.Warning,
+            "COMPOUND_BPM_LIKELY_EIGHTHS",
+            `default_bpm ${score.default_bpm} in ${score.beats_per_measure}/8 is dotted-quarter beats; divide by 3 if it counts eighths`,
+        );
+    }
     if (
         score.pickup_beats < -BEAT_TOL
             || score.pickup_beats >= score.beats_per_measure * 1.0 - BEAT_TOL
