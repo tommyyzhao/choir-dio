@@ -5,6 +5,7 @@ import type {
   PitchTracker,
   PitchTrackerConfig,
 } from "../../shared/player-contracts.js";
+import { loadKernel } from "./load-kernel.js";
 import { PitchFrameProcessor, type YinDetectionResult, YinDetector } from "./yin.js";
 
 const WORKLET_PROCESSOR_NAME = "choir-dio-yin";
@@ -29,6 +30,7 @@ export interface PitchTrackerDiagnostics {
   trackReadyState: MediaStreamTrackState | null;
   usingAnalyserFallback: boolean;
   workletFramesReceived: number;
+  usingSimd: boolean;
   framesReceived: number;
   maxPeak: number;
   latestRms: number;
@@ -95,6 +97,9 @@ export class WorkletPitchTracker implements PitchTracker {
     msSinceNoteOnset: 0,
   };
   private lastRecordedSec = -1;
+  /** Called before smoothing, attribution, recording and display. Return false for obsolete audio. */
+  resolveTarget?: (center: number, captureNow: number) => boolean;
+  private priorFrameCount = 0;
 
   private audioContext: AudioContext | null = null;
   private ownsAudioContext = false;
@@ -114,6 +119,7 @@ export class WorkletPitchTracker implements PitchTracker {
   private activeDeviceId: string | null = null;
   private activeDeviceLabel: string | null = null;
   private runningElapsedMs = 0;
+  private usingSimd = false;
   private workletFramesReceived = 0;
   private totalFramesReceived = 0;
   private maxObservedPeak = 0;
@@ -165,6 +171,7 @@ export class WorkletPitchTracker implements PitchTracker {
       trackReadyState: activeTrack?.readyState ?? null,
       usingAnalyserFallback: this.usingAnalyserFallback,
       workletFramesReceived: this.workletFramesReceived,
+      usingSimd: this.usingSimd && !this.usingAnalyserFallback,
       framesReceived: this.totalFramesReceived,
       maxPeak: this.maxObservedPeak,
       latestRms: this.latestRms,
@@ -333,6 +340,7 @@ export class WorkletPitchTracker implements PitchTracker {
 
       if (targetCtx.audioWorklet) {
         try {
+          const pendingKernel = this.config.backend === "typescript" ? undefined : loadKernel();
           if (!loadedWorkletContexts.has(targetCtx)) {
             const workletUrl =
               this.config.workletUrl ??
@@ -340,6 +348,7 @@ export class WorkletPitchTracker implements PitchTracker {
             await targetCtx.audioWorklet.addModule(workletUrl);
             loadedWorkletContexts.add(targetCtx);
           }
+          const kernel = await pendingKernel;
 
           if (myGen !== this.startGen) {
             if (dedicatedCtx) {
@@ -359,19 +368,29 @@ export class WorkletPitchTracker implements PitchTracker {
             this.deps.createWorkletNode ??
             ((ctx, name, opts) => new AudioWorkletNode(ctx, name, opts));
 
-          workletNode = createNode(targetCtx, WORKLET_PROCESSOR_NAME, {
+          const nodeOptions = {
             numberOfInputs: 1,
             numberOfOutputs: 1,
             outputChannelCount: [1],
             processorOptions: {
+              kernel,
               windowSamples,
               hopSize: 256,
               yinThreshold,
               rmsGate,
               confidenceGate,
             },
-          });
-
+          };
+          try {
+            workletNode = createNode(targetCtx, WORKLET_PROCESSOR_NAME, nodeOptions);
+          } catch (error) {
+            if (!kernel) throw error;
+            nodeOptions.processorOptions.kernel = undefined;
+            workletNode = createNode(targetCtx, WORKLET_PROCESSOR_NAME, nodeOptions);
+          }
+          workletNode.onprocessorerror = () => {
+            if (this.workletNode === workletNode) this.startAnalyserFallback();
+          };
           silentSink = targetCtx.createGain();
           silentSink.gain.setValueAtTime(0, targetCtx.currentTime);
 
@@ -380,9 +399,15 @@ export class WorkletPitchTracker implements PitchTracker {
           workletNode.connect(silentSink);
           silentSink.connect(targetCtx.destination);
 
-          workletNode.port.onmessage = (event: MessageEvent<WorkletReading | Float64Array>) => {
+          workletNode.port.onmessage = (
+            event: MessageEvent<WorkletReading | Float64Array | "simd">,
+          ) => {
             const data = event.data;
-            if (!this._isActive || !data) return;
+            if (!this._isActive || !data || this.workletNode !== workletNode) return;
+            if (data === "simd") {
+              this.usingSimd = true;
+              return;
+            }
             if (this.usingAnalyserFallback) {
               this.stopAnalyserFallback();
             }
@@ -444,6 +469,10 @@ export class WorkletPitchTracker implements PitchTracker {
           })
         : null;
       this.runningElapsedMs = 0;
+      this.processor.reset();
+      this.lastRecordedSec = -1;
+      this.priorFrameCount = 0;
+      this.usingSimd = false;
       this.workletFramesReceived = 0;
       this.totalFramesReceived = 0;
       this.maxObservedPeak = 0;
@@ -499,7 +528,7 @@ export class WorkletPitchTracker implements PitchTracker {
         hz: res.hz,
         confidence: res.confidence,
         rms: res.rms,
-        timestampSec: this.audioContext.currentTime,
+        timestampSec: this.audioContext.currentTime - buf.length / (2 * sr),
       });
     }, 20);
   }
@@ -539,12 +568,14 @@ export class WorkletPitchTracker implements PitchTracker {
       // 1. If AudioWorklet delivered 0 messages after 1.0s of running context, engage AnalyserNode fallback.
       if (
         this.runningElapsedMs >= 1000 &&
-        this.workletFramesReceived === 0 &&
+        this.workletFramesReceived === this.priorFrameCount &&
         !this.usingAnalyserFallback &&
         this.analyserNode
       ) {
         this.startAnalyserFallback();
       }
+
+      this.priorFrameCount = this.workletFramesReceived;
 
       // 2. macOS/Safari audio routes can occasionally zero-clamp either processed AEC or raw mic
       // capture when paired with Web Audio playback. Automatically retry once with the alternate mode.
@@ -585,6 +616,7 @@ export class WorkletPitchTracker implements PitchTracker {
 
     if (this.workletNode) {
       try {
+        this.workletNode.onprocessorerror = null;
         this.workletNode.port.onmessage = null;
         this.workletNode.port.postMessage({ type: "stop" });
       } catch {
@@ -687,8 +719,14 @@ export class WorkletPitchTracker implements PitchTracker {
       this.emitSilentInput(false);
     }
 
+    const valid =
+      this.resolveTarget?.(
+        reading.timestampSec,
+        this.audioContext?.currentTime ?? reading.timestampSec,
+      ) ?? true;
+    if (!valid) this.processor.reset();
     const frame = this.processor.processFields(
-      reading.hz,
+      valid ? reading.hz : null,
       reading.confidence,
       reading.rms,
       reading.timestampSec,
@@ -697,6 +735,7 @@ export class WorkletPitchTracker implements PitchTracker {
       this._usingLoopbackAec,
     );
 
+    if (!valid) return frame;
     this.maybeRecordSample(frame);
     for (const listener of this.listeners) {
       listener(frame);

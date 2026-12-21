@@ -1,3 +1,5 @@
+@import "./marker.css";
+
 :root {
   --bg-parchment: #fbf8f3;
   --bg-linen: #f2ece3;

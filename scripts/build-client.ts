@@ -43,6 +43,10 @@ export async function buildClient(rootDir = process.cwd()): Promise<BuildClientR
     cpSync(publicDir, outDir, { recursive: true });
   }
 
+  const kernel = readFileSync(resolve(rootDir, "src/web/pitch/yin.wasm"));
+  const kernelName = `yin-${sha256Hex([kernel]).slice(0, 12)}.wasm`;
+  writeFileSync(join(assetsDir, kernelName), kernel);
+
   // 1. Build AudioWorklet module first so its hashed URL can be statically inlined into the app bundle.
   const workletRes = await Bun.build({
     entrypoints: [resolve(rootDir, "src/web/pitch/yin-worklet.ts")],
@@ -72,6 +76,7 @@ export async function buildClient(rootDir = process.cwd()): Promise<BuildClientR
     splitting: false,
     naming: "index-[hash].[ext]",
     define: {
+      __CHOIR_DIO_KERNEL_URL__: JSON.stringify(`/assets/${kernelName}`),
       __CHOIR_DIO_WORKLET_URL__: JSON.stringify(`/assets/${workletJs}`),
       "process.env.NODE_ENV": JSON.stringify("production"),
     },

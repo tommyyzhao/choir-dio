@@ -2,12 +2,8 @@ import { describe, expect, it } from "bun:test";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { PartName, type SongScore } from "../../src/shared/baml.js";
-import {
-  alignRecordedSamplesForScoring,
-  ClientSession,
-  type FetchLike,
-  scoreSamplesLocally,
-} from "../../src/web/state/session.js";
+import { scoreTime } from "../../src/web/pitch/clock.js";
+import { ClientSession, type FetchLike, scoreSamplesLocally } from "../../src/web/state/session.js";
 
 function createMemoryStorage(): Storage {
   const map = new Map<string, string>();
@@ -137,17 +133,18 @@ describe("ClientSession persistence and offline recap", () => {
     expect(reloaded.getPrefs().tempoBySlug["o-come-o-come-emmanuel"]).toBeUndefined();
   });
 
-  it("alignRecordedSamplesForScoring silently compensates 140ms hardware latency on real runs", () => {
+  it("uses known route timing once and grades against the target shown live", () => {
     const effectiveBpm = score.default_bpm;
     const delayBeats = (0.14 * effectiveBpm) / 60;
     const notes = score.parts.Soprano.slice(0, 8);
     // Simulate a singer hitting every note dead-on, recorded 140ms late due to phone/Bluetooth I/O.
-    const delayedSamples = notes.flatMap((n) => {
+    const aligned = notes.flatMap((n) => {
       const hz = 440 * 2 ** ((n.midi - 69) / 12);
       const midBeat = n.start_beat + Math.min(0.45, n.duration_beat * 0.55);
       return [
         {
-          beat: midBeat + delayBeats,
+          beat:
+            (scoreTime(((midBeat + delayBeats) * 60) / effectiveBpm, 0.095) * effectiveBpm) / 60,
           midi_target: n.midi,
           detected_hz: hz,
           confidence: 0.94,
@@ -158,11 +155,11 @@ describe("ClientSession persistence and offline recap", () => {
       ];
     });
 
-    const aligned = alignRecordedSamplesForScoring(
-      delayedSamples,
-      score,
-      PartName.Soprano,
-      effectiveBpm,
+    const first = notes[0];
+    if (!first) throw Error("No notes");
+    expect(aligned[0]?.beat).toBeCloseTo(
+      first.start_beat + Math.min(0.45, first.duration_beat * 0.55),
+      6,
     );
     const phraseScores = scoreSamplesLocally(aligned, score.phrases);
     const p0 = phraseScores.find((p) => p.phrase_index === 0);

@@ -111,6 +111,7 @@ export interface PitchFrame {
 }
 
 export interface PitchTrackerConfig {
+  backend?: "auto" | "typescript";
   windowSamples?: number;
   yinThreshold?: number;
   rmsGate?: number;

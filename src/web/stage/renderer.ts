@@ -737,6 +737,15 @@ export class PitchRollRenderer {
   /** Beat of the newest voiced trace point (silent frames add no visible ink). */
   private lastVoicedBeat = Number.NEGATIVE_INFINITY;
   private overlayBeat = Number.NaN;
+  private marker: HTMLElement | null = null;
+
+  /** Optional independent layer. The single-canvas path remains available to embedders. */
+  setMarker(element: HTMLElement | null) {
+    if (this.marker) this.marker.hidden = true;
+    this.marker = element;
+    if (element) element.hidden = true;
+    this.liveDirty = true;
+  }
   private readonly fixedSig: unknown[] = [];
 
   // Pre-allocated width caches for zero-GC pure note-name label rendering
@@ -980,7 +989,16 @@ export class PitchRollRenderer {
       this.inkDirty = false;
       this.inkShown = inkVisible;
       this.overlayBeat = displayBeat;
-      this.renderInk(this.ctx, state, displayBeat, dt, reducedMotion, true, !labelsInStrip);
+      this.renderInk(
+        this.ctx,
+        state,
+        displayBeat,
+        dt,
+        reducedMotion,
+        true,
+        !labelsInStrip,
+        fixed === 0 && !drawStrip && !this.isDragging,
+      );
     }
     if (fixed === 2 || live) {
       this.liveDirty = false;
@@ -1146,11 +1164,22 @@ export class PitchRollRenderer {
     reducedMotion: boolean,
     layer: boolean,
     labels: boolean,
+    partial = false,
   ): void {
     const ow = this.width;
     octx.save();
     octx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
-    if (layer) octx.clearRect(0, 0, ow, this.height);
+    // Only the wake moves. Keep the rest of the backing store intact except
+    // when fixed text, geometry or the score changes.
+    if (layer) {
+      const dirtyWidth = this.width * NOW_LINE_RATIO + OVERLAY_HALF_WIDTH;
+      if (partial) {
+        octx.beginPath();
+        octx.rect(0, 0, dirtyWidth, this.height);
+        octx.clip();
+      }
+      octx.clearRect(0, 0, partial ? dirtyWidth : ow, this.height);
+    }
     const prepared = this.prepared;
     if (prepared) {
       const theme = state.canvasTheme ?? LIGHT_STAGE_CANVAS_THEME;
@@ -1351,6 +1380,7 @@ export class PitchRollRenderer {
   }
 
   resetMarker(): void {
+    if (this.marker) this.marker.hidden = true;
     this.dirty = true;
     this.latestDisplayMidi = Number.NaN;
     this.latestTargetMidi = Number.NaN;
@@ -1438,7 +1468,7 @@ export class PitchRollRenderer {
 
     // Octave-fold display pitch into the target note's register so octave-matched singers stay visible.
     let displayMidi = Number.NaN;
-    if (frame.midiFloat !== null && Number.isFinite(frame.midiFloat)) {
+    if (!frame.isBleedUncertain && frame.midiFloat !== null && Number.isFinite(frame.midiFloat)) {
       if (
         frame.targetMidi !== null &&
         frame.centsDelta !== null &&
@@ -2805,6 +2835,18 @@ export class PitchRollRenderer {
 
       const rawY = this.midiToScreenY(midi, stageTop, stageBottom, minMidi, maxMidi);
       const y = Math.max(stageTop + 10, Math.min(stageBottom - 10, rawY));
+      // Coalesce subpixel samples only within a continuous, nearly flat run.
+      // Always retain the latest endpoint, turns, zone changes and breath gaps.
+      if (
+        prevVoiced &&
+        k + 1 < count &&
+        x >= prevX &&
+        x - prevX < 1.25 &&
+        Math.abs(y - prevY) < 0.45 &&
+        zone === this.traceZone[(idx + TRACE_CAPACITY - 1) % TRACE_CAPACITY] &&
+        Number.isFinite(this.traceMidi[(idx + 1) % TRACE_CAPACITY])
+      )
+        continue;
       const color = centsToGradientColor(cents, zone === TRACE_BREAK_ZONE, theme.isDark);
 
       if (prevVoiced && tb > prevBeat && tb - prevBeat <= MAX_TRACE_GAP_BEATS) {
@@ -2923,6 +2965,7 @@ export class PitchRollRenderer {
 
     // 2. Stabilized live pitch orb, vertical target tether & directional chevron (zero tuning text)
     if (!Number.isFinite(this.latestDisplayMidi)) {
+      if (this.marker) this.marker.hidden = true;
       this.visualDisplayMidi = Number.NaN;
       this.visualCents = Number.NaN;
       this.chevronShown = false;
@@ -2933,6 +2976,7 @@ export class PitchRollRenderer {
         ? Math.max(0, nowTimeSec - this.latestFrameTimeSec)
         : 0;
     if (ageSec > 0.55) {
+      if (this.marker) this.marker.hidden = true;
       this.visualDisplayMidi = Number.NaN;
       this.visualCents = Number.NaN;
       this.chevronShown = false;
@@ -2953,13 +2997,12 @@ export class PitchRollRenderer {
     } else {
       const deltaMidi = targetVisualMidi - this.visualDisplayMidi;
       const absDelta = Math.abs(deltaMidi);
-      const tau =
-        absDelta <= 0.3
-          ? 0.045
-          : absDelta >= 0.85
-            ? 0.016
-            : 0.045 - ((absDelta - 0.3) / 0.55) * (0.045 - 0.016);
-      const alpha = 1 - Math.exp(-safeDt / tau);
+      // The median has already confirmed large steps. A second slow glide
+      // would draw intermediate pitches that were never sung.
+      const alpha =
+        absDelta >= 0.85
+          ? 1
+          : 1 - Math.exp(-safeDt / (0.045 - 0.029 * Math.max(0, (absDelta - 0.3) / 0.55)));
       this.visualDisplayMidi += deltaMidi * alpha;
     }
 
@@ -3058,6 +3101,16 @@ export class PitchRollRenderer {
       ctx.lineTo(nowX + 4.5, tipY - dir * 2);
       ctx.closePath();
       ctx.fill();
+    }
+
+    if (this.marker) {
+      if (this.marker.hidden) this.marker.hidden = false;
+      const style = this.marker.style;
+      style.transform = `translate3d(0,${orbY}px,0)`;
+      style.color = color;
+      style.opacity = String(fadeAlpha);
+      style.borderColor = theme.background;
+      return;
     }
 
     // Concentric breathing acoustic halo around live orb

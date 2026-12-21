@@ -32,6 +32,7 @@ const BUDGETS = {
   clientJsMainGzipBytes: 88 * KIB,
   clientJsTotalGzipBytes: 89 * KIB,
   clientCssTotalGzipBytes: 20 * KIB,
+  pitchKernelGzipBytes: 6 * KIB,
   samplesRawTotalBytes: 1536 * KIB,
   workerGzipTotalBytes: Math.round(8.5 * MIB),
 } as const;
@@ -132,6 +133,11 @@ export function runBundleBudgetCheck(options: BudgetCheckOptions = {}): boolean 
   });
   const cssFiles = clientFiles.filter((filePath) => extname(filePath) === ".css");
 
+  const wasm = measureFiles(
+    clientDir,
+    clientFiles.filter((file) => file.endsWith(".wasm")),
+  );
+  const kernelSize = wasm.reduce((sum, file) => sum + file.gzipBytes, 0);
   const jsMeasured = measureFiles(clientDir, jsFiles);
   const cssMeasured = measureFiles(clientDir, cssFiles);
 
@@ -152,6 +158,12 @@ export function runBundleBudgetCheck(options: BudgetCheckOptions = {}): boolean 
   const totalSamplesRaw = sampleFiles.reduce((sum, filePath) => sum + statSync(filePath).size, 0);
 
   const rows: BudgetRow[] = [
+    {
+      label: "Pitch WASM gzip",
+      actualBytes: kernelSize,
+      budgetBytes: BUDGETS.pitchKernelGzipBytes,
+      status: kernelSize > 0 && kernelSize <= BUDGETS.pitchKernelGzipBytes ? "PASS" : "FAIL",
+    },
     {
       label: `Client main JS gzip (${mainJs.path})`,
       actualBytes: mainJs.gzipBytes,

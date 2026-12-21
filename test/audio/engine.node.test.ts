@@ -550,6 +550,9 @@ describe("WebAudioEngine transport lifecycle", () => {
     expect(engine.getPlaybackSnapshot().beat).toBeCloseTo(2, 3);
     expect(onEnd).not.toHaveBeenCalled();
 
+    const loopNow = engine.getPlaybackSnapshot().contextTimeSec;
+    expect(engine.beatAtContextTime(loopNow - 1.5)).toBeCloseTo(11.6, 3);
+    expect(engine.getPlaybackSnapshot().beat).toBeCloseTo(2, 3);
     // Check zero-latency synth fallback before preload finishes, then decoded sample upgrade
     expect(env.scheduledOscs.length).toBeGreaterThan(0);
     await engine.preloadTimbre("piano");
@@ -583,7 +586,10 @@ describe("WebAudioEngine transport lifecycle", () => {
 
     // Whole-song loop wraps from end of Verse 4 back to Verse 1 beat 0 without calling onEnd
     engine.setActiveVerse(4);
+    const beforeSeek = engine.playbackAnchorSec;
+    env.advanceTime(0.1);
     engine.seek(44);
+    expect(engine.playbackAnchorSec).toBeGreaterThan(beforeSeek);
     env.advanceTime(5); // +8 beats -> wraps across beat 48 into Verse 1 beat 4
     vi.advanceTimersByTime(25);
     expect(onEnd).toHaveBeenCalledTimes(1);

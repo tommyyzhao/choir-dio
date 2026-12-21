@@ -29,6 +29,7 @@ import {
   octaveEquivalentCents,
 } from "../../shared/player-contracts.js";
 import { findAmenCodaStartBeat, findPhraseIndexAtBeat, WebAudioEngine } from "../audio/engine.js";
+import { CaptureClock, scoreTime } from "../pitch/clock.js";
 import { type PitchTrackerDiagnostics, WorkletPitchTracker } from "../pitch/tracker.js";
 import {
   NOW_LINE_RATIO,
@@ -38,7 +39,6 @@ import {
 } from "../stage/renderer.js";
 import { computeRunInsights, type NextStepSuggestion, type RunContext } from "../state/insights.js";
 import {
-  alignRecordedSamplesForScoring,
   type ClientSession,
   type ClientSessionSnapshot,
   type RecapSummaryWithInsights,
@@ -327,6 +327,7 @@ export function StageView(props: StageViewProps) {
   });
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const markerRef = useRef<HTMLSpanElement | null>(null);
   const overlayRef = useRef<HTMLCanvasElement | null>(null);
   const stripRef = useRef<HTMLCanvasElement | null>(null);
   const inkRef = useRef<HTMLCanvasElement | null>(null);
@@ -641,15 +642,11 @@ export function StageView(props: StageViewProps) {
       const part = liveRefs.current.myPart;
       const tracker = pitchTrackerRef.current;
       const rawTracked = tracker?.getRecordedSamples() ?? [];
-      const effectiveUnitsPerMin = effectiveScoreUnitsPerMin(
-        currentScore,
-        liveRefs.current.tempoScale,
-      );
+      // Live samples already carry the compensated beat and chosen transition target.
+      // A retrospective best-score time shift would assign a different note in recap.
       const recorded =
         overrideSamples ??
-        (simulatedSamplesRef.current.length > 0
-          ? simulatedSamplesRef.current
-          : alignRecordedSamplesForScoring(rawTracked, currentScore, part, effectiveUnitsPerMin));
+        (simulatedSamplesRef.current.length > 0 ? simulatedSamplesRef.current : rawTracked);
 
       const useMic = forceMicOn || (liveRefs.current.micEnabled && recorded.length > 0);
       const phraseScores = useMic ? scoreSamplesLocally(recorded, currentScore.phrases) : [];
@@ -767,6 +764,7 @@ export function StageView(props: StageViewProps) {
       });
       if (overlayRef.current) renderer.setOverlay(overlayRef.current);
       if (overlayRef.current) renderer.setStrip(stripRef.current);
+      renderer.setMarker(markerRef.current);
       rendererRef.current = renderer;
     }
 
@@ -810,31 +808,39 @@ export function StageView(props: StageViewProps) {
       return isNaturalForwardAdvance;
     };
 
-    // Total acoustic round-trip delay: YIN half-window (~21ms) + reported output/base latency
-    // + conservative mobile I/O & smoother floor (~45ms).
-    const getMicLatencySec = () => 0.021 + engine.outputLatencySec + 0.045;
-
-    const unsubTracker = tracker.onFrame((frame) => {
-      const nowSec = typeof performance !== "undefined" ? performance.now() * 0.001 : 0;
-      const snap = engine.getPlaybackSnapshot();
-      const isPlayingNow = snap.status === "playing";
-      if (isPlayingNow) {
-        processVerseAdvanceIfNeeded(snap);
+    const captureClock = new CaptureClock();
+    const observed = { ...snapScratchRef.current };
+    const current = { ...observed };
+    const accScratch = accScratchRef.current;
+    tracker.resolveTarget = (center, captureNow) => {
+      const snap = engine.getPlaybackSnapshot(current);
+      const playing = snap.status === "playing";
+      // Worklet and analyser both report window centers. Retain the existing 45 ms
+      // capture/smoothing allowance once, with no second analysis-window correction.
+      const mapped = tracker.usesDedicatedContext
+        ? captureClock.map(center, captureNow, snap.contextTimeSec)
+        : center;
+      const time = scoreTime(mapped, engine.outputLatencySec);
+      if (playing && (time < engine.playbackAnchorSec || snap.contextTimeSec - mapped > 0.3))
+        return false;
+      const at = playing ? engine.getPlaybackSnapshot(observed, time) : snap;
+      // Do not paint late ink from a completed verse over its successor.
+      if (at.status !== snap.status || at.verseNumber !== snap.verseNumber) return false;
+      const ref = engine.getActiveAccompaniment(at.beat, accScratch);
+      if (!playing) {
+        ref.accompanimentGain = 0;
+        ref.activeMidis.length = 0;
       }
-      const compensatedBeat =
-        isPlayingNow && !tracker.usesDedicatedContext
-          ? engine.beatAtContextTime(frame.timestampSec - getMicLatencySec())
-          : isPlayingNow
-            ? engine.beatAtContextTime(snap.contextTimeSec - getMicLatencySec())
-            : snap.beat;
-      const alignedFrame =
-        Math.abs(compensatedBeat - frame.beat) > 0.005
-          ? { ...frame, beat: compensatedBeat }
-          : frame;
-
-      rendererRef.current?.pushPitchFrame(alignedFrame, isPlayingNow, nowSec);
+      tracker.updateTarget(at.beat, ref, playing);
+      return true;
+    };
+    const unsubTracker = tracker.onFrame((frame) => {
+      const nowSec = performance.now() * 0.001;
+      const playing = current.status === "playing";
+      if (playing) processVerseAdvanceIfNeeded(current);
+      rendererRef.current?.pushPitchFrame(frame, playing, nowSec);
       if (rendererRef.current?.wantsFrame()) wakeTick();
-      recordLivePitchSample(alignedFrame);
+      recordLivePitchSample(frame);
       if (tracker.bleedHintRecommended) {
         setBleedRecommended(true);
       }
@@ -865,7 +871,6 @@ export function StageView(props: StageViewProps) {
     });
 
     const snapScratch = snapScratchRef.current;
-    const accScratch = accScratchRef.current;
     const tick = () => {
       const snap = engine.getPlaybackSnapshot(snapScratch);
       if (snap.status !== lastStatus) {
@@ -900,19 +905,6 @@ export function StageView(props: StageViewProps) {
         setActivePhraseIndex(phraseIdx);
       }
       prevTickBeat = snap.beat;
-
-      if (tracker.isActive) {
-        const targetBeat = isActivelyPlaying
-          ? engine.beatAtContextTime(snap.contextTimeSec - getMicLatencySec())
-          : snap.beat;
-        const acc = engine.getActiveAccompaniment(targetBeat, accScratch);
-        if (!isActivelyPlaying) {
-          // Zero out speaker accompaniment reference when paused/stopped so live tuning is never flagged as bleed.
-          acc.accompanimentGain = 0;
-          acc.activeMidis.length = 0;
-        }
-        tracker.updateTarget(targetBeat, acc, isActivelyPlaying);
-      }
 
       const nowSec = typeof performance !== "undefined" ? performance.now() * 0.001 : 0;
       const livePitch = pitchLiveRef.current;
@@ -1641,6 +1633,7 @@ export function StageView(props: StageViewProps) {
       }
       micManuallyDisabledRef.current = true;
       await tracker.stop();
+      rendererRef.current?.resetMarker();
       setMicEnabled(false);
       setMicState("off");
       return;
@@ -1917,6 +1910,12 @@ export function StageView(props: StageViewProps) {
                 left: `calc(${NOW_LINE_RATIO * 100}% - ${OVERLAY_HALF_WIDTH}px)`,
                 width: `${OVERLAY_HALF_WIDTH * 2}px`,
               }}
+            />
+            <span
+              aria-hidden="true"
+              ref={markerRef}
+              class="pitch-marker"
+              style={{ left: `${NOW_LINE_RATIO * 100}%` }}
             />
             <canvas
               ref={canvasRef}

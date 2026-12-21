@@ -13,6 +13,15 @@ export function stage(canvas: () => StripElementLike) {
   renderer.setOverlay(overlay);
   renderer.resize(390, 500, 2);
   renderer.setScore(score as unknown as SongScore);
+  const marker =
+    typeof document !== "undefined"
+      ? document.body.appendChild(document.createElement("span"))
+      : null;
+  if (marker) {
+    marker.className = "pitch-marker";
+    marker.style.left = "109.2px";
+    renderer.setMarker(marker);
+  }
   const context = overlay.getContext("2d");
   if (!context) throw Error("Missing overlay context");
   let alpha = 0;
@@ -42,6 +51,7 @@ export function stage(canvas: () => StripElementLike) {
         micActive: true,
         nowTimeSec,
       });
+      if (marker) alpha = marker.hidden ? 0 : Number(marker.style.opacity);
       return { alpha, midi: alpha > 0 ? renderer.getVisualDisplayMidi() : null };
     },
   };

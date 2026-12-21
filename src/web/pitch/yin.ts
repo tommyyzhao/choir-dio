@@ -123,7 +123,8 @@ export class YinDetector {
     for (let i = 0, j = 0; i < m; i++) {
       let acc = 0;
       for (let k = 0; k < factor; k++, j++) acc += frame[j] as number;
-      dec[i] = acc * scale - mean;
+      // Run YIN from the newest edge to include fresh PCM for every lag.
+      dec[m - 1 - i] = acc * scale - mean;
     }
     const minLag = Math.max(2, Math.floor(sr / this.maxHz));
     const maxLag = Math.min(w - 1, Math.ceil(sr / this.minHz));
@@ -269,13 +270,14 @@ export class YinDetector {
     }
 
     const hz = sampleRate / refinedTau;
-    if (!Number.isFinite(hz) || hz < this.minHz || hz > this.maxHz) {
+    if (!Number.isFinite(hz) || hz < this.minHz - 0.01 || hz > this.maxHz) {
       out.hz = null;
       out.confidence = 0;
       return out;
     }
 
-    out.hz = hz;
+    // Interpolation can undershoot the exact lower boundary by a fraction of a cent.
+    out.hz = Math.max(this.minHz, hz);
     return out;
   }
 
@@ -332,7 +334,7 @@ function parabola(a: number, b: number, c: number): number {
 
 function diffAt(frame: Float32Array, len: number, tau: number): number {
   let s = 0;
-  for (let j = 0; j < len; j++) {
+  for (let j = len - tau; j < 2 * len - tau; j++) {
     const d = (frame[j] as number) - (frame[j + tau] as number);
     s += d * d;
   }
@@ -371,7 +373,7 @@ export class VibratoCenterSmoother {
     this.largeJumpStreak = 0;
   }
 
-  push(hz: number | null, timestampSec: number): number | null {
+  push(hz: number | null, timestampSec: number, confirmedStep = false): number | null {
     if (hz === null || hz <= 0 || !Number.isFinite(hz)) {
       if (this.lastTimeSec >= 0 && timestampSec - this.lastTimeSec > 0.14) {
         this.reset();
@@ -391,7 +393,7 @@ export class VibratoCenterSmoother {
     // median buffer and snap immediately so note transitions don't drag 65–90ms behind.
     if (this.emaMidi !== null && Math.abs(rawMidi - this.emaMidi) > 0.85) {
       this.largeJumpStreak++;
-      if (this.largeJumpStreak >= 2) {
+      if (this.largeJumpStreak >= 2 || confirmedStep) {
         this.histTimes[0] = timestampSec;
         this.histMidis[0] = rawMidi;
         this.count = 1;
@@ -521,11 +523,12 @@ export class PitchFrameProcessor {
   private lastTimestampSec = -1;
   private sustainedBleedMs = 0;
   private _bleedHintRecommended = false;
-  // Voicing persistence: a pitch shows only after voicedRunHops consecutive hops within a semitone.
-  // Isolated hits from room rumble (heater, fan, traffic) never chain (measured 4-6% of hops at
-  // 55-100 Hz, -> ~0%; sung tone at >= 10 dB SNR keeps 95-100%): evidence micnoise-20261218.
-  // ponytail: a steady mains/motor hum is a real pitch and still passes; add a learned
-  // stationary-tone notch if users report one.
+  // A short dropout should not send a singer through the full cold-start gate.
+  private lastVoice = -1;
+  private acceptedHz = 0;
+  private humHz = 0;
+  private humLevel = 0;
+  private humStart = 0;
   private readonly voicedRunHops: number;
   private voicedRun = 0;
   private lastRawHz = 0;
@@ -545,6 +548,8 @@ export class PitchFrameProcessor {
   reset(): void {
     this.smoother.reset();
     this.voicedRun = 0;
+    this.lastVoice = -1;
+    this.humHz = 0;
     this.lastTimestampSec = -1;
     this.sustainedBleedMs = 0;
     this._bleedHintRecommended = false;
@@ -585,9 +590,49 @@ export class PitchFrameProcessor {
       const r = hz / this.lastRawHz; // within a semitone of the previous hop
       this.voicedRun = r > 0.944 && r < 1.059 ? this.voicedRun + 1 : 1;
       this.lastRawHz = hz;
-      if (this.voicedRun < this.voicedRunHops) hz = null;
+      // Low, weakly periodic noise can pass three overlapping windows.
+      // Require one full independent window before admitting an uncertain onset.
+      const weak = hz < 180 && confidence < 0.86 && rms < 0.03;
+      const cold = this.lastVoice < 0 || timestampSec - this.lastVoice > 0.09;
+      const jump = Math.abs(Math.log2(hz / this.acceptedHz));
+      const step = !cold && jump > 0.07 && jump < 0.62 && confidence > 0.9;
+      const octave =
+        this.lastVoice >= 0 && timestampSec - this.lastVoice < 0.15 && Math.abs(jump - 1) < 0.09;
+      const required =
+        this.voicedRunHops !== 3
+          ? this.voicedRunHops
+          : weak && cold
+            ? 10
+            : octave
+              ? 16
+              : step
+                ? 2
+                : 3;
+      const moved =
+        Math.abs(hz - this.humHz) > 0.06 || Math.abs(rms - this.humLevel) > 0.06 * this.humLevel;
+      if (this.voicedRun === 1 || moved) {
+        this.humStart = timestampSec;
+        this.humHz = hz;
+        this.humLevel = rms;
+      }
+      // Only suppress an unusually stationary, quiet electrical fundamental
+      // or second harmonic. Movement in pitch or level immediately releases it.
+      const stationary =
+        rms < 0.02 &&
+        !moved &&
+        (cold || timestampSec - this.humStart > 0.45) &&
+        (Math.abs(hz - 60) < 0.25 || Math.abs(hz - 100) < 0.25 || Math.abs(hz - 120) < 0.25);
+      if (this.voicedRun < required || stationary) hz = null;
+      else {
+        this.lastVoice = timestampSec;
+        this.acceptedHz = hz;
+      }
     } else this.voicedRun = 0;
-    const smoothedHz = this.smoother.push(hz, timestampSec);
+    const smoothedHz = this.smoother.push(
+      hz,
+      timestampSec,
+      this.voicedRun === 2 && confidence > 0.9,
+    );
     const midiFloat = smoothedHz !== null ? hzToMidiFloat(smoothedHz) : null;
     let targetMidi = ref.myPartMidi;
     const nearRelease = ref.msUntilNoteEnd !== undefined && ref.msUntilNoteEnd < 75;

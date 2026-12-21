@@ -4,7 +4,7 @@ A portrait-first mobile rehearsal companion for SATB church singing—open Sunda
 
 ## Architecture
 
-- **Frontend PWA (`src/web/`)**: Preact + Vite SPA (`dist/client`), zero-allocation Canvas 2D horizontal pitch-roll (`src/web/stage/renderer.ts`), sampled Web Audio playback (`src/web/audio/engine.ts`), and off-main-thread `AudioWorklet` YIN/pYIN pitch tracking (`src/web/pitch/`).
+- **Frontend PWA (`src/web/`)**: Preact + Vite SPA (`dist/client`), layered Canvas 2D pitch roll with a composited live marker (`src/web/stage/renderer.ts`), sampled Web Audio playback (`src/web/audio/engine.ts`), and streaming Rust/WASM SIMD pitch tracking in an `AudioWorklet` with TypeScript fallback (`src/web/pitch/`).
 - **Edge API (`src/worker/`)**: Hono on Cloudflare Workers (`workerd` + `nodejs_compat`), serving static PWA assets via Workers Static Assets, relational state in Cloudflare D1 (`DB`), and immutable versioned `SongScore` JSON + audio samples in Cloudflare R2 (`BUCKET`).
 - **BAML Single Source of Truth (`baml_src/`)**:
   - `schema.baml` — Canonical domain contracts (`SongScore`, `ServiceSet`, `PracticeRunInput`, `RecapSummary`, `HomePulse`, `ValidationReport`).
@@ -16,7 +16,7 @@ A portrait-first mobile rehearsal companion for SATB church singing—open Sunda
 
 ## Pitch feedback benchmarks
 
-The [measurement guide](tools/pitch-bench/README.md) covers synthetic noise, annotated singing, browser timing and an optional local microphone check.
+The [measurement guide](tools/pitch-bench/README.md) covers synthetic noise, annotated singing, browser timing, rebuilding the Rust detector and an optional local microphone check. For a private six-note practice and retention pilot, run `bun run bench:pitch:pilot` and open [the local study](http://127.0.0.1:46149/).
 
 ## Local Development
 

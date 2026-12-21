@@ -1477,65 +1477,15 @@ export class WebAudioEngine implements AudioEngine {
 
   /** Computes the exact score beat at an arbitrary AudioContext timestamp (for latency compensation). */
   beatAtContextTime(contextTimeSec: number): number {
-    const unitsPerBeat = this.unitsPerMusicalBeat();
-    const musicalBeatsPerSec = this.effectiveBpm() / 60;
-    const scoreUnitsPerSec = musicalBeatsPerSec * unitsPerBeat;
-    const totalBeats = this.prepared?.score.total_beats ?? 0;
-
-    if (this.status === "counting-in") {
-      const elapsedMusical = Math.max(
-        0,
-        (contextTimeSec - this.countInStartTimeSec) * musicalBeatsPerSec,
-      );
-      if (elapsedMusical < this.countInStartRemaining) {
-        return (
-          this.countInTargetBeat - (this.countInStartRemaining - elapsedMusical) * unitsPerBeat
-        );
-      }
-      const playElapsed = (elapsedMusical - this.countInStartRemaining) * unitsPerBeat;
-      if (this.config.loop || !this.prepared) {
-        return mapPlayElapsedToScoreBeat(
-          this.countInTargetBeat,
-          playElapsed,
-          totalBeats,
-          this.config.loop,
-        );
-      }
-      const startArr = findArrangementBeatForVerse(
-        this.prepared.segments,
-        this.countInTargetVerse,
-        this.countInTargetBeat,
-      );
-      return resolveArrangementPosition(
-        this.prepared.segments,
-        this.prepared.totalArrangementBeats,
-        startArr + playElapsed,
-        Boolean(this.config.loopSong),
-      ).beat;
-    }
-
-    if (this.status === "playing") {
-      const playElapsed = Math.max(0, (contextTimeSec - this.playStartTimeSec) * scoreUnitsPerSec);
-      if (this.config.loop || !this.prepared) {
-        return mapPlayElapsedToScoreBeat(
-          this.playStartBeat,
-          playElapsed,
-          totalBeats,
-          this.config.loop,
-        );
-      }
-      return resolveArrangementPosition(
-        this.prepared.segments,
-        this.prepared.totalArrangementBeats,
-        this.playStartArrangementBeat + playElapsed,
-        Boolean(this.config.loopSong),
-      ).beat;
-    }
-
-    return this.pausedBeat;
+    return this.getPlaybackSnapshot(undefined, contextTimeSec).beat;
   }
 
-  getPlaybackSnapshot(out?: PlaybackSnapshot): PlaybackSnapshot {
+  /** Uncompensated transport anchor. Older observations belong to the previous seek/tempo. */
+  get playbackAnchorSec() {
+    return this.status === "playing" ? this.playStartTimeSec : this.countInStartTimeSec;
+  }
+
+  getPlaybackSnapshot(out?: PlaybackSnapshot, now = this.currentTime): PlaybackSnapshot {
     const target: PlaybackSnapshot = out ?? {
       status: "stopped",
       beat: 0,
@@ -1543,7 +1493,6 @@ export class WebAudioEngine implements AudioEngine {
       countInBeatsRemaining: 0,
       contextTimeSec: 0,
     };
-    const now = this.currentTime;
     const unitsPerBeat = this.unitsPerMusicalBeat();
     const musicalBeatsPerSec = this.effectiveBpm() / 60;
     const scoreUnitsPerSec = musicalBeatsPerSec * unitsPerBeat;

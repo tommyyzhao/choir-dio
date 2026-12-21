@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Six notes · Choir Dio</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#fbf8f3;color:#1e2233;font:17px/1.5 system-ui}
+main{margin:6vh auto;padding:0 22px;max-width:640px}
+header{display:flex;justify-content:space-between;align-items:baseline;border-bottom:1px solid #d8d2c9;padding-bottom:14px;margin-bottom:34px}
+header strong{font: bold 24px Georgia,serif;letter-spacing:-1px}
+small,footer{color:#565c6d;font-size:14px}
+h1{font:normal clamp(32px,7vw,46px)/1.08 Georgia,serif;margin:12px 0 16px;letter-spacing:-1px}
+#step{font-weight:650;font-size:14px;color:#086569;letter-spacing:.04em}
+section{margin:22px 0;padding:24px 18px;text-align:center;border:1px solid #ded9ce;background:#fffefa;border-radius:14px}
+#beats{display:flex;gap:8px;margin:22px 0 8px}
+#beats span{flex:1;border-radius:6px;background:#f1eee8;padding:14px 0;font-variant-numeric:tabular-nums}
+#beats .on{background:#086569;color:white;font-weight:bold}
+button,select{font:inherit;padding:12px;border-radius:8px;cursor:pointer;color:inherit;border:1px solid #c7c2bb;background:white}
+button{font-weight:600}button:disabled{opacity:.55;cursor:default}
+#action{background:#086569;color:white;border-color:#086569;flex:1}
+nav{display:flex;gap:10px;flex-wrap:wrap}
+#clear{font-size:14px;padding:8px 0;border:none;background:none;text-decoration:underline}
+footer{margin-top:24px}
+#feedback{height:58px;padding-top:1px}
+#feedback:not([hidden]) + #hint{min-height:26px}
+#meter{background:linear-gradient(90deg,#f5ebdb 40%,#d1ebe3 40% 60%,#f5ebdb 60%);margin:30px 8px 14px;border-radius:6px;height:12px;position:relative}
+#dot{position:absolute;left:50%;top:-5px;width:22px;height:22px;margin-left:-11px;border-radius:50%;background:#12474a;border:2px solid white}
+table{width:100%;font-size:15px;text-align:right;border-collapse:collapse}td,th{padding:8px 2px;border-bottom:1px solid #ddd}th:first-child,td:first-child{text-align:left}
+#notice{color:#943820}
+</style>
+<main>
+<header><strong>Choir Dio</strong><small>Six notes · Local pilot</small></header>
+<div id="step"></div><h1>Six notes</h1><p id="instructions"></p>
+<label id="part">Starting pitch <select><option value="48">Bass · C3</option><option value="53">Tenor · F3</option><option value="57" selected>Alto · A3</option><option value="62">Soprano · D4</option></select></label>
+<section><strong id="cue" aria-live="polite"></strong><div id="beats"></div>
+<div id="feedback" hidden><div id="meter" hidden><div id="dot" hidden></div></div></div><div id="hint"></div></section>
+<nav><button type="button" id="action"></button><button type="button" id="stop" hidden>Stop</button></nav>
+<p id="notice" role="alert"></p><div id="results"></div>
+<footer>Use the same browser and microphone for both visits. Only the singing steps use your microphone. This browser keeps your range, scores and times on this Mac. No audio is saved or sent anywhere.<br><button type="button" id="clear">Erase pilot and start over</button></footer>
+</main>
+<script type="module" src="/pilot.js"></script>
+</html>

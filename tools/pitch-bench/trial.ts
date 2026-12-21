@@ -1,5 +1,5 @@
 import { WorkletPitchTracker } from "../../src/web/pitch/tracker";
-import { kernel } from "./kernel";
+import { kernel, streaming } from "./kernel";
 import { distribution, firstCorrect, latency, type Point } from "./metrics";
 import { stage } from "./stage";
 
@@ -68,6 +68,7 @@ async function trial({ rate, mic }: { rate: number; mic: boolean }) {
     const at = () => 1000 * (audio.currentTime - start);
     const frames: Point[] = [],
       draws: (Point & { received: number })[] = [],
+      costs: number[] = [],
       intervals: number[] = [];
     tracker.onFrame((f) => {
       frames.push({ ms: at(), midi: f.midiFloat });
@@ -82,7 +83,10 @@ async function trial({ rate, mic }: { rate: number; mic: boolean }) {
       const now = performance.now();
       const { midi } = draw(now / 1000, true, 4 + audio.currentTime * 1.5);
       const ms = at();
-      if (ms >= 0 && previous) intervals.push(now - previous);
+      if (ms >= 0 && previous) {
+        intervals.push(now - previous);
+        costs.push(performance.now() - now);
+      }
       previous = now;
       draws.push({ ms, midi, received: frames.length });
       raf = requestAnimationFrame(tick);
@@ -124,10 +128,13 @@ async function trial({ rate, mic }: { rate: number; mic: boolean }) {
       };
     });
     const stamp = audio.getOutputTimestamp?.();
+    const rafMs = distribution(intervals),
+      renderMs = distribution(costs);
     return {
       mic,
       sr,
       settings,
+      simd: d.usingSimd,
       baseLatency: audio.baseLatency,
       outputLatency: audio.outputLatency,
       timestampAvailable: !!stamp?.performanceTime,
@@ -136,7 +143,17 @@ async function trial({ rate, mic }: { rate: number; mic: boolean }) {
       draw: latency(timings.map((t) => t.drawMs)),
       confirmedDraw: latency(timings.map((t) => t.confirmedDrawMs)),
       secondDraw: latency(timings.map((t) => t.secondDrawMs)),
-      rafMs: distribution(intervals),
+      rafMs,
+      renderMs,
+      budget60Hz: {
+        rafP95ms: 20,
+        rafP99ms: 25,
+        renderP95ms: 4,
+        pass:
+          (rafMs.p95 ?? Infinity) <= 20 &&
+          (rafMs.p99 ?? Infinity) <= 25 &&
+          (renderMs.p95 ?? Infinity) <= 4,
+      },
       rafOver25ms: intervals.filter((n) => n > 25).length,
       timings,
     };
@@ -148,10 +165,12 @@ async function trial({ rate, mic }: { rate: number; mic: boolean }) {
 }
 declare global {
   interface Window {
-    kernel: typeof kernel;
+    kernel: (
+      rate: number,
+    ) => Promise<ReturnType<typeof kernel> & { streaming: Awaited<ReturnType<typeof streaming>> }>;
     trial: typeof trial;
     done: ReturnType<typeof trial>;
   }
 }
 window.trial = trial;
-window.kernel = kernel;
+window.kernel = async (rate: number) => ({ ...kernel(rate), streaming: await streaming(rate) });

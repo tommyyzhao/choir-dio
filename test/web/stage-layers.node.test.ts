@@ -148,9 +148,26 @@ describe("PitchRollRenderer layered stage (strip + ink/labels + overlay)", () =>
       isBleedUncertain: false,
       phraseIndex: 0,
     };
+    const marker = { style: {} } as HTMLElement;
+    r.setMarker(marker);
+    expect(marker.hidden).toBe(true);
+    r.pushPitchFrame({ ...frame, isBleedUncertain: true, zone: "uncertain" }, true, t);
+    r.render(state({ currentBeat: beat, nowTimeSec: t, isPlaying: false }));
+    expect(marker.hidden).toBe(true);
+    const beforeVoiced = ink.c.passes;
     r.pushPitchFrame(frame, true, t);
     r.render(state({ currentBeat: beat, nowTimeSec: t, isPlaying: false }));
-    expect(ink.c.passes).toBe(inkBefore + 1);
+    expect(beforeVoiced).toBeGreaterThanOrEqual(inkBefore);
+    expect(ink.c.passes).toBe(beforeVoiced + 1);
+    expect(marker.hidden).toBe(false);
+    expect(marker.style.transform).toContain("translate3d");
+    r.render(state({ currentBeat: beat, nowTimeSec: t + 0.7, isPlaying: false }));
+    expect(marker.hidden).toBe(true);
+    r.pushPitchFrame(frame, true, t + 0.8);
+    r.render(state({ currentBeat: beat, nowTimeSec: t + 0.8, isPlaying: false }));
+    expect(marker.hidden).toBe(false);
+    r.resetMarker();
+    expect(marker.hidden).toBe(true);
     expect(ink.canvas.style.visibility).toBe("");
     expect(strip.c.passes).toBe(stripBefore);
   });

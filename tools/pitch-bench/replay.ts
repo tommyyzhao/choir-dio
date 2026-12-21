@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import type { PitchFrame } from "../../src/shared/player-contracts";
 import { PitchFrameProcessor } from "../../src/web/pitch/yin";
 import {
@@ -9,6 +10,10 @@ import type { StripElementLike } from "../../src/web/stage/renderer";
 import { distribution } from "./metrics";
 import { stage } from "./stage";
 
+const kernel =
+  process.env.PITCH_BACKEND === "typescript"
+    ? undefined
+    : new WebAssembly.Module(new Uint8Array(readFileSync("src/web/pitch/yin.wasm")));
 const ref = {
   myPartMidi: null,
   activeMidis: [],
@@ -45,7 +50,8 @@ export function replay(
   const oldRate = clock.sampleRate,
     oldTime = clock.currentTime;
   const gate = new PitchFrameProcessor();
-  const worklet = new YinWorkletProcessor({ processorOptions: { windowSamples, hopSize } });
+  clock.sampleRate = sr;
+  const worklet = new YinWorkletProcessor({ processorOptions: { windowSamples, hopSize, kernel } });
   const buffer = new Float64Array(WORKLET_BATCH_HOPS * WORKLET_READING_STRIDE);
   let ready = false;
   worklet.port.postMessage = (batch: Float64Array) => {
@@ -76,7 +82,7 @@ export function replay(
           false,
         );
         receive({
-          center: stamp + (quantum - windowSamples / 2) / sr,
+          center: stamp,
           delivered: (i + quantum) / sr,
           raw,
           frame,
