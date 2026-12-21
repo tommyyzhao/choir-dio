@@ -14,13 +14,17 @@ A portrait-first mobile rehearsal companion for SATB church singing—open Sunda
   - `tests.baml` — Native `baml test` suite.
   - `baml generate` emits two typed SDKs via `baml.toml`: `src/gen/baml-web` (Cloudflare `workerd` WASM) and `src/gen/baml-node` (Node N-API for `choir-ingest` CLI), wrapped cleanly behind `src/shared/baml.ts`.
 
+## Pitch feedback benchmarks
+
+The [measurement guide](tools/pitch-bench/README.md) covers synthetic noise, annotated singing, browser timing and an optional local microphone check.
+
 ## Local Development
 
 ### Prerequisites
 
 - [Bun](https://bun.sh) 1.3+
 - [BAML CLI](https://boundaryml.com) toolchain `0.26.0`
-- `ffmpeg` (only if regenerating `public/samples/`) and `pdftoppm` (`poppler`, only for PDF rendering in `choir-ingest prep`)
+- `ffmpeg` (for regenerating `public/samples/` or running the singing benchmark) and `pdftoppm` (`poppler`, only for PDF rendering in `choir-ingest prep`)
 
 ```bash
 bun install
