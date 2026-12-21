@@ -40,7 +40,7 @@ const server = Bun.serve({
   fetch(req) {
     const path = new URL(req.url).pathname;
     if (manual && path === "/")
-      return new Response(localPage, { headers: { "Content-Type": "text/html" } });
+      return new Response(localPage, { headers: { "Content-Type": "text/html; charset=utf-8" } });
     if (path === "/")
       return new Response(
         '<style>canvas{position:absolute;top:0;left:0}canvas:last-child{left:69px}</style><button>Start</button><script type="module" src="/trial.js"></script>',
