@@ -16,6 +16,7 @@ import {
   midiToNoteName,
   type PitchFrame,
   type PitchZoomMode,
+  syllableLabel,
   type VoiceToggleMap,
 } from "../../shared/player-contracts.js";
 import { findAmenCodaStartBeat } from "../audio/engine.js";
@@ -456,7 +457,7 @@ function prepareVerse(verse: VerseLyrics, totalBeats: number): PreparedVerse {
     endBeats[i] = nextSyl
       ? Math.min(syl.start_beat + 4, nextSyl.start_beat)
       : Math.min(totalBeats, syl.start_beat + 2);
-    texts[i] = syl.hyphen_next ? `${syl.text}-` : syl.text;
+    texts[i] = syllableLabel(syl);
     hyphenNext[i] = syl.hyphen_next ? 1 : 0;
   }
 

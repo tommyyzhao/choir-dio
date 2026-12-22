@@ -7,7 +7,7 @@ import {
   type SongScore,
   type VerseLyrics,
 } from "../../shared/baml.js";
-import { barStartBeat } from "../../shared/player-contracts.js";
+import { barStartBeat, syllableLabel } from "../../shared/player-contracts.js";
 
 export type NotationMode = "thumbnail" | "full";
 export type NotationLayout = "part" | "grand";
@@ -1090,7 +1090,7 @@ export function engraveSheetMusic(score: SongScore, options: EngraveOptions): En
           const nextSylBeat = vSyllables[si + 1]?.start_beat ?? score.total_beats;
           const endBeat = Math.min(sysEndBeat, nextSylBeat);
           engravedLyrics.push({
-            text: syl.hyphen_next ? `${syl.text}-` : syl.text,
+            text: syllableLabel(syl),
             verseNumber: verse.verse_number,
             isActiveVerse,
             startBeat: syl.start_beat,

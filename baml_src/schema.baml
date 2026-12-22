@@ -46,7 +46,7 @@ class Phrase {
 /// A single syllable anchored to a sung beat onset.
 class SyllableAnchor {
     start_beat: float @description("Beat aligned to the sung note onset"),
-    text: string @description("Syllable text without trailing hyphen"),
+    text: string @description("Syllable text; a trailing hyphen only where the word itself has one (long-expected)"),
     hyphen_next: bool @description("true if connected with a hyphen to the next syllable"),
 }
 

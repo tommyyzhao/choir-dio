@@ -25,6 +25,12 @@ export function scoreUnitsPerBeat(
   return 1;
 }
 
+/** A compound such as "long-expected" keeps its own hyphen in the text, so it never gets a second one. */
+export function syllableLabel(syllable: { text: string; hyphen_next: boolean }): string {
+  const { text, hyphen_next } = syllable;
+  return hyphen_next && !text.endsWith("-") ? `${text}-` : text;
+}
+
 /** Start beat of bar `index` (0 = first full bar), or Infinity past the last listed bar. */
 export function barStartBeat(
   score: Pick<SongScore, "beats_per_measure" | "pickup_beats" | "bar_starts">,

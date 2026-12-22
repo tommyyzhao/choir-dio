@@ -2,6 +2,7 @@ import { describe, expect, it } from "bun:test";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { PartName, type SongScore } from "../../src/shared/baml.js";
+import { syllableLabel } from "../../src/shared/player-contracts.js";
 import {
   clefForPart,
   engraveSheetMusic,
@@ -117,6 +118,17 @@ describe("Vector SVG Sheet Music Engraver", () => {
     const preview = formatVersePreview(v1, 5);
     expect(preview).toContain("O come");
     expect(preview.endsWith("…")).toBe(true);
+  });
+
+  it("keeps the hyphen of a compound word, once", () => {
+    const syllables = [
+      { start_beat: 0, text: "long-", hyphen_next: true },
+      { start_beat: 1, text: "ex", hyphen_next: true },
+      { start_beat: 2, text: "pect", hyphen_next: true },
+      { start_beat: 3, text: "ed", hyphen_next: false },
+    ];
+    expect(syllables.map(syllableLabel)).toEqual(["long-", "ex-", "pect-", "ed"]);
+    expect(formatVersePreview({ verse_number: 1, syllables })).toBe("long-expected");
   });
 
   it("fits at least two full measures per system on mobile widths and hides non-final Amen with repeat barline", () => {
