@@ -13,6 +13,7 @@ import {
   type EngravedSystem,
   engraveSheetMusic,
   type KeySignatureSpec,
+  lyricAt,
   type NotationLayout,
 } from "../notation/engraver.js";
 import { getActivePalette, getPartColors, type PartPaletteScheme } from "../theme/palettes.js";
@@ -263,43 +264,47 @@ function renderNote(
         </>
       )}
 
-      {/* Ledger lines */}
-      {note.ledgerYs.map((ly) => (
-        <line
-          key={`${note.id}-l-${ly}`}
-          x1={note.x - rx * 1.55}
-          y1={ly}
-          x2={note.x + rx * 1.55}
-          y2={ly}
-          stroke={COLOR_STAFF}
-          stroke-width={1}
-        />
-      ))}
+      {!note.sharesHead && (
+        <>
+          {/* Ledger lines */}
+          {note.ledgerYs.map((ly) => (
+            <line
+              key={`${note.id}-l-${ly}`}
+              x1={note.x - rx * 1.55}
+              y1={ly}
+              x2={note.x + rx * 1.55}
+              y2={ly}
+              stroke={COLOR_STAFF}
+              stroke-width={1}
+            />
+          ))}
 
-      {/* Accidental left of notehead */}
-      {note.accidental &&
-        renderAccidental(note.accidental, note.x - rx * 2.1, note.y, stepGap, baseColor)}
+          {/* Accidental left of notehead */}
+          {note.accidental &&
+            renderAccidental(note.accidental, note.x - rx * 2.1, note.y, stepGap, baseColor)}
 
-      {/* Notehead */}
-      <ellipse
-        cx={note.x}
-        cy={note.y}
-        rx={rx}
-        ry={ry}
-        transform={`rotate(-18 ${note.x} ${note.y})`}
-        fill={fillHollow ? COLOR_PAPER : baseColor}
-        stroke={baseColor}
-        stroke-width={fillHollow ? 1.7 : 0.6}
-      />
+          {/* Notehead */}
+          <ellipse
+            cx={note.x}
+            cy={note.y}
+            rx={rx}
+            ry={ry}
+            transform={`rotate(-18 ${note.x} ${note.y})`}
+            fill={fillHollow ? COLOR_PAPER : baseColor}
+            stroke={baseColor}
+            stroke-width={fillHollow ? 1.7 : 0.6}
+          />
 
-      {/* Augmentation dot */}
-      {note.dotted && (
-        <circle
-          cx={note.x + rx * 1.65}
-          cy={note.y - stepGap * 0.35}
-          r={Math.max(1.3, stepGap * 0.35)}
-          fill={baseColor}
-        />
+          {/* Augmentation dot */}
+          {note.dotted && (
+            <circle
+              cx={note.x + rx * 1.65}
+              cy={note.y - stepGap * 0.35}
+              r={Math.max(1.3, stepGap * 0.35)}
+              fill={baseColor}
+            />
+          )}
+        </>
       )}
 
       {/* Stem */}
@@ -563,30 +568,36 @@ function renderSystemSvgContent(
         .map((note) => renderNote(note, stepGap, activeBeat, layout === "grand", scheme))}
 
       {/* All verses stacked tightly beneath the staff; active verse is bolded */}
-      {sys.lyrics.map((lyr, idx) => {
-        const isCurrent =
-          !lyr.isVerseNumber &&
-          lyr.isActiveVerse &&
-          activeBeat !== null &&
-          activeBeat >= lyr.startBeat - 0.02 &&
-          activeBeat < lyr.endBeat + 0.02;
-        return (
-          <text
-            key={`${sys.index}-v${lyr.verseNumber}-lyr-${idx}-${lyr.startBeat}`}
-            x={lyr.x}
-            y={lyr.y}
-            text-anchor={lyr.isVerseNumber ? "end" : "middle"}
-            font-size={lyr.isVerseNumber ? "10.5" : "12"}
-            font-weight={lyr.isActiveVerse ? "700" : "400"}
-            opacity={lyr.isActiveVerse ? "1" : "0.72"}
-            fill={isCurrent ? myColors.main : lyr.isActiveVerse ? COLOR_INK : COLOR_HARMONY}
-            data-verse={lyr.verseNumber}
-            data-active-verse={lyr.isActiveVerse ? "true" : "false"}
-          >
-            {lyr.text}
-          </text>
-        );
-      })}
+      {[...new Set(sys.lyrics.map((l) => l.verseNumber))].map((verse) => (
+        <g key={`${sys.index}-verse-${verse}`} class="sheet-verse">
+          {sys.lyrics
+            .filter((l) => l.verseNumber === verse)
+            .map((lyr, idx) => {
+              const isCurrent =
+                !lyr.isVerseNumber &&
+                lyr.isActiveVerse &&
+                activeBeat !== null &&
+                activeBeat >= lyr.startBeat - 0.02 &&
+                activeBeat < lyr.endBeat + 0.02;
+              return (
+                <text
+                  key={`${sys.index}-v${lyr.verseNumber}-lyr-${idx}-${lyr.startBeat}`}
+                  x={lyr.x}
+                  y={lyr.y}
+                  text-anchor={lyr.isVerseNumber ? "end" : "middle"}
+                  font-size={lyr.isVerseNumber ? "10.5" : "12"}
+                  font-weight={lyr.isActiveVerse ? "700" : "400"}
+                  opacity={lyr.isActiveVerse ? "1" : "0.72"}
+                  fill={isCurrent ? myColors.main : lyr.isActiveVerse ? COLOR_INK : COLOR_HARMONY}
+                  data-verse={lyr.verseNumber}
+                  data-active-verse={lyr.isActiveVerse ? "true" : "false"}
+                >
+                  {lyr.text}
+                </text>
+              );
+            })}
+        </g>
+      ))}
     </g>
   );
 }
@@ -692,6 +703,7 @@ export interface SheetMusicStageProps {
   compactSplit?: boolean;
   palette?: PartPaletteScheme;
   onSeekBeat: (beat: number) => void;
+  onSelectVerse: (verseNumber: number) => void;
 }
 
 /**
@@ -800,6 +812,12 @@ export function SheetMusicStage(props: SheetMusicStageProps) {
       }
     }
     if (!bestSys) return;
+    const word = lyricAt(bestSys, localX, localY);
+    if (word) {
+      if (word.verseNumber !== activeVerseNumber) props.onSelectVerse(word.verseNumber);
+      props.onSeekBeat(word.startBeat);
+      return;
+    }
     const beat = engraved.hitTestBeat(bestSys.index, localX);
     if (beat !== null) {
       props.onSeekBeat(beat);
@@ -832,7 +850,7 @@ export function SheetMusicStage(props: SheetMusicStageProps) {
           <button
             type="button"
             class="sheet-stage-interactive"
-            aria-label={`${score?.title ?? "Hymn"} score highlighting ${myPart}. Tap a measure to jump there or use arrow keys.`}
+            aria-label={`${score?.title ?? "Hymn"} score highlighting ${myPart}. Tap a measure or a word to jump there, or use arrow keys.`}
             onClick={handleSvgClick}
             onKeyDown={handleSvgKeyDown}
           >

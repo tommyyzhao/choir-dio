@@ -5,6 +5,7 @@ import {
   type PartName,
   type ScaleMode,
   type SongScore,
+  scoreForVerse,
   type VerseLyrics,
 } from "../../shared/baml.js";
 import {
@@ -24,6 +25,8 @@ import { DEFAULT_PART_PALETTE, getPartColors, type PartPaletteScheme } from "../
 import { LIGHT_STAGE_CANVAS_THEME, type StageCanvasTheme } from "../theme/styles.js";
 
 export const NOW_LINE_RATIO = 0.28;
+/** Pitch readers slip an octave for a moment, so an octave has to last this long to be shown. */
+const OCTAVE_SETTLE_SEC = 0.25;
 const LYRIC_RAIL_HEIGHT = 44;
 const TOP_MARKER_BAND = 24;
 const TRACE_CAPACITY = 2048;
@@ -602,7 +605,11 @@ export class PitchRollRenderer {
   private width = 390;
   private height = 460;
   private dpr = 1;
+  /** The notes on stage: those of the active verse. */
   private prepared: PreparedScore | null = null;
+  private shared: PreparedScore | null = null;
+  /** Verses with their own notes. */
+  private readonly ownVerses = new Map<number, PreparedScore>();
 
   // Smooth zoom bounds (no allocations during lerp)
   private currentMinMidi = 54;
@@ -701,6 +708,10 @@ export class PitchRollRenderer {
   private lastVoicedBeat = Number.NEGATIVE_INFINITY;
   private marker: HTMLElement | null = null;
   private markerColor = "";
+  /** Whole octaves between the voice and its note: as last read, since when, and as shown. */
+  private octave = 0;
+  private octaveSince = 0;
+  private octaveShown = 0;
 
   /** Optional independent layer. The single-canvas path remains available to embedders. */
   setMarker(element: HTMLElement | null) {
@@ -1103,7 +1114,14 @@ export class PitchRollRenderer {
 
   setScore(score: SongScore | null): void {
     this.dirty = true;
-    this.prepared = score ? prepareScore(score) : null;
+    this.shared = score ? prepareScore(score) : null;
+    this.prepared = this.shared;
+    this.ownVerses.clear();
+    for (const own of score?.verse_music ?? []) {
+      if (!score) break;
+      const prepared = prepareScore(scoreForVerse(score, own.verses[0]));
+      for (const verse of own.verses) this.ownVerses.set(verse, prepared);
+    }
     this.lastVerseEndBeat = score ? score.total_beats : Number.POSITIVE_INFINITY;
     this.hasZoomTarget = false;
     let phraseCapacity = score ? score.phrases.length : 0;
@@ -1201,18 +1219,16 @@ export class PitchRollRenderer {
     this.dirty = true;
     this.inkDirty = true;
     this.lastHitBeat = Number.NEGATIVE_INFINITY;
-    if (!this.prepared) return;
-    for (let p = 0; p < PART_NAMES.length; p++) {
-      const part = PART_NAMES[p];
-      if (part) {
-        this.prepared.partNoteHitEndBeats[part].fill(-1);
-      }
+    for (const prepared of [this.shared, ...this.ownVerses.values()]) {
+      for (const part of PART_NAMES) prepared?.partNoteHitEndBeats[part].fill(-1);
     }
   }
 
   resetMarker(): void {
     if (this.marker) this.marker.hidden = true;
     this.dirty = true;
+    this.octave = 0;
+    this.showOctave(0);
     this.latestDisplayMidi = Number.NaN;
     this.latestTargetMidi = Number.NaN;
     this.latestCents = Number.NaN;
@@ -1286,6 +1302,14 @@ export class PitchRollRenderer {
         Number.isFinite(frame.centsDelta)
       ) {
         displayMidi = frame.targetMidi + frame.centsDelta / 100;
+        const octave = Math.round((frame.midiFloat - displayMidi) / 12);
+        // A note that is simply wrong says nothing about the octave.
+        if (octave !== 0 && Math.abs(frame.centsDelta) > 150) {
+          this.octaveSince = wallSec;
+        } else if (octave !== this.octave) {
+          this.octave = octave;
+          this.octaveSince = wallSec;
+        } else if (wallSec - this.octaveSince >= OCTAVE_SETTLE_SEC) this.showOctave(octave);
       } else {
         displayMidi = frame.midiFloat;
       }
@@ -1381,6 +1405,19 @@ export class PitchRollRenderer {
         }
         if (note.start_beat > frame.beat + 0.1) break;
       }
+    }
+  }
+
+  private showOctave(octave: number): void {
+    if (octave === this.octaveShown) return;
+    this.octaveShown = octave;
+    const { marker } = this;
+    if (!marker) return;
+    marker.dataset.octave = octave === 0 ? "" : octave < 0 ? "low" : "high";
+    const tag = marker.firstElementChild;
+    const many = Math.abs(octave);
+    if (tag && many > 0) {
+      tag.textContent = `${many > 1 ? `${many} octaves` : "Octave"} too ${octave < 0 ? "low" : "high"}`;
     }
   }
 
@@ -1480,7 +1517,16 @@ export class PitchRollRenderer {
     return stageBottom - norm * (stageBottom - stageTop);
   }
 
+  private notesOf(verse: number): PreparedScore | null {
+    return this.ownVerses.get(verse) ?? this.shared;
+  }
+
   render(state: PitchRollRenderState): void {
+    const notes = this.notesOf(state.activeVerseNumber);
+    if (notes !== this.prepared) {
+      this.prepared = notes;
+      this.dirty = true;
+    }
     const nowTimeSec = state.nowTimeSec ?? 0;
     const dt =
       this.lastRenderTimeSec > 0 && nowTimeSec > this.lastRenderTimeSec
@@ -1751,10 +1797,12 @@ export class PitchRollRenderer {
     ctx.clip();
 
     // 5. Other SATB voices softly tinted by voice part (seamlessly wrapped into next verse)
+    const prevScore = (this.notesOf(prevVerseNumber ?? state.activeVerseNumber) ?? prepared).score;
+    const nextScore = (this.notesOf(nextVerseNumber ?? state.activeVerseNumber) ?? prepared).score;
     if (showPrevWrap) {
       this.renderOtherVoices(
         ctx,
-        score,
+        prevScore,
         state.myPart,
         state.audibleParts,
         scheme,
@@ -1794,7 +1842,7 @@ export class PitchRollRenderer {
     if (showNextWrap) {
       this.renderOtherVoices(
         ctx,
-        score,
+        nextScore,
         state.myPart,
         state.audibleParts,
         scheme,
@@ -1814,11 +1862,10 @@ export class PitchRollRenderer {
     }
 
     // 6. My part, wrapped into the neighbouring verses
-    const myPartNotes = getPartNotes(score, state.myPart);
-    const drawMyPart = (beatOffset: number, endBeat: number) =>
+    const drawMyPart = (verse: SongScore, beatOffset: number, endBeat: number) =>
       this.renderMyPart(
         ctx,
-        myPartNotes,
+        getPartNotes(verse, state.myPart),
         state.myPart,
         scheme,
         theme,
@@ -1831,9 +1878,9 @@ export class PitchRollRenderer {
         endBeat,
         beatOffset === 0,
       );
-    if (showPrevWrap) drawMyPart(-prevVerseEndBeat, prevVerseEndBeat);
-    drawMyPart(0, verseEndBeat);
-    if (showNextWrap) drawMyPart(verseEndBeat, nextVerseEndBeat);
+    if (showPrevWrap) drawMyPart(prevScore, -prevVerseEndBeat, prevVerseEndBeat);
+    drawMyPart(score, 0, verseEndBeat);
+    if (showNextWrap) drawMyPart(nextScore, verseEndBeat, nextVerseEndBeat);
 
     // 7. Bar numbers above the notes
     this.renderBarNumbers(ctx, theme, stageTop);
@@ -2439,6 +2486,8 @@ export class PitchRollRenderer {
         style.borderColor = theme.background;
       }
       if (style.opacity !== opacity) style.opacity = opacity;
+      const below = String(y < 44);
+      if (this.octaveShown && marker.dataset.below !== below) marker.dataset.below = below;
     }
   }
 

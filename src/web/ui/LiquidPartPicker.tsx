@@ -10,7 +10,6 @@ export interface LiquidPartPickerProps {
   testIdPrefix: string;
   ariaLabel?: string;
   ariaLabelPrefix?: string;
-  compact?: boolean;
   showNicknames?: boolean;
 }
 
@@ -24,7 +23,7 @@ export function LiquidPartPicker(props: LiquidPartPickerProps) {
 
   return (
     <fieldset
-      class={`liquid-part-picker ${props.compact ? "liquid-part-picker-compact" : ""}`.trim()}
+      class="liquid-part-picker"
       aria-label={props.ariaLabel ?? "Voice part"}
       style={{
         "--active-idx": String(activeIdx),
@@ -61,7 +60,7 @@ export function LiquidPartPicker(props: LiquidPartPickerProps) {
               <VoiceIcon
                 family={props.style.iconFamily}
                 part={part}
-                size={props.compact ? 24 : 28}
+                size={28}
                 mood={active ? "active" : "idle"}
               />
               <span class="liquid-part-text">

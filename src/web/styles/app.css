@@ -359,11 +359,6 @@ a:focus-visible {
   min-width: 0;
 }
 
-.liquid-part-picker-compact {
-  padding: 3px;
-  border-radius: var(--radius-md);
-}
-
 .liquid-part-grid {
   position: relative;
   display: grid;
@@ -420,14 +415,6 @@ a:focus-visible {
   color: #ffffff;
 }
 
-.liquid-part-picker-compact .liquid-part-btn {
-  min-height: 48px;
-  gap: 2px;
-  padding: 4px 2px;
-  font-size: 10.5px;
-  line-height: 1.05;
-}
-
 .liquid-part-text {
   display: flex;
   flex-direction: column;
@@ -447,17 +434,6 @@ a:focus-visible {
 
   .liquid-part-text {
     align-items: flex-start;
-  }
-
-  .liquid-part-picker-compact .liquid-part-btn {
-    flex-direction: column;
-    gap: 2px;
-    padding: 4px 2px;
-    font-size: 10.5px;
-  }
-
-  .liquid-part-picker-compact .liquid-part-text {
-    align-items: center;
   }
 }
 
@@ -1148,17 +1124,6 @@ a:focus-visible {
   z-index: 10;
 }
 
-/* While singing, the bar is a label: controls keep their space but go away. */
-.stage-topbar-playing > .btn,
-.stage-topbar-playing .song-picker-trigger-chevron,
-.stage-topbar-playing .stage-chip > svg:last-child {
-  visibility: hidden;
-}
-
-.stage-topbar :disabled {
-  cursor: default;
-}
-
 .stage-chip {
   display: inline-flex;
   align-items: center;
@@ -1167,6 +1132,8 @@ a:focus-visible {
   padding: 0 11px 0 9px;
   border: 0;
   border-radius: 999px;
+  background: color-mix(in srgb, var(--bg-linen) 82%, transparent);
+  color: var(--ink);
   font-size: 13px;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
@@ -1212,6 +1179,52 @@ a:focus-visible {
 .song-picker-trigger-chevron {
   flex-shrink: 0;
   color: var(--ink-muted);
+}
+
+.stage-views {
+  flex: 0 0 auto;
+  grid-auto-columns: auto;
+}
+
+/* Phones: a long title takes two lines beside the view switch. */
+@media (max-width: 519px) {
+  .stage-topbar {
+    gap: 4px;
+  }
+
+  .song-picker-trigger {
+    gap: 2px;
+    padding: 0 2px;
+    font-size: 13px;
+    line-height: 1.2;
+  }
+
+  .song-picker-trigger-title {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    white-space: normal;
+  }
+
+  .stage-views .segmented-item {
+    padding: 4px;
+  }
+
+  /* Verse above tempo, so a changed tempo leaves room for the title. */
+  .stage-chip {
+    display: inline-grid;
+    grid-auto-flow: column;
+    grid-template-rows: auto auto;
+    align-content: center;
+    gap: 0 5px;
+    padding: 0 8px;
+    font-size: 12px;
+    line-height: 1.2;
+  }
+
+  .stage-chip svg {
+    grid-row: span 2;
+  }
 }
 
 .bleed-banner {
@@ -1344,6 +1357,17 @@ a:focus-visible {
   height: auto;
 }
 
+@media (hover: hover) {
+  .sheet-verse {
+    pointer-events: bounding-box;
+  }
+
+  .sheet-verse:hover text {
+    opacity: 1;
+    fill: var(--ink);
+  }
+}
+
 .sheet-stage-overlay {
   position: absolute;
   inset: 0;
@@ -1466,9 +1490,34 @@ a:focus-visible {
   padding: 8px calc(10px + env(safe-area-inset-right, 0px))
     calc(8px + env(safe-area-inset-bottom, 0px)) calc(10px + env(safe-area-inset-left, 0px));
   display: flex;
-  justify-content: center;
+  flex-direction: column;
   gap: 6px;
   flex-shrink: 0;
+}
+
+.dock-row {
+  display: flex;
+  gap: 6px;
+  min-width: 0;
+}
+
+.stage-dock .segmented-item {
+  padding: 4px;
+  white-space: nowrap;
+}
+
+.dock-parts .segmented-item {
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.dock-part-rest {
+  display: none;
+}
+
+.dock-mix {
+  flex: 1 1 0;
+  grid-auto-columns: auto;
 }
 
 .btn-dock {
@@ -1489,8 +1538,7 @@ a:focus-visible {
 }
 
 .dock-expanded .dock-label,
-.btn-dock:focus-visible .dock-label,
-.btn-dock:active .dock-label {
+.btn-dock:focus-visible .dock-label {
   max-width: 80px;
   margin-left: 6px;
 }
@@ -1503,45 +1551,53 @@ a:focus-visible {
 }
 
 .stage-dock .btn-play {
-  flex: 1 1 auto;
-  max-width: 420px;
+  flex: 0 0 72px;
 }
 
-.mix-menu {
-  position: absolute;
-  z-index: 2;
-  bottom: calc(100% + 8px);
-  left: 50%;
-  transform: translateX(-50%);
-  display: flex;
-  flex-direction: column;
-  min-width: 168px;
-  margin: 0;
-  padding: 6px;
-  border: 0;
-  border-radius: var(--radius-md);
-  background: var(--bg-card-solid);
-  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.28);
+@media (max-width: 379px) {
+  .stage-dock .btn-play {
+    flex-basis: 58px;
+  }
 }
 
-.mix-option {
-  padding: 0 14px;
-  border: 0;
-  border-radius: 10px;
-  background: transparent;
-  font-size: 14px;
-  font-weight: 600;
-  text-align: left;
-  cursor: pointer;
+@media (max-width: 345px) {
+  .dock-mix .segmented-item {
+    font-size: 11px;
+  }
 }
 
-.mix-option:hover {
-  background: var(--bg-linen);
+@media (min-width: 780px) {
+  .stage-dock {
+    flex-direction: row;
+    justify-content: center;
+  }
+
+  .dock-row:first-child {
+    flex-shrink: 0;
+  }
+
+  .stage-dock .segmented-track {
+    flex: 0 0 auto;
+  }
+
+  .stage-dock .segmented-item {
+    padding: 4px 12px;
+  }
+
+  .stage-dock .btn-play {
+    flex: 0 1 120px;
+    min-width: 60px;
+  }
 }
 
-.mix-option-active {
-  background: var(--slate-soft);
-  color: var(--slate);
+@media (min-width: 1080px) {
+  .dock-part-rest {
+    display: inline;
+  }
+
+  .dock-parts .segmented-item {
+    font-size: 13px;
+  }
 }
 
 .mic-icon-wrap {

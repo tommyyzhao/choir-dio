@@ -340,9 +340,24 @@ test.describe("choir-dio E2E rehearsal smoke", () => {
       )
       .toBeGreaterThanOrEqual(1);
     await expect(page.getByTestId("play-pause-btn")).toHaveAccessibleName("Pause");
-    // Singing leaves the score, loop, mic, mix and Pause; everything else steps back.
-    await expect(page.getByTestId("back-home-btn")).toBeHidden();
-    await expect(page.getByTestId("settings-trigger")).toBeDisabled();
+    // Voice and mix change with one click while the song plays; nothing else locks.
+    for (const [control, field, value] of [
+      ["my-part-Tenor", "myPart", "Tenor"],
+      ["scaffold-off", "scaffoldMode", "off"],
+      ["scaffold-solo", "scaffoldMode", "solo"],
+      ["my-part-Soprano", "myPart", "Soprano"],
+      ["scaffold-lead", "scaffoldMode", "lead"],
+    ] as const) {
+      await page.getByTestId(control).click();
+      await expect(page.getByTestId(control)).toHaveAttribute("aria-pressed", "true");
+      expect((await readStageHookState(page))?.[field]).toBe(value);
+      await expect(page.getByTestId("play-pause-btn")).toHaveAccessibleName("Pause");
+    }
+    await expect(page.getByTestId("back-home-btn")).toBeVisible();
+    await expect(page.getByTestId("song-switcher")).toBeEnabled();
+    await page.getByTestId("settings-trigger").click();
+    await expect(page.getByTestId("settings-popover")).toBeVisible();
+    await page.keyboard.press("Escape");
     await expect(page.getByTestId("starting-pitch-btn")).toHaveCount(0);
     await page.getByTestId("play-pause-btn").click();
     await expect(page.getByTestId("sheet-music-stage")).toBeVisible();
@@ -378,10 +393,8 @@ test.describe("choir-dio E2E rehearsal smoke", () => {
       .click();
     await expect(page).toHaveURL(/\/song\/o-come-o-come-emmanuel/);
 
-    // View lives in Settings; full Sheet Music stacks all verses like a hymnal
-    await page.getByTestId("settings-trigger").click();
+    // One click in the top bar changes the view; full Sheet Music stacks all verses like a hymnal
     await page.getByTestId("view-mode-sheet").click();
-    await page.keyboard.press("Escape");
     await expect(page.getByTestId("sheet-music-stage")).toBeVisible();
     await expect(page.getByTestId("pitch-roll-canvas")).toBeHidden();
     const v1FullCount = await page
@@ -392,36 +405,34 @@ test.describe("choir-dio E2E rehearsal smoke", () => {
       .count();
     expect(v1FullCount).toBeGreaterThan(0);
     expect(v2FullCount).toBeGreaterThan(0);
-    await page.getByTestId("settings-trigger").click();
+    // A click on a word goes to that word of that verse.
+    for (const verse of [2, 1]) {
+      const words = page.locator(`[data-testid="sheet-music-stage"] text[data-verse="${verse}"]`);
+      const box = await words.nth(2).boundingBox();
+      if (!box) throw new Error(`verse ${verse} is not on the page`);
+      await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+      await expect(page.getByTestId("stage-verse-badge")).toHaveText(`V${verse}`);
+      expect((await readStageHookState(page))?.activeVerseNumber).toBe(verse);
+      expect((await readStageHookState(page))?.currentBeat).toBeGreaterThan(0);
+    }
     await page.getByTestId("view-mode-pitch").click();
-    await page.keyboard.press("Escape");
     await expect(page.getByTestId("pitch-roll-canvas")).toBeVisible();
     await expect(page.getByTestId("sheet-music-stage")).toHaveCount(0);
-    await page.getByTestId("settings-trigger").click();
     await page.getByTestId("view-mode-split").click();
-    await page.keyboard.press("Escape");
     await expect(page.getByTestId("sheet-music-stage")).toBeVisible();
     await expect(page.getByTestId("pitch-roll-canvas")).toBeVisible();
 
     // 4. Who you hear
     for (const mode of ["solo", "lead", "blend", "off", "lead"] as const) {
-      await page.getByTestId("mix-trigger").click();
       await page.getByTestId(`scaffold-${mode}`).click();
-      await expect(page.getByTestId(`scaffold-${mode}`)).toHaveCount(0);
       const s = await readStageHookState(page);
       expect(s?.scaffoldMode).toBe(mode);
     }
 
-    // 5. Settings expansion: Voice Part picker, BPM Metronome slider, Verse selection, Instrument, Count-in, Zoom
+    // 5. Settings expansion: BPM Metronome slider, Verse selection, Instrument, Count-in, Zoom
     await page.getByTestId("settings-trigger").click();
     const popover = page.getByTestId("settings-popover");
     await expect(popover).toBeVisible();
-
-    await popover.getByTestId("my-part-Tenor").click();
-    await expect(popover.getByTestId("my-part-Tenor")).toHaveAttribute("aria-pressed", "true");
-    let hookState = await readStageHookState(page);
-    expect(hookState?.myPart).toBe("Tenor");
-    await popover.getByTestId("my-part-Soprano").click();
 
     // Adjust BPM via infinite rotary metronome dial (0..2000 range + direct numeric entry)
     const dial = popover.getByTestId("bpm-dial");
@@ -484,7 +495,7 @@ test.describe("choir-dio E2E rehearsal smoke", () => {
       .count();
     expect(v2ActiveCount).toBeGreaterThan(0);
 
-    hookState = await readStageHookState(page);
+    let hookState = await readStageHookState(page);
     expect(hookState?.timbre).toBe("organ");
     expect(hookState?.effectiveBpm).toBe(78);
     expect(hookState?.activeVerseNumber).toBe(2);

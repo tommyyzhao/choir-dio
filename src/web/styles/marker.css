@@ -22,3 +22,46 @@
   background: currentColor;
   opacity: 0.2;
 }
+
+/* A ring instead of a dot: right note, wrong octave. The arrow points to where the voice is. */
+.pitch-marker[data-octave="low"],
+.pitch-marker[data-octave="high"] {
+  background: transparent;
+  outline: 3px solid currentColor;
+  outline-offset: -2px;
+}
+.octave-tag {
+  display: none;
+  position: absolute;
+  left: 50%;
+  bottom: 17px;
+  transform: translateX(-50%);
+  align-items: center;
+  gap: 5px;
+  padding: 4px 9px 4px 7px;
+  border-radius: 999px;
+  background: rgba(27, 35, 48, 0.92);
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+[data-octave="low"] > .octave-tag,
+[data-octave="high"] > .octave-tag {
+  display: flex;
+}
+.octave-tag::before {
+  content: "";
+  width: 11px;
+  height: 12px;
+  background: currentColor;
+  clip-path: polygon(50% 100%, 100% 45%, 68% 45%, 68% 0, 32% 0, 32% 45%, 0 45%);
+}
+[data-octave="high"] > .octave-tag::before {
+  transform: rotate(180deg);
+}
+.pitch-marker[data-below="true"] > .octave-tag {
+  top: 17px;
+  bottom: auto;
+}

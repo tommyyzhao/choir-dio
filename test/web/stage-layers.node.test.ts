@@ -166,4 +166,45 @@ describe("PitchRollRenderer layered stage (score strip + live voice + labels)", 
     expect(labels.c.passes).toBe(labelsBefore);
     expect(strip.c.passes).toBe(stripBefore);
   });
+
+  it("says when the voice is a whole octave off, and only once it lasts", () => {
+    const r = new PitchRollRenderer(mock().canvas);
+    r.resize(390, 460);
+    r.setScore(score);
+    const tag = { textContent: "" };
+    const marker = { style: {}, dataset: {}, firstElementChild: tag } as unknown as HTMLElement;
+    r.setMarker(marker);
+    let t = 1;
+    const sing = (midiFloat: number, seconds: number) => {
+      for (const end = t + seconds; t < end; t += 0.02) {
+        r.pushPitchFrame(
+          {
+            timestampSec: t,
+            beat: 4,
+            detectedHz: 440 * 2 ** ((midiFloat - 69) / 12),
+            midiFloat,
+            confidence: 0.95,
+            rms: 0.08,
+            targetMidi: 67,
+            centsDelta: ((((midiFloat - 67 + 6) % 12) + 12) % 12) * 100 - 600,
+            zone: "in-pocket",
+            isOnsetGrace: false,
+            isBleedUncertain: false,
+            phraseIndex: 0,
+          },
+          false,
+          t,
+        );
+      }
+      return [marker.dataset.octave ?? "", tag.textContent];
+    };
+    expect(sing(67.1, 0.5)[0]).toBe("");
+    expect(sing(55.1, 0.1)[0]).toBe(""); // a reader's slip
+    expect(sing(67.1, 0.1)[0]).toBe("");
+    expect(sing(55.1, 0.5)).toEqual(["low", "Octave too low"]);
+    expect(sing(79, 0.5)).toEqual(["high", "Octave too high"]);
+    expect(sing(43, 0.5)).toEqual(["low", "2 octaves too low"]);
+    expect(sing(67.3, 0.5)[0]).toBe("");
+    expect(sing(58, 0.5)[0]).toBe(""); // a wrong note, not a wrong octave
+  });
 });

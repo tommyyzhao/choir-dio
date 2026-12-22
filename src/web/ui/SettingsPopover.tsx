@@ -10,14 +10,7 @@ import {
 import { formatVersePreview } from "../notation/engraver.js";
 import type { DesignStyleSpec } from "../theme/styles.js";
 import { BpmDial } from "./BpmDial.js";
-import { LiquidPartPicker } from "./LiquidPartPicker.js";
-import type { StageViewMode } from "./StageView.js";
 
-const VIEWS = [
-  ["split", "Both"],
-  ["sheet", "Sheet"],
-  ["pitch", "Pitch"],
-] as const;
 const INSTRUMENTS = [
   ["piano", "Grand piano"],
   ["organ", "Church organ"],
@@ -90,13 +83,11 @@ export interface SettingsPopoverProps {
   countInEnabled: boolean;
   loopSong: boolean;
   zoomMode: PitchZoomMode;
-  viewMode: StageViewMode;
   micEnabled: boolean;
   micDevices: readonly MicDeviceOption[];
   selectedMicDeviceId: string | null;
   activeMicLabel: string | null;
   micInputLevel: number;
-  onSelectPart: (part: PartName) => void;
   onSelectVerse: (verseNumber: number) => void;
   onJumpSection: (phraseIndex: number) => void;
   onChangeTimbre: (timbre: TimbreId) => void;
@@ -104,7 +95,6 @@ export interface SettingsPopoverProps {
   onToggleCountIn: (enabled: boolean) => void;
   onToggleLoopSong: (enabled: boolean) => void;
   onChangeZoom: (zoomMode: PitchZoomMode) => void;
-  onChangeView: (viewMode: StageViewMode) => void;
   onSelectMicDevice: (deviceId: string | null) => void;
   onClose: () => void;
 }
@@ -162,26 +152,6 @@ export function SettingsPopover(props: SettingsPopoverProps) {
             ✕
           </button>
         </div>
-
-        <div class="setting-group">
-          <LiquidPartPicker
-            selectedPart={props.myPart}
-            style={props.designStyle}
-            onSelect={props.onSelectPart}
-            testIdPrefix="my-part"
-            ariaLabel="Your voice"
-            ariaLabelPrefix="Your Part "
-            compact
-          />
-        </div>
-
-        <Segmented
-          label="View"
-          options={VIEWS}
-          value={props.viewMode}
-          testIdPrefix="view-mode"
-          onSelect={props.onChangeView}
-        />
 
         <div class="setting-group">
           <div class="setting-label-row">
