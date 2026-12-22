@@ -4,6 +4,7 @@ import type { PartName, SongScore } from "../../shared/baml.js";
 import type { LoopRange } from "../../shared/player-contracts.js";
 import { findAmenCodaStartBeat } from "../audio/engine.js";
 import {
+  beatToX,
   type ClefKind,
   type EngravedNote,
   type EngravedRest,
@@ -377,11 +378,8 @@ function renderSystemSvgContent(
           const overlapStart = Math.max(m.startBeat, loop.startBeat);
           const overlapEnd = Math.min(m.endBeat, loop.endBeat);
           if (overlapEnd <= overlapStart) return null;
-          const span = Math.max(0.001, m.endBeat - m.startBeat);
-          const x0 =
-            m.contentX0 + ((overlapStart - m.startBeat) / span) * (m.contentX1 - m.contentX0);
-          const x1 =
-            m.contentX0 + ((overlapEnd - m.startBeat) / span) * (m.contentX1 - m.contentX0);
+          const x0 = beatToX(m, overlapStart);
+          const x1 = beatToX(m, overlapEnd);
           return (
             <rect
               key={`loop-${m.measureNumber}`}

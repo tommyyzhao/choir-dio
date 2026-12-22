@@ -208,4 +208,30 @@ describe("Vector SVG Sheet Music Engraver", () => {
       [17, 19, 21],
     ]);
   });
+
+  it("moves notes apart so words never touch, and the playhead follows them", () => {
+    const words = ["In", "the", "bleak", "mid", "win", "ter,", "Frosts", "wind"];
+    const syllables = [0, 1.5, 2, 3, 4, 6, 8, 11].map((start_beat, i) => ({
+      start_beat,
+      text: words[i] ?? "",
+      hyphen_next: words[i] === "mid" || words[i] === "win",
+    }));
+    const sheet = engraveSheetMusic(
+      { ...oldHundredth, verses: [{ verse_number: 1, syllables }] },
+      { mode: "full", myPart: PartName.Soprano, layout: "grand", systemWidth: 360 },
+    );
+    for (const { lyrics } of sheet.systems) {
+      for (const [i, word] of lyrics.entries()) {
+        const next = lyrics[i + 1];
+        // Bold 12 px letters are about 7 px wide on average.
+        if (next) {
+          const room = ((word.text.length + next.text.length) / 2) * 6.5;
+          expect(next.x - word.x).toBeGreaterThan(room);
+        }
+        expect(sheet.beatToPosition(word.startBeat)?.x).toBeCloseTo(word.x, 3);
+      }
+    }
+    const at = sheet.beatToPosition(1.5);
+    expect(at && sheet.hitTestBeat(at.systemIndex, at.x)).toBe(1.5);
+  });
 });

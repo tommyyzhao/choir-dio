@@ -39,6 +39,11 @@ export interface KeySignatureSpec {
   label: string;
 }
 
+interface Anchor {
+  beat: number;
+  x: number;
+}
+
 export interface EngravedMeasure {
   measureNumber: number;
   isPickup: boolean;
@@ -48,6 +53,8 @@ export interface EngravedMeasure {
   contentX0: number;
   contentX1: number;
   x1: number;
+  /** Where each sung beat lands, first to last beat of the bar. Not even: words need their room. */
+  anchors: readonly Anchor[];
   showBarlineAfter: boolean;
   isFinal: boolean;
   isRepeatEnd: boolean;
@@ -445,6 +452,120 @@ function buildMeasures(score: SongScore, maxBeats?: number): MeasureWindow[] {
   return list;
 }
 
+/** Rough width of a syllable at 12 px bold, so words can be spaced without a canvas. */
+function syllableWidth(text: string): number {
+  let width = 0;
+  for (const c of text) {
+    if (/[ijlI.,;:!'’]/.test(c)) width += 4;
+    else if (/[frt-]/.test(c)) width += 5.5;
+    else if (/[mwMW—]/.test(c)) width += 11.5;
+    else width += /[A-Z]/.test(c) ? 9 : 7.8;
+  }
+  return width;
+}
+
+interface BarSpacing {
+  contentX0: number;
+  contentX1: number;
+  anchors: readonly Anchor[];
+}
+
+/**
+ * Moves the beats of one line just far enough apart that no two syllables touch, starting from
+ * even spacing. Returns null when the words need more than the line has.
+ */
+function spaceLine(
+  bars: readonly (MeasureWindow & BarSpacing)[],
+  verses: readonly VerseLyrics[],
+  squeeze: number,
+): BarSpacing[] | null {
+  const first = bars[0];
+  const last = bars[bars.length - 1];
+  if (!first || !last) return [];
+  const minX = first.contentX0;
+  const maxX = last.contentX1;
+
+  const nodes: { beat: number; even: number; bar: number; x: number; max: number }[] = [];
+  const sung = verses.map((v) =>
+    v.syllables.filter(
+      (s) => s.start_beat >= first.startBeat - 0.001 && s.start_beat < last.endBeat - 0.001,
+    ),
+  );
+  const beats = [...new Set(sung.flat().map((s) => s.start_beat))];
+  for (const [bar, b] of bars.entries()) {
+    const inside = beats.filter((x) => x > b.startBeat + 0.001 && x < b.endBeat - 0.001);
+    for (const beat of [b.startBeat, ...inside.sort((a, c) => a - c), b.endBeat]) {
+      const t = (beat - b.startBeat) / Math.max(0.001, b.endBeat - b.startBeat);
+      const even = b.contentX0 + t * (b.contentX1 - b.contentX0);
+      nodes.push({ beat, even, bar, x: even, max: maxX });
+    }
+  }
+
+  // links[j]: how far node j must stay to the right of earlier nodes.
+  const links: [from: number, room: number][][] = nodes.map((n, j) => {
+    const prev = nodes[j - 1];
+    if (!prev) return [];
+    const gap = n.even - prev.even;
+    return [[j - 1, (n.bar === prev.bar ? Math.min(gap, 9) : gap) * squeeze]];
+  });
+  for (const line of sung) {
+    let from = -1;
+    let half = 0;
+    let gap = 0;
+    for (const syl of line) {
+      const at = nodes.findIndex(
+        (n, i) => Math.abs(n.beat - syl.start_beat) < 0.001 && nodes[i + 1]?.bar === n.bar,
+      );
+      const width = syllableWidth(syllableLabel(syl)) / 2;
+      if (from >= 0) links[at]?.push([from, (half + gap + width) * squeeze]);
+      from = at;
+      half = width;
+      gap = syl.hyphen_next ? 1 : 4;
+    }
+    const end = nodes[from];
+    if (end) end.max = Math.min(end.max, maxX + 20 - half);
+  }
+
+  for (let j = nodes.length - 1; j >= 0; j--) {
+    for (const [from, room] of links[j] ?? []) {
+      const node = nodes[from];
+      if (node) node.max = Math.min(node.max, (nodes[j]?.max ?? maxX) - room);
+    }
+  }
+  if ((nodes[0]?.max ?? minX) < minX - 0.01) return null;
+  for (const [j, n] of nodes.entries()) {
+    for (const [from, room] of links[j] ?? []) n.x = Math.max(n.x, (nodes[from]?.x ?? 0) + room);
+    n.x = Math.min(n.x, n.max);
+  }
+
+  return bars.map((_, bar) => {
+    const anchors = nodes.filter((n) => n.bar === bar).map(({ beat, x }) => ({ beat, x }));
+    return {
+      contentX0: anchors[0]?.x ?? minX,
+      contentX1: anchors[anchors.length - 1]?.x ?? maxX,
+      anchors,
+    };
+  });
+}
+
+function interpolate(
+  anchors: readonly Anchor[],
+  from: keyof Anchor,
+  to: keyof Anchor,
+  value: number,
+): number {
+  let i = 1;
+  while (i < anchors.length - 1 && value > (anchors[i]?.[from] ?? 0)) i++;
+  const a = anchors[i - 1];
+  const b = anchors[i];
+  if (!a || !b) return a?.[to] ?? 0;
+  const t = (value - a[from]) / Math.max(0.001, b[from] - a[from]);
+  return a[to] + Math.max(0, Math.min(1, t)) * (b[to] - a[to]);
+}
+
+export const beatToX = (bar: Pick<EngravedMeasure, "anchors">, beat: number) =>
+  interpolate(bar.anchors, "beat", "x", beat);
+
 const SYLLABLE_ROOM_PX = 38;
 
 /** Smallest gap in beats between sung syllables of a bar (one beat when it has none). */
@@ -760,11 +881,34 @@ export function engraveSheetMusic(score: SongScore, options: EngraveOptions): En
         contentX0: x0 + padL,
         contentX1: Math.max(x0 + padL + 8, x1 - padR),
         x1,
+        anchors: [],
         showBarlineAfter: true,
         isFinal: isLastOverall && !repeatEnd,
         isRepeatEnd: isLastOverall && repeatEnd,
       });
       measureX = x1;
+    }
+
+    // Every verse shapes the spacing, even when one is shown, so the page holds still between verses.
+    let spacing = spaceLine(engravedMeasures, allScoreVerses, 1);
+    if (!spacing && group.length > 1) {
+      const half = Math.ceil(group.length / 2);
+      systemGroups.splice(sysIdx, 1, group.slice(0, half), group.slice(half));
+      sysIdx--;
+      continue;
+    }
+    for (let squeeze = 0.92; !spacing; squeeze *= 0.92) {
+      spacing = spaceLine(engravedMeasures, allScoreVerses, squeeze);
+    }
+    for (const [i, m] of engravedMeasures.entries()) {
+      const moved = spacing[i];
+      const before = engravedMeasures[i - 1];
+      if (!moved) continue;
+      if (before) {
+        m.x0 += moved.contentX0 - m.contentX0;
+        before.x1 = m.x0;
+      }
+      Object.assign(m, moved);
     }
 
     const notes: EngravedNote[] = [];
@@ -782,9 +926,7 @@ export function engraveSheetMusic(score: SongScore, options: EngraveOptions): En
           beat >= m.startBeat - 0.001 &&
           (beat < m.endBeat - 0.001 || (isLast && beat <= m.endBeat + 0.001))
         ) {
-          const span = Math.max(0.001, m.endBeat - m.startBeat);
-          const t = Math.max(0, Math.min(1, (beat - m.startBeat) / span));
-          return m.contentX0 + t * (m.contentX1 - m.contentX0);
+          return beatToX(m, beat);
         }
       }
       return firstContentStartX;
@@ -1071,6 +1213,7 @@ export function engraveSheetMusic(score: SongScore, options: EngraveOptions): En
       const sysEndBeat = engravedMeasures[engravedMeasures.length - 1]?.endBeat ?? 0;
       const baseLyricY = lowestStaffBottomY + lyricOffsetPx;
       const showVerseNumbers = allVerses.length > 1;
+      let numberX = firstContentStartX - 4;
 
       for (let vi = 0; vi < allVerses.length; vi++) {
         const verse = allVerses[vi];
@@ -1089,13 +1232,16 @@ export function engraveSheetMusic(score: SongScore, options: EngraveOptions): En
           hasAnyInSystem = true;
           const nextSylBeat = vSyllables[si + 1]?.start_beat ?? score.total_beats;
           const endBeat = Math.min(sysEndBeat, nextSylBeat);
+          const text = syllableLabel(syl);
+          const x = beatToXInSystem(syl.start_beat);
+          numberX = Math.min(numberX, x - syllableWidth(text) / 2 - 5);
           engravedLyrics.push({
-            text: syllableLabel(syl),
+            text,
             verseNumber: verse.verse_number,
             isActiveVerse,
             startBeat: syl.start_beat,
             endBeat,
-            x: beatToXInSystem(syl.start_beat),
+            x,
             y: lyricY,
           });
         }
@@ -1108,11 +1254,12 @@ export function engraveSheetMusic(score: SongScore, options: EngraveOptions): En
             isVerseNumber: true,
             startBeat: sysStartBeat,
             endBeat: sysEndBeat,
-            x: Math.max(leftX + 12, firstContentStartX - 4),
+            x: 0,
             y: lyricY,
           });
         }
       }
+      for (const l of engravedLyrics) if (l.isVerseNumber) l.x = Math.max(leftX + 12, numberX);
     }
 
     // Phrase / Section headers in full view (placed clearly above measure bar numbers)
@@ -1178,13 +1325,11 @@ export function engraveSheetMusic(score: SongScore, options: EngraveOptions): En
           if (!m) continue;
           const isLastM = mi === sys.measures.length - 1;
           if (clampedBeat >= m.startBeat - 0.001 && (clampedBeat < m.endBeat - 0.001 || isLastM)) {
-            const span = Math.max(0.001, m.endBeat - m.startBeat);
-            const t = Math.max(0, Math.min(1, (clampedBeat - m.startBeat) / span));
             const topY = (sys.staves[0]?.topY ?? sys.y + 12) - 8;
             const bottomY = (sys.staves[sys.staves.length - 1]?.bottomY ?? sys.y + 60) + 8;
             return {
               systemIndex: si,
-              x: m.contentX0 + t * (m.contentX1 - m.contentX0),
+              x: beatToX(m, clampedBeat),
               topY,
               bottomY,
             };
@@ -1200,9 +1345,7 @@ export function engraveSheetMusic(score: SongScore, options: EngraveOptions): En
     if (!sys || sys.measures.length === 0) return null;
     for (const m of sys.measures) {
       if (localX <= m.x1 || m === sys.measures[sys.measures.length - 1]) {
-        const spanX = Math.max(1, m.contentX1 - m.contentX0);
-        const t = Math.max(0, Math.min(1, (localX - m.contentX0) / spanX));
-        const rawBeat = m.startBeat + t * (m.endBeat - m.startBeat);
+        const rawBeat = interpolate(m.anchors, "x", "beat", localX);
         // Quantize gently to half-beat steps for crisp rehearsal seeking
         return Math.max(0, Math.min(score.total_beats, Math.round(rawBeat * 2) / 2));
       }
