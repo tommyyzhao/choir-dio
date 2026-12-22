@@ -23,6 +23,7 @@ import {
   WebAudioEngine,
 } from "../../src/web/audio/engine.js";
 import { releaseOffset, SampleBank } from "../../src/web/audio/samples.js";
+import { touchNote } from "../../src/web/audio/touch.js";
 
 function loadFixture(name: string): SongScore {
   const raw = readFileSync(resolve(process.cwd(), "fixtures", name), "utf8");
@@ -437,6 +438,57 @@ describe("Pure score timing, gain matrix, loop seams, and accompaniment math", (
     const tallisSegments = buildPlaySegments(tallis);
     expect(tallisSegments.segments).toHaveLength(1);
     expect(tallisSegments.segments[0]?.endBeat).toBe(tallis.total_beats);
+  });
+});
+
+describe("Human touch", () => {
+  const score = loadFixture("o-come-o-come-emmanuel.json");
+  const { parts } = prepareScoreTimeline(score);
+  const play = (part: "Soprano" | "Bass", timbre: TimbreId, verseStart = 0) =>
+    parts[part].map(({ note, effectiveEndBeat }) => {
+      const next = parts[part].find((n) => Math.abs(n.startBeat - effectiveEndBeat) < 0.02)?.note;
+      const written = (effectiveEndBeat - note.start_beat) * 0.6;
+      const touch = touchNote({
+        score,
+        timbre,
+        part,
+        lead: "Soprano",
+        midi: note.midi,
+        beat: note.start_beat,
+        durationBeat: effectiveEndBeat - note.start_beat,
+        performedBeat: verseStart + note.start_beat,
+        next,
+        secPerBeat: 0.6,
+      });
+      return { ...touch, note, next, written };
+    });
+  const mean = (values: number[]) => values.reduce((a, b) => a + b, 0) / values.length;
+
+  it("keeps the singer's part on the beat and never swallows a note", () => {
+    for (const timbre of ["piano", "organ"] as const) {
+      for (const n of play("Soprano", timbre)) {
+        expect(Math.abs(n.onsetSec)).toBeLessThan(0.045);
+        expect(n.written - n.gapSec).toBeGreaterThan(n.written * 0.69);
+      }
+      expect(Math.abs(mean(play("Soprano", timbre).map((n) => n.onsetSec)))).toBeLessThan(0.006);
+    }
+  });
+
+  it("lets the melody lead, lifts repeated notes, and varies between verses only", () => {
+    const melody = play("Soprano", "piano");
+    const lag =
+      mean(play("Bass", "piano").map((n) => n.onsetSec)) - mean(melody.map((n) => n.onsetSec));
+    expect(lag).toBeGreaterThan(0.01);
+    expect(lag).toBeLessThan(0.03);
+    expect(melody.filter((n) => n.next?.midi === n.note.midi).every((n) => n.gapSec > 0)).toBe(
+      true,
+    );
+    expect(melody.at(-1)?.gapSec).toBe(0);
+    expect(play("Soprano", "piano")).toEqual(melody);
+    expect(play("Soprano", "piano", 100).map((n) => n.onsetSec)).not.toEqual(
+      melody.map((n) => n.onsetSec),
+    );
+    expect(new Set(play("Bass", "organ").map((n) => n.gain))).toEqual(new Set([1]));
   });
 });
 

@@ -20,6 +20,7 @@ import {
   triggerCountInClick,
   triggerMusicalNote,
 } from "./samples.js";
+import { playsSoft, touchNote } from "./touch.js";
 
 const BEAT_TOLERANCE = 0.02;
 const COUNT_IN_BEATS = 2;
@@ -34,9 +35,6 @@ const VOICE_GAIN = 1.25;
 
 /** Play waits this long for recordings before it falls back to the synth. */
 const SAMPLE_WAIT_MS = 1500;
-
-/** Quiet parts use the gentler hammer layer: a softly played string is duller, not just quieter. */
-const SOFT_GAIN = 0.5;
 
 export const DEFAULT_AUDIO_ENGINE_CONFIG: AudioEngineConfig = {
   timbre: "piano",
@@ -129,6 +127,11 @@ export function computePartGain(part: PartName, config: AudioEngineConfig): numb
     case "blend":
       return 0.65;
   }
+}
+
+/** The voice the player brings out. The singer's own part stays closest to the beat. */
+function leadPart({ scaffoldMode, myPart }: AudioEngineConfig): PartName {
+  return scaffoldMode !== "off" ? myPart : myPart === "Soprano" ? "Alto" : "Soprano";
 }
 
 /**
@@ -1043,12 +1046,15 @@ export class WebAudioEngine implements AudioEngine {
     });
   }
 
-  /** Every pitch in the score, at the hammer weight its part is mixed at. */
+  /** Every pitch in the score, at each hammer weight the player uses for it. */
   private sampleNeeds(): SampleNeed[] {
     const needs = new Map<string, SampleNeed>();
+    if (!this.prepared) return [];
+    const lead = leadPart(this.config);
     for (const part of PART_NAMES) {
-      const soft = computePartGain(part, this.config) < SOFT_GAIN;
-      for (const { note } of this.prepared?.parts[part] ?? []) {
+      for (const { note, triggerAudio } of this.prepared.parts[part]) {
+        if (!triggerAudio) continue;
+        const soft = playsSoft(this.prepared.score, part, note.midi, note.start_beat, lead);
         needs.set(`${note.midi}${soft}`, { midi: note.midi, soft });
       }
     }
@@ -1974,8 +1980,24 @@ export class WebAudioEngine implements AudioEngine {
 
       let usedSynth = false;
       for (const slice of slices) {
-        const startSec = this.playStartTimeSec + slice.unwrappedStartBeat * secPerBeat;
-        const durationSec = slice.durationBeat * secPerBeat;
+        const endBeat = slice.scoreStartBeat + slice.durationBeat;
+        const touch = touchNote({
+          score: this.prepared.score,
+          timbre: this.config.timbre,
+          part: slice.part,
+          lead: leadPart(this.config),
+          midi: slice.midi,
+          beat: slice.scoreStartBeat,
+          durationBeat: slice.durationBeat,
+          performedBeat: this.playStartArrangementBeat + slice.unwrappedStartBeat,
+          next: this.prepared.parts[slice.part].find(
+            (n) => n.triggerAudio && Math.abs(n.startBeat - endBeat) <= BEAT_TOLERANCE,
+          )?.note,
+          secPerBeat,
+        });
+        const startSec =
+          this.playStartTimeSec + slice.unwrappedStartBeat * secPerBeat + touch.onsetSec;
+        const durationSec = slice.durationBeat * secPerBeat - touch.gapSec;
         const partDest = this.partGains[slice.part];
         const res = triggerMusicalNote({
           context: this.audioCtx,
@@ -1983,10 +2005,10 @@ export class WebAudioEngine implements AudioEngine {
           bank: this.sampleBank,
           timbre: this.config.timbre,
           midi: slice.midi,
-          soft: computePartGain(slice.part, this.config) < SOFT_GAIN,
+          soft: touch.soft,
           startTimeSec: Math.max(now, startSec),
           durationSec,
-          gain: 1.0,
+          gain: touch.gain,
           registerStopHandle: (fn) => this.trackStopHandle(fn),
         });
         if (res.usedSynthFallback) {
