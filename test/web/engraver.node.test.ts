@@ -7,6 +7,7 @@ import {
   clefForPart,
   engraveSheetMusic,
   formatVersePreview,
+  lyricAt,
   resolveKeySignature,
 } from "../../src/web/notation/engraver.js";
 
@@ -233,5 +234,62 @@ describe("Vector SVG Sheet Music Engraver", () => {
     }
     const at = sheet.beatToPosition(1.5);
     expect(at && sheet.hitTestBeat(at.systemIndex, at.x)).toBe(1.5);
+  });
+
+  it("writes unison verses as one line, shares noteheads, and keeps beams on their stems", () => {
+    const tune = emmanuel.parts.Soprano.flatMap((n) => [
+      { ...n, duration_beat: n.duration_beat / 2 },
+      {
+        ...n,
+        start_beat: n.start_beat + n.duration_beat / 2,
+        duration_beat: n.duration_beat / 2,
+        articulated: true,
+      },
+    ]);
+    const low = tune.map((n) => ({ ...n, midi: n.midi - 12 }));
+    const draw = (Alto: typeof tune, myPart: PartName) =>
+      engraveSheetMusic(
+        { ...emmanuel, parts: { Soprano: tune, Alto, Tenor: low, Bass: low } },
+        { mode: "full", myPart, layout: "grand", systemWidth: 680 },
+      ).systems;
+
+    const parts = (systems: ReturnType<typeof draw>) =>
+      new Set(systems.flatMap((s) => s.notes.map((n) => n.part)));
+    expect(parts(draw(tune, "Alto"))).toEqual(new Set(["Alto", "Tenor"]));
+    expect(parts(draw(tune, "Bass"))).toEqual(new Set(["Soprano", "Bass"]));
+
+    // Mostly in unison: a shared head where the notes agree, side by side a step apart.
+    const nearly = tune.map((n, i) => (i % 4 === 3 ? { ...n, midi: n.midi - 2 } : n));
+    const systems = draw(nearly, "Alto");
+    const notes = systems.flatMap((s) => s.notes);
+    expect(notes.some((n) => n.sharesHead)).toBe(true);
+    expect(notes.every((n) => !(n.sharesHead && n.isMyPart))).toBe(true);
+    for (const sys of [...systems, ...draw(tune, "Alto")]) {
+      expect(sys.beams.length).toBeGreaterThan(0);
+      for (const beam of sys.beams) {
+        for (const { noteId } of beam.stemUpdates) {
+          const note = sys.notes.find((n) => n.id === noteId);
+          expect(note && note.stemX >= beam.x1 - 0.01 && note.stemX <= beam.x2 + 0.01).toBe(true);
+        }
+        const ends = beam.stemUpdates.map((u) => sys.notes.find((n) => n.id === u.noteId)?.stemX);
+        expect([ends[0], ends.at(-1)]).toEqual([beam.x1, beam.x2]);
+      }
+    }
+  });
+
+  it("finds the word of a stacked verse under a click", () => {
+    const [sys] = engraveSheetMusic(emmanuel, {
+      mode: "full",
+      myPart: PartName.Soprano,
+      layout: "grand",
+      systemWidth: 680,
+    }).systems;
+    if (!sys) throw new Error("no line");
+    for (const word of sys.lyrics.filter((l) => !l.isVerseNumber)) {
+      expect(lyricAt(sys, word.x + 2, word.y - 1)).toBe(word);
+    }
+    const number = sys.lyrics.find((l) => l.isVerseNumber && l.verseNumber === 2);
+    expect(number && lyricAt(sys, number.x, number.y)?.verseNumber).toBe(2);
+    expect(lyricAt(sys, 200, sys.staves[0]?.topY ?? 0)).toBeNull();
   });
 });

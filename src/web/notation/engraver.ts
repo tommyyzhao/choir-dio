@@ -1,10 +1,10 @@
 import {
   getPartNotes,
   type NoteEvent,
-  PART_NAMES,
   type PartName,
   type ScaleMode,
   type SongScore,
+  scoreForVerse,
   type VerseLyrics,
 } from "../../shared/baml.js";
 import { barStartBeat, syllableLabel } from "../../shared/player-contracts.js";
@@ -92,6 +92,8 @@ export interface EngravedNote {
   flagCount: 0 | 1 | 2;
   ledgerYs: readonly number[];
   articulated: boolean;
+  /** Another voice draws this notehead; this one adds only its stem. */
+  sharesHead?: boolean;
 }
 
 export interface EngravedRest {
@@ -132,6 +134,17 @@ export interface EngravedLyric {
   endBeat: number;
   x: number;
   y: number;
+}
+
+/** The word of a stacked verse at a point under the staves (the first word for a verse number). */
+export function lyricAt(sys: EngravedSystem, x: number, y: number): EngravedLyric | null {
+  let best: EngravedLyric | null = null;
+  for (const lyric of sys.lyrics) {
+    // Text hangs from its baseline and lines are 13.5 apart.
+    if (lyric.isVerseNumber || Math.abs(y - (lyric.y - 4)) > 6.8) continue;
+    if (!best || Math.abs(lyric.x - x) < Math.abs(best.x - x)) best = lyric;
+  }
+  return best;
 }
 
 export interface EngravedSystem {
@@ -611,11 +624,31 @@ export function formatVersePreview(verse: VerseLyrics, maxWords = 5): string {
   return parts.join("");
 }
 
+const STAFF_PAIRS: readonly (readonly [PartName, PartName])[] = [
+  ["Soprano", "Alto"],
+  ["Tenor", "Bass"],
+];
+
+const sameNotes = (a: readonly NoteEvent[], b: readonly NoteEvent[]): boolean =>
+  a.length === b.length &&
+  a.every((n, i) => {
+    const other = b[i];
+    return (
+      n.midi === other?.midi &&
+      n.start_beat === other.start_beat &&
+      n.duration_beat === other.duration_beat
+    );
+  });
+
+const headKind = (rhythm: RhythmBase): "whole" | "hollow" | "solid" =>
+  rhythm === "whole" ? "whole" : rhythm === "half" ? "hollow" : "solid";
+
 /**
  * Deep standard notation SVG engraver converting SongScore + active voice part into
  * crisp single-part or grand-staff vector engraving with synchronized beat/coordinate mapping.
  */
-export function engraveSheetMusic(score: SongScore, options: EngraveOptions): EngravedSheet {
+export function engraveSheetMusic(song: SongScore, options: EngraveOptions): EngravedSheet {
+  const score = scoreForVerse(song, options.activeVerseNumber ?? song.verses[0]?.verse_number);
   const mode = options.mode;
   const layout: NotationLayout = mode === "thumbnail" ? "part" : (options.layout ?? "grand");
   const myPart = options.myPart;
@@ -711,8 +744,27 @@ export function engraveSheetMusic(score: SongScore, options: EngraveOptions): En
   const repeatEnd = Boolean(options.repeatEnd);
 
   // Prepare per-measure accidental state across the whole score cleanly per staff+step
-  const activePartsToRender: readonly PartName[] = layout === "grand" ? PART_NAMES : [myPart];
+  // Two voices in unison all the way through share one line, drawn as the singer's own if it is one of them.
+  const oneLine = new Set<PartName>();
+  const activePartsToRender: readonly PartName[] =
+    layout === "grand"
+      ? STAFF_PAIRS.flatMap(([upper, lower]) => {
+          if (!sameNotes(getPartNotes(score, upper), getPartNotes(score, lower))) {
+            return [upper, lower];
+          }
+          const line = lower === myPart ? lower : upper;
+          oneLine.add(line);
+          return [line];
+        })
+      : [myPart];
   const stemLenSteps = mode === "thumbnail" ? 5.6 : layout === "grand" ? 5.2 : 6.4;
+  const setStem = (note: EngravedNote, up: boolean): void => {
+    note.stemUp = up;
+    if (note.rhythm === "whole") return;
+    const reach = stepGap * (mode === "thumbnail" ? 1.12 : 1.18) - 0.6;
+    note.stemX = note.x + (up ? reach : -reach);
+    note.stemY2 = note.y + (up ? -1 : 1) * stepGap * stemLenSteps;
+  };
 
   for (let sysIdx = 0; sysIdx < systemGroups.length; sysIdx++) {
     const group = systemGroups[sysIdx];
@@ -1018,15 +1070,9 @@ export function engraveSheetMusic(score: SongScore, options: EngraveOptions): En
 
           const middleStep = staff.bottomStep + 4;
           const stemUp =
-            layout === "grand"
+            layout === "grand" && !oneLine.has(part)
               ? part === "Soprano" || part === "Tenor"
               : spelled.diatonicStep < middleStep;
-
-          const stemLen = stepGap * stemLenSteps;
-          const headRx = mode === "thumbnail" ? stepGap * 1.12 : stepGap * 1.18;
-          const stemX = rhythm === "whole" ? x : stemUp ? x + headRx - 0.6 : x - headRx + 0.6;
-          const stemY1 = y;
-          const stemY2 = rhythm === "whole" ? y : stemUp ? y - stemLen : y + stemLen;
 
           const eng: EngravedNote = {
             id: `${part}-${note.start_beat}`,
@@ -1044,9 +1090,9 @@ export function engraveSheetMusic(score: SongScore, options: EngraveOptions): En
             stemUp,
             x,
             y,
-            stemX,
-            stemY1,
-            stemY2,
+            stemX: x,
+            stemY1: y,
+            stemY2: y,
             beamed: false,
             flagCount,
             ledgerYs: computeLedgerYs(
@@ -1058,11 +1104,42 @@ export function engraveSheetMusic(score: SongScore, options: EngraveOptions): En
             articulated: note.articulated,
           };
 
+          setStem(eng, stemUp);
           notes.push(eng);
           partEngraved.push(eng);
         }
       }
+      noteMapByPart.set(part, partEngraved);
+    }
 
+    // Two voices on one pitch share a notehead; otherwise unisons and 2nds sit side by side, the lower
+    // voice to the right. Before beams and ties, which follow the notes.
+    if (layout === "grand") {
+      for (const [upperPart, lowerPart] of STAFF_PAIRS) {
+        for (const un of noteMapByPart.get(upperPart) ?? []) {
+          for (const ln of noteMapByPart.get(lowerPart) ?? []) {
+            if (
+              Math.abs(un.startBeat - ln.startBeat) >= 0.01 ||
+              Math.abs(un.diatonicStep - ln.diatonicStep) > 1
+            ) {
+              continue;
+            }
+            if (
+              un.midi === ln.midi &&
+              un.dotted === ln.dotted &&
+              headKind(un.rhythm) === headKind(ln.rhythm)
+            ) {
+              (ln.isMyPart ? un : ln).sharesHead = true;
+            } else {
+              ln.x += stepGap * 1.9;
+              ln.stemX += stepGap * 1.9;
+            }
+          }
+        }
+      }
+    }
+
+    for (const [part, partEngraved] of noteMapByPart) {
       // Compute clean eighth/sixteenth beaming within integer beats inside each measure
       for (const m of engravedMeasures) {
         let i = 0;
@@ -1086,8 +1163,7 @@ export function engraveSheetMusic(score: SongScore, options: EngraveOptions): En
             if (
               !candidate ||
               candidate.startBeat >= m.endBeat - 0.001 ||
-              candidate.flagCount === 0 ||
-              candidate.stemUp !== first.stemUp
+              candidate.flagCount === 0
             ) {
               break;
             }
@@ -1105,6 +1181,13 @@ export function engraveSheetMusic(score: SongScore, options: EngraveOptions): En
           }
 
           if (groupNotes.length >= 2) {
+            // One beam, one direction: the note furthest from the middle line decides.
+            if (groupNotes.some((n) => n.stemUp !== first.stemUp)) {
+              const middle = clefForPart(part, layout).bottomStep + 4;
+              const reach = Math.max(...groupNotes.map((n) => Math.abs(n.diatonicStep - middle)));
+              const up = groupNotes.some((n) => middle - n.diatonicStep === reach);
+              for (const n of groupNotes) setStem(n, up);
+            }
             const stemLen = stepGap * stemLenSteps;
             const firstNote = groupNotes[0];
             const lastNote = groupNotes[groupNotes.length - 1];
@@ -1178,32 +1261,6 @@ export function engraveSheetMusic(score: SongScore, options: EngraveOptions): En
           y2: curr.y + (prev.stemUp ? 5 : -5),
           above: !prev.stemUp,
         });
-      }
-
-      noteMapByPart.set(part, partEngraved);
-    }
-
-    // Separate simultaneous unisons / 2nds in Grand Staff mode (offset down-stem voice right)
-    if (layout === "grand") {
-      const pairs: [PartName, PartName][] = [
-        ["Soprano", "Alto"],
-        ["Tenor", "Bass"],
-      ];
-      for (const [upperPart, lowerPart] of pairs) {
-        const upNotes = noteMapByPart.get(upperPart) ?? [];
-        const lowNotes = noteMapByPart.get(lowerPart) ?? [];
-        for (const un of upNotes) {
-          for (const ln of lowNotes) {
-            if (
-              Math.abs(un.startBeat - ln.startBeat) < 0.01 &&
-              Math.abs(un.diatonicStep - ln.diatonicStep) <= 1
-            ) {
-              const offset = stepGap * 1.9;
-              ln.x += offset;
-              ln.stemX += offset;
-            }
-          }
-        }
       }
     }
 
