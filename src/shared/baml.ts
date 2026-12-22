@@ -64,6 +64,13 @@ export interface VoiceParts {
   Bass: NoteEvent[];
 }
 
+/** Notes for the verses the book sets differently, on the same beats, bars and phrases. */
+export interface VerseMusic {
+  verses: number[];
+  parts: VoiceParts;
+  accompaniment?: NoteEvent[] | null;
+}
+
 export interface SongScore {
   slug: string;
   title: string;
@@ -85,6 +92,8 @@ export interface SongScore {
   /** Printed notes that no voice sings; chords allowed. Heard with the other voices, never drawn or scored. */
   accompaniment?: NoteEvent[] | null;
   verses: VerseLyrics[];
+  /** Only when verses differ in notes, e.g. unison verses with their own keyboard part. */
+  verse_music?: VerseMusic[] | null;
 }
 
 export interface SongSummary {
@@ -433,6 +442,14 @@ export function partShortLabel(part: PartName): "S" | "A" | "T" | "B" {
     case PartName.Bass:
       return "B";
   }
+}
+
+/** The song with the notes of one verse. */
+export function scoreForVerse(score: SongScore, verseNumber: number | undefined): SongScore {
+  const own = score.verse_music?.find((m) => m.verses.includes(verseNumber ?? -1));
+  return own
+    ? { ...score, parts: own.parts, accompaniment: own.accompaniment, verse_music: null }
+    : score;
 }
 
 export function getPartNotes(score: SongScore, part: PartName): NoteEvent[] {

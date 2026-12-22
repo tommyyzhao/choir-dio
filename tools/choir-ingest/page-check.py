@@ -172,6 +172,47 @@ def compare(song, pages):
     return found
 
 
+def compare_unison(song, pages):
+    """Unison verses print the tune on its own staff above a keyboard part, which holds the tune too."""
+    tune = {"beat_unit": song["beat_unit"], "parts": {"Tune": song["parts"]["Soprano"]}}
+    played = {**tune, "parts": {**tune["parts"], **{f"Key {i}": [n] for i, n in enumerate(song["accompaniment"] or [])}}}
+    found = []
+    for label, ours in (("tune", tune), ("keyboard", played)):
+        onsets, fits = song_onsets(ours, ours["parts"]), []
+        for k in range(max((len(p) for p in pages), default=0)):
+            # Two hands may print one key twice: the longer note counts.
+            page = [({(m, q) for m, q in notes if q == max(r for n, r in notes if n == m)}, slurs)
+                    for p in pages if p for notes, slurs in p[min(k, len(p) - 1)]]
+            fits.append((*align(onsets, page), page))
+        if not fits:
+            return ["the page could not be read"]
+        _, pairs, page = max(fits, key=lambda f: f[0])
+        rows = [[None if i is None else onsets[i][0], set(onsets[i][1]) if i is not None else set(),
+                 set(page[j][0]) if j is not None else set()] for i, j in pairs]
+        join_ties(rows)
+        beat = 0
+        for at, a, b in rows:
+            beat = beat if at is None else at
+            # A key the page strikes again while a voice or the other hand holds it is not a difference.
+            again = {(m, q) for m, q in b - a if m in sounding(song, beat)} if a <= b else set()
+            # The men sing the tune an octave down, so those keys are theirs.
+            if a != b - again:
+                found.append(f"{label} beat {beat:g}: ours {show(a)}, page {show(b)}")
+    return found
+
+def verse_songs(song):
+    """[(label, song with the notes of those verses)]"""
+    own = song.get("verse_music") or []
+    return [("", song)] + [(f"verse {' '.join(map(str, m['verses']))}, ", {**song, **m}) for m in own]
+
+def check(song, pages):
+    found = []
+    for label, music in verse_songs(song):
+        tunes = [[(n["start_beat"], n["midi"] % 12) for n in music["parts"][p]] for p in PARTS]
+        unison = all(t == tunes[0] for t in tunes)
+        found += [label + d for d in (compare_unison if unison else compare)(music, pages)]
+    return found
+
 def main():
     root = pathlib.Path(sys.argv[1]).resolve()
     manifest = json.loads((root / "manifest.json").read_text())
@@ -181,7 +222,7 @@ def main():
     for entry in manifest["songs"]:
         slug, file = entry["slug"], root / entry["file"]
         pages = [read_page(root / p["file"]) for p in manifest["pages"] if slug in (p.get("songSlugs") or [])]
-        differences = compare(json.loads(file.read_text()), pages)
+        differences = check(json.loads(file.read_text()), pages)
         still_open = [d for d in differences if not accepted.get(slug, {}).get(d, "").strip()]
         report[slug] = {"sha256": hashlib.sha256(file.read_bytes()).hexdigest(), "open": still_open}
         open_count += len(still_open)

@@ -1,4 +1,10 @@
-import { type NoteEvent, PART_NAMES, type PartName, type SongScore } from "../../shared/baml.js";
+import {
+  type NoteEvent,
+  PART_NAMES,
+  type PartName,
+  type SongScore,
+  scoreForVerse,
+} from "../../shared/baml.js";
 import {
   type AccompanimentReference,
   type AudioEngine,
@@ -72,6 +78,8 @@ export interface PlaySegment {
 
 export interface PreparedScore {
   score: SongScore;
+  /** Verses with their own notes. */
+  verses: Map<number, PreparedScore>;
   parts: Record<Line, PreparedNoteEvent[]>;
   amenCodaStartBeat: number;
   segments: PlaySegment[];
@@ -79,6 +87,8 @@ export interface PreparedScore {
 }
 
 export interface ScheduledNoteSlice {
+  /** The verse's notes this one belongs to. */
+  from: PreparedScore;
   part: Line;
   midi: number;
   scoreStartBeat: number;
@@ -121,15 +131,17 @@ export function computePartGain(part: Line, config: AudioEngineConfig): number {
   if (part === "Instrument" ? !PART_NAMES.some((p) => audibleParts[p]) : !audibleParts[part]) {
     return 0;
   }
+  // The instrument strikes whole chords, so each of its notes is a little quieter than a voice.
+  const other = part === "Instrument" ? 0.45 : 0.65;
   switch (config.scaffoldMode) {
     case "off":
-      return part === config.myPart ? 0 : 0.65;
+      return part === config.myPart ? 0 : other;
     case "solo":
       return part === config.myPart ? 1.0 : 0;
     case "lead":
       return part === config.myPart ? 0.85 : 0.28;
     case "blend":
-      return 0.65;
+      return other;
   }
 }
 
@@ -346,13 +358,46 @@ export function prepareScoreTimeline(score: SongScore): PreparedScore {
   }
 
   const { amenCodaStartBeat, segments, totalArrangementBeats } = buildPlaySegments(score);
+  const verses = new Map<number, PreparedScore>();
+  for (const own of score.verse_music ?? []) {
+    const prepared = prepareScoreTimeline(scoreForVerse(score, own.verses[0]));
+    for (const verse of own.verses) verses.set(verse, prepared);
+  }
   return {
     score,
+    verses,
     parts: preparedParts,
     amenCodaStartBeat,
     segments,
     totalArrangementBeats,
   };
+}
+
+const notesOf = (prepared: PreparedScore, verse: number): PreparedScore =>
+  prepared.verses.get(verse) ?? prepared;
+
+/**
+ * An instrument has one key per pitch, so voices in unison strike it once, at the loudest voice's level.
+ * ponytail: after a change of part or mode, a shared note already sounding keeps its old level.
+ */
+export function strikeOnce(
+  slices: readonly ScheduledNoteSlice[],
+  config: AudioEngineConfig,
+): ScheduledNoteSlice[] {
+  const rank = (s: ScheduledNoteSlice) =>
+    computePartGain(s.part, config) * 100 +
+    (s.part === config.myPart ? 10 : 0) -
+    LINES.indexOf(s.part);
+  return slices.filter(
+    (s) =>
+      !slices.some(
+        (o) =>
+          o.midi === s.midi &&
+          Math.abs(o.unwrappedStartBeat - s.unwrappedStartBeat) <= BEAT_TOLERANCE &&
+          o.durationBeat >= s.durationBeat - BEAT_TOLERANCE &&
+          rank(o) > rank(s),
+      ),
+  );
 }
 
 export function normalizeLoopRange(score: SongScore, loop: LoopRange | null): LoopRange | null {
@@ -675,6 +720,7 @@ function emitSlicesForWindow(params: {
         const durationBeat = clampedEnd - entry.startBeat;
         if (durationBeat <= 1e-5) continue;
         slices.push({
+          from: prepared,
           part,
           midi: entry.note.midi,
           scoreStartBeat: entry.startBeat,
@@ -686,6 +732,7 @@ function emitSlicesForWindow(params: {
         const durationBeat = clampedEnd - scoreStart;
         if (durationBeat <= 1e-5) continue;
         slices.push({
+          from: prepared,
           part,
           midi: entry.note.midi,
           scoreStartBeat: scoreStart,
@@ -859,7 +906,7 @@ export function collectArrangementSlices(params: {
     const isInitial = cursor <= 1e-6;
 
     emitSlicesForWindow({
-      prepared,
+      prepared: notesOf(prepared, seg.verseNumber),
       slices,
       segStartUnwrapped: cursor,
       scoreStart,
@@ -1066,11 +1113,13 @@ export class WebAudioEngine implements AudioEngine {
     const needs = new Map<string, SampleNeed>();
     if (!this.prepared) return [];
     const lead = leadPart(this.config);
-    for (const part of LINES) {
-      for (const { note, triggerAudio } of this.prepared.parts[part]) {
-        if (!triggerAudio) continue;
-        const soft = playsSoft(this.prepared.score, part, note.midi, note.start_beat, lead);
-        needs.set(`${note.midi}${soft}`, { midi: note.midi, soft });
+    for (const { score, parts } of new Set([this.prepared, ...this.prepared.verses.values()])) {
+      for (const part of LINES) {
+        for (const { note, triggerAudio } of parts[part]) {
+          if (!triggerAudio) continue;
+          const soft = playsSoft(score, part, note.midi, note.start_beat, lead);
+          needs.set(`${note.midi}${soft}`, { midi: note.midi, soft });
+        }
       }
     }
     return [...needs.values()];
@@ -1407,7 +1456,11 @@ export class WebAudioEngine implements AudioEngine {
     const ctx = await this.ensureReadyAudioContext();
     await this.decodeCachedTimbreIfNeeded(this.config.timbre, ctx);
 
-    const midi = findStartingMidiForPart(this.prepared, part, beat);
+    const midi = findStartingMidiForPart(
+      notesOf(this.prepared, this.pausedVerseNumber),
+      part,
+      beat,
+    );
     const dest = this.busInput ?? this.masterGain;
     if (midi === null || !dest) return;
 
@@ -1616,7 +1669,11 @@ export class WebAudioEngine implements AudioEngine {
     return target;
   }
 
-  getActiveAccompaniment(beat: number, out?: AccompanimentReference): AccompanimentReference {
+  getActiveAccompaniment(
+    beat: number,
+    out?: AccompanimentReference,
+    verse = this.pausedVerseNumber,
+  ): AccompanimentReference {
     if (!this.prepared) {
       const target: AccompanimentReference = out ?? {
         activeMidis: [],
@@ -1632,7 +1689,7 @@ export class WebAudioEngine implements AudioEngine {
       target.msSinceNoteOnset = 0;
       return target;
     }
-    return computeAccompanimentAtBeat(this.prepared, beat, this.config, out);
+    return computeAccompanimentAtBeat(notesOf(this.prepared, verse), beat, this.config, out);
   }
 
   getLoopbackStream(): MediaStream | null {
@@ -1872,7 +1929,11 @@ export class WebAudioEngine implements AudioEngine {
       );
 
       if (cue.playTonicCue) {
-        const startMidi = findStartingMidiForPart(this.prepared, this.config.myPart, targetBeat);
+        const startMidi = findStartingMidiForPart(
+          notesOf(this.prepared, this.countInTargetVerse),
+          this.config.myPart,
+          targetBeat,
+        );
         const tonicMidi = computeTonicCueMidi(score, startMidi);
         triggerMusicalNote({
           context: this.audioCtx,
@@ -1976,7 +2037,7 @@ export class WebAudioEngine implements AudioEngine {
     if (horizonUnwrapped > this.scheduledUnwrappedBeat) {
       const slices = loop
         ? collectScheduledSlices({
-            prepared: this.prepared,
+            prepared: notesOf(this.prepared, this.pausedVerseNumber),
             playStartBeat: this.playStartBeat,
             windowStartUnwrapped: this.scheduledUnwrappedBeat,
             windowEndUnwrapped: horizonUnwrapped,
@@ -1994,10 +2055,10 @@ export class WebAudioEngine implements AudioEngine {
       this.includeInitialSustains = false;
 
       let usedSynth = false;
-      for (const slice of slices) {
+      for (const slice of strikeOnce(slices, this.config)) {
         const endBeat = slice.scoreStartBeat + slice.durationBeat;
         const touch = touchNote({
-          score: this.prepared.score,
+          score: slice.from.score,
           timbre: this.config.timbre,
           part: slice.part,
           lead: leadPart(this.config),
@@ -2005,7 +2066,7 @@ export class WebAudioEngine implements AudioEngine {
           beat: slice.scoreStartBeat,
           durationBeat: slice.durationBeat,
           performedBeat: this.playStartArrangementBeat + slice.unwrappedStartBeat,
-          next: this.prepared.parts[slice.part].find(
+          next: slice.from.parts[slice.part].find(
             (n) => n.triggerAudio && Math.abs(n.startBeat - endBeat) <= BEAT_TOLERANCE,
           )?.note,
           secPerBeat,

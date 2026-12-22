@@ -64,6 +64,13 @@ class VoiceParts {
     Bass: NoteEvent[],
 }
 
+/// Notes for the verses the book sets differently, on the same beats, bars and phrases as the song.
+class VerseMusic {
+    verses: int[] @description("Verse numbers sung to these notes instead of SongScore.parts"),
+    parts: VoiceParts,
+    accompaniment: NoteEvent[]?,
+}
+
 /// Canonical score representation shared across ingestion, R2, Worker, and browser player.
 class SongScore {
     slug: string @description("URL-safe lowercase kebab-case identifier"),
@@ -87,6 +94,8 @@ class SongScore {
     accompaniment: NoteEvent[]?
         @description("Printed notes that no voice sings: heard with the other voices, never drawn or scored. Chords allowed; each note articulated at full length, not split at barlines"),
     verses: VerseLyrics[],
+    verse_music: VerseMusic[]?
+        @description("Only when verses differ in notes, e.g. unison verses with their own keyboard part"),
 }
 
 /// Lightweight song metadata used in Home service lists and archive search.

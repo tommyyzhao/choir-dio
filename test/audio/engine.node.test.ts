@@ -19,6 +19,7 @@ import {
   mapPlayElapsedToScoreBeat,
   prepareScoreTimeline,
   resolveArrangementPosition,
+  strikeOnce,
   VERSE_GAP_BEATS,
   WebAudioEngine,
 } from "../../src/web/audio/engine.js";
@@ -278,6 +279,40 @@ describe("Pure score timing, gain matrix, loop seams, and accompaniment math", (
     ]);
     expect(heard("solo")).toBe(false);
     expect(heard("blend", false)).toBe(false);
+  });
+
+  it("gives a verse its own notes, and strikes a shared note once", () => {
+    const song = loadFixture("o-come-o-come-emmanuel.json");
+    const tune = song.parts.Soprano;
+    const low = tune.map((n) => ({ ...n, midi: n.midi - 12 }));
+    const prepared = prepareScoreTimeline({
+      ...song,
+      verse_music: [{ verses: [2], parts: { Soprano: tune, Alto: tune, Tenor: low, Bass: low } }],
+    });
+    const altoOf = (verse: number) => {
+      const seg = prepared.segments.find((s) => s.verseNumber === verse);
+      if (!seg) throw new Error(`no verse ${verse}`);
+      return collectArrangementSlices({
+        prepared,
+        startArrangementBeat: seg.arrangementStart,
+        windowStartUnwrapped: 0,
+        windowEndUnwrapped: seg.endBeat,
+        loopSong: false,
+      });
+    };
+    const midis = (slices: ReturnType<typeof altoOf>, part: string) =>
+      slices.filter((s) => s.part === part).map((s) => s.midi);
+    expect(midis(altoOf(1), "Alto")).not.toEqual(midis(altoOf(1), "Soprano"));
+    expect(midis(altoOf(2), "Alto")).toEqual(midis(altoOf(2), "Soprano"));
+    expect(midis(altoOf(3), "Alto")).toEqual(midis(altoOf(1), "Alto"));
+
+    const played = (config: Partial<AudioEngineConfig>) =>
+      new Set(
+        strikeOnce(altoOf(2), { ...DEFAULT_AUDIO_ENGINE_CONFIG, ...config }).map((s) => s.part),
+      );
+    expect(played({ myPart: "Alto", scaffoldMode: "lead" })).toEqual(new Set(["Alto", "Tenor"]));
+    // Others: the singer's own line is silent, so someone else must strike the note.
+    expect(played({ myPart: "Soprano", scaffoldMode: "off" })).toEqual(new Set(["Alto", "Tenor"]));
   });
 
   it("handles tied notes, pickup-aware count-in cues, and getActiveAccompaniment", () => {

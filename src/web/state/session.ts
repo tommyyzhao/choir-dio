@@ -139,6 +139,8 @@ export function alignUnreportedLatency(
   part: PartName,
   unitsPerMin: number,
 ): PitchSample[] {
+  // ponytail: samples do not say which verse they are from, so a song whose verses differ in notes stays as heard.
+  if (score.verse_music?.length) return samples.slice();
   const notes = getPartNotes(score, part);
   const beatsPerMs = unitsPerMin / 60_000;
   let best: PitchSample[] = [];

@@ -839,12 +839,8 @@ function check_lyrics(score: SongScore, issues: ValidationIssue[]) -> void {
     }
 }
 
-/// Validates a canonical SongScore against all musical, rhythmic, range, seam, and lyric invariants.
-function validate_song_score(score: SongScore) -> ValidationReport throws never {
-    let issues: ValidationIssue[] = [];
-    check_metadata_bounds(score, issues);
-    check_bar_starts(score, issues);
-    check_phrases(score, issues);
+/// Checks one set of notes and the verses sung to it. Returns the number of measures.
+function check_music(score: SongScore, issues: ValidationIssue[]) -> int {
     check_pickup_alignment(score, issues);
     for (let part in ALL_PARTS) {
         check_voice_notes_and_ranges(score, part, issues);
@@ -852,6 +848,47 @@ function validate_song_score(score: SongScore) -> ValidationReport throws never 
     check_voice_crossings(score, issues);
     let measure_count = check_measures(score, issues);
     check_lyrics(score, issues);
+    measure_count
+}
+
+/// Validates a canonical SongScore against all musical, rhythmic, range, seam, and lyric invariants.
+function validate_song_score(score: SongScore) -> ValidationReport throws never {
+    let issues: ValidationIssue[] = [];
+    check_metadata_bounds(score, issues);
+    check_bar_starts(score, issues);
+    check_phrases(score, issues);
+
+    let own_music: map<int, bool> = {};
+    for (let music in score.verse_music ?? []) {
+        for (let number in music.verses) {
+            let known = score.verses.some((v) -> { v.verse_number == number });
+            if (!known || (own_music.get(number) ?? false)) {
+                push_issue(
+                    issues,
+                    ValidationSeverity.Error,
+                    "VERSE_MUSIC_INVALID",
+                    `verse_music must name each verse once and only verses of the song, got ${number}`,
+                );
+            }
+            own_music.set(number, true);
+        }
+        check_music(
+            SongScore {
+                ...score,
+                parts: music.parts,
+                verses: score.verses.filter((v) -> { music.verses.some((n) -> { n == v.verse_number }) }),
+                verse_music: null,
+            },
+            issues,
+        );
+    }
+    let measure_count = check_music(
+        SongScore {
+            ...score,
+            verses: score.verses.filter((v) -> { !(own_music.get(v.verse_number) ?? false) }),
+        },
+        issues,
+    );
 
     let error_count = issues
         .filter((i) -> { i.severity == ValidationSeverity.Error })

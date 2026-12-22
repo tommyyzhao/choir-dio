@@ -379,6 +379,30 @@ testset "validation" {
         assert.is_true(report.issues.some((i) -> { i.code == "ORPHAN_SYLLABLE" }))
     }
 
+    test "a verse is checked against its own notes" {
+        let base = sample_valid_pickup_hymn();
+        let own = VerseMusic {
+            verses: [1],
+            parts: base.parts,
+            accompaniment: null,
+        };
+        // The shared notes no longer fit verse 1, which has its own.
+        let moved = VoiceParts {
+            ...base.parts,
+            Soprano: base.parts.Soprano.map((n) -> { NoteEvent { ...n, articulated: false } }),
+        };
+        let good = SongScore { ...base, parts: moved, verse_music: [own] };
+        assert.is_true(validate_song_score(good).is_valid);
+        let bad = SongScore { ...base, verse_music: [VerseMusic { ...own, parts: moved }] };
+        assert.is_true(
+            validate_song_score(bad).issues.some((i) -> { i.code == "ORPHAN_SYLLABLE" }),
+        );
+        let twice = SongScore { ...base, verse_music: [own, own] };
+        assert.is_true(
+            validate_song_score(twice).issues.some((i) -> { i.code == "VERSE_MUSIC_INVALID" }),
+        );
+    }
+
     test "anthem with intentional whole-measure rests remains valid" {
         let score = SongScore {
             slug: "anthem-rest-test",
