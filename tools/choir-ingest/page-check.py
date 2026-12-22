@@ -73,6 +73,11 @@ def song_onsets(song, parts):
     ]
 
 
+def sounding(song, beat):
+    """Pitches heard at a beat, sung or only played."""
+    lines = [*song["parts"].values(), song.get("accompaniment") or []]
+    return {n["midi"] for line in lines for n in line if -1e-6 <= beat - n["start_beat"] < n["duration_beat"] - 1e-6}
+
 def likeness(ours, page):
     a, b = {m for m, _ in ours}, {m for m, _ in page}
     return 2.0 if ours == page else 1.6 if a == b else 1.5 * len(a & b) / len(a | b) - 0.5
@@ -155,8 +160,13 @@ def compare(song, pages):
             beat = beat if at is None else at
             same_pitches = {m for m, _ in a} == {m for m, _ in b}
             false_triplet = same_pitches and any(abs(q * 3 - round(q * 3)) < 0.01 and q % 0.125 > 0.001 for _, q in b)
-            # Fewer notes than printed: a unison hymn over a fuller keyboard part, or an optional divided note.
-            if a == b or (a and a < b) or false_triplet:
+            if a == b or false_triplet:
+                continue
+            if a and a < b:
+                # Notes no voice sings belong in the song's accompaniment.
+                missing = {(m, q) for m, q in b - a if m not in sounding(song, beat)}
+                if missing:
+                    found.append(f"{label} beat {beat:g}: nobody plays {show(missing)}")
                 continue
             found.append(f"{label} beat {beat:g}: ours {show(a)}, page {show(b)}")
     return found

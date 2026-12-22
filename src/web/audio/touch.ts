@@ -12,7 +12,16 @@ export interface Touch {
   gapSec: number;
 }
 
-const CENTRE: Record<PartName, number> = { Soprano: 69, Alto: 62, Tenor: 57, Bass: 48 };
+/** A singer's voice, or the printed notes that only the instrument plays. */
+export type Line = PartName | "Instrument";
+
+const CENTRE: Record<Line, number> = {
+  Soprano: 69,
+  Alto: 62,
+  Tenor: 57,
+  Bass: 48,
+  Instrument: 57,
+};
 
 /** Hammer speed in m/s, and how long a pressed key takes to throw it (Goebl, Bresin & Galembo 2005). */
 const hammerSpeed = (db: number) => 1.5 * 10 ** (db / 21.8);
@@ -32,7 +41,7 @@ function noise(beat: number, salt: number): number {
 }
 
 /** Loudness in dB from the phrase, the bar and the register: phrases swell, downbeats lean. */
-function shapeDb(score: SongScore, part: PartName, midi: number, beat: number): number {
+function shapeDb(score: SongScore, part: Line, midi: number, beat: number): number {
   const phrase = score.phrases.find((p) => beat >= p.start_beat - 1e-6 && beat < p.end_beat - 1e-6);
   const arch = phrase
     ? (2 * (beat - phrase.start_beat)) / (phrase.end_beat - phrase.start_beat) - 1
@@ -52,13 +61,13 @@ function shapeDb(score: SongScore, part: PartName, midi: number, beat: number): 
 }
 
 /** The melody sits above the bass, and the bass above the inner voices. */
-const voicingDb = (part: PartName, lead: PartName) =>
+const voicingDb = (part: Line, lead: PartName) =>
   part === lead ? 1.5 : part === "Bass" ? -3 : -4.5;
 
 /** No noise here: the recordings to download are chosen with it before playing. */
 export function playsSoft(
   score: SongScore,
-  part: PartName,
+  part: Line,
   midi: number,
   beat: number,
   lead: PartName,
@@ -69,7 +78,7 @@ export function playsSoft(
 export function touchNote(note: {
   score: SongScore;
   timbre: TimbreId;
-  part: PartName;
+  part: Line;
   lead: PartName;
   midi: number;
   beat: number;

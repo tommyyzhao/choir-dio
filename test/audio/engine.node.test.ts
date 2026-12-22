@@ -247,6 +247,39 @@ describe("Pure score timing, gain matrix, loop seams, and accompaniment math", (
     expect(computePartGain("Bass", muted)).toBeGreaterThan(0);
   });
 
+  it("plays the notes nobody sings in every mode except Only me", () => {
+    const chord = [36, 41].map((midi) => ({
+      start_beat: 1,
+      duration_beat: 2,
+      midi,
+      articulated: true,
+      phrase_index: 0,
+    }));
+    const prepared = prepareScoreTimeline({
+      ...loadFixture("old-hundredth.json"),
+      accompaniment: chord,
+    });
+    const window = { windowStartUnwrapped: 0, windowEndUnwrapped: 4, loopSong: false };
+    const slices = collectArrangementSlices({ prepared, startArrangementBeat: 0, ...window });
+    expect(slices.filter((n) => n.part === "Instrument").map((n) => n.midi)).toEqual([36, 41]);
+
+    const heard = (scaffoldMode: AudioEngineConfig["scaffoldMode"], on = true) => {
+      const audibleParts = { Soprano: on, Alto: on, Tenor: on, Bass: on };
+      const config = { ...DEFAULT_AUDIO_ENGINE_CONFIG, scaffoldMode, audibleParts };
+      const { activeMidis } = computeAccompanimentAtBeat(prepared, 2, config);
+      const both = activeMidis.includes(36) && activeMidis.includes(41);
+      expect(computePartGain("Instrument", config) > 0).toBe(both);
+      return both;
+    };
+    expect((["lead", "blend", "off"] as const).map((mode) => heard(mode))).toEqual([
+      true,
+      true,
+      true,
+    ]);
+    expect(heard("solo")).toBe(false);
+    expect(heard("blend", false)).toBe(false);
+  });
+
   it("handles tied notes, pickup-aware count-in cues, and getActiveAccompaniment", () => {
     const emanuel = loadFixture("o-come-o-come-emmanuel.json");
     const prepared = prepareScoreTimeline(emanuel);

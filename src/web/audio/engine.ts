@@ -20,7 +20,7 @@ import {
   triggerCountInClick,
   triggerMusicalNote,
 } from "./samples.js";
-import { playsSoft, touchNote } from "./touch.js";
+import { type Line, playsSoft, touchNote } from "./touch.js";
 
 const BEAT_TOLERANCE = 0.02;
 const COUNT_IN_BEATS = 2;
@@ -72,14 +72,14 @@ export interface PlaySegment {
 
 export interface PreparedScore {
   score: SongScore;
-  parts: Record<PartName, PreparedNoteEvent[]>;
+  parts: Record<Line, PreparedNoteEvent[]>;
   amenCodaStartBeat: number;
   segments: PlaySegment[];
   totalArrangementBeats: number;
 }
 
 export interface ScheduledNoteSlice {
-  part: PartName;
+  part: Line;
   midi: number;
   scoreStartBeat: number;
   durationBeat: number;
@@ -113,8 +113,12 @@ function cloneConfig(config: AudioEngineConfig): AudioEngineConfig {
   };
 }
 
-export function computePartGain(part: PartName, config: AudioEngineConfig): number {
-  if (!config.audibleParts[part]) {
+const LINES: readonly Line[] = [...PART_NAMES, "Instrument"];
+
+export function computePartGain(part: Line, config: AudioEngineConfig): number {
+  const { audibleParts } = config;
+  // The instrument's own notes go quiet only when every voice is off.
+  if (part === "Instrument" ? !PART_NAMES.some((p) => audibleParts[p]) : !audibleParts[part]) {
     return 0;
   }
   switch (config.scaffoldMode) {
@@ -291,10 +295,11 @@ export function findArrangementBeatForVerse(
 }
 
 export function prepareScoreTimeline(score: SongScore): PreparedScore {
-  const preparedParts = {} as Record<PartName, PreparedNoteEvent[]>;
+  const preparedParts = {} as Record<Line, PreparedNoteEvent[]>;
 
-  for (const part of PART_NAMES) {
-    const rawNotes = [...(score.parts[part] ?? [])].sort((a, b) => a.start_beat - b.start_beat);
+  for (const part of LINES) {
+    const written = part === "Instrument" ? score.accompaniment : score.parts[part];
+    const rawNotes = [...(written ?? [])].sort((a, b) => a.start_beat - b.start_beat);
     const prepared: PreparedNoteEvent[] = rawNotes.map((note) => ({
       note,
       startBeat: note.start_beat,
@@ -593,6 +598,16 @@ export function computeAccompanimentAtBeat(
     }
   }
 
+  const instrumentGain = computePartGain("Instrument", config);
+  if (instrumentGain > 0) {
+    for (const { note, startBeat, endBeat } of parts.Instrument) {
+      if (startBeat > beat + 1e-6) break;
+      if (beat >= endBeat - 1e-6) continue;
+      if (!activeMidis.includes(note.midi)) activeMidis.push(note.midi);
+      maxActiveGain = Math.max(maxActiveGain, instrumentGain);
+    }
+  }
+
   for (let i = 1; i < activeMidis.length; i++) {
     const key = activeMidis[i] as number;
     let j = i - 1;
@@ -634,7 +649,7 @@ function emitSlicesForWindow(params: {
   } = params;
   if (scoreEnd - scoreStart <= 1e-6) return;
 
-  for (const part of PART_NAMES) {
+  for (const part of LINES) {
     const notes = prepared.parts[part];
     for (let i = 0; i < notes.length; i++) {
       const entry = notes[i];
@@ -926,7 +941,7 @@ export class WebAudioEngine implements AudioEngine {
   private busInput: AudioNode | null = null;
   private reverbSendGain: GainNode | null = null;
   private cadenceBus: GainNode | null = null;
-  private partGains: Record<PartName, GainNode> | null = null;
+  private partGains: Record<Line, GainNode> | null = null;
   private loopbackDest: MediaStreamAudioDestinationNode | null = null;
   private loopbackStream: MediaStream | null = null;
 
@@ -1051,7 +1066,7 @@ export class WebAudioEngine implements AudioEngine {
     const needs = new Map<string, SampleNeed>();
     if (!this.prepared) return [];
     const lead = leadPart(this.config);
-    for (const part of PART_NAMES) {
+    for (const part of LINES) {
       for (const { note, triggerAudio } of this.prepared.parts[part]) {
         if (!triggerAudio) continue;
         const soft = playsSoft(this.prepared.score, part, note.midi, note.start_beat, lead);
@@ -1671,7 +1686,7 @@ export class WebAudioEngine implements AudioEngine {
         this.reverbSendGain?.disconnect();
         this.cadenceBus?.disconnect();
         if (this.partGains) {
-          for (const part of PART_NAMES) {
+          for (const part of LINES) {
             this.partGains[part]?.disconnect();
           }
         }
@@ -1769,8 +1784,8 @@ export class WebAudioEngine implements AudioEngine {
         }
       }
 
-      const partGains = {} as Record<PartName, GainNode>;
-      for (const part of PART_NAMES) {
+      const partGains = {} as Record<Line, GainNode>;
+      for (const part of LINES) {
         const node = ctx.createGain();
         node.gain.setValueAtTime(VOICE_GAIN * computePartGain(part, this.config), ctx.currentTime);
         node.connect(busInput);
@@ -1820,7 +1835,7 @@ export class WebAudioEngine implements AudioEngine {
   private applyPartGainsSmoothly(): void {
     if (!this.audioCtx || !this.partGains) return;
     const now = this.audioCtx.currentTime;
-    for (const part of PART_NAMES) {
+    for (const part of LINES) {
       const node = this.partGains[part];
       const target = VOICE_GAIN * computePartGain(part, this.config);
       node.gain.setTargetAtTime(target, now, 0.015);

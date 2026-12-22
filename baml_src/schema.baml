@@ -84,6 +84,8 @@ class SongScore {
     lyrics_enabled: bool @description("false suppresses lyrics for copyright hygiene"),
     phrases: Phrase[],
     parts: VoiceParts,
+    accompaniment: NoteEvent[]?
+        @description("Printed notes that no voice sings: heard with the other voices, never drawn or scored. Chords allowed; each note articulated at full length, not split at barlines"),
     verses: VerseLyrics[],
 }
 

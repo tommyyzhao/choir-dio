@@ -82,6 +82,8 @@ export interface SongScore {
   lyrics_enabled: boolean;
   phrases: Phrase[];
   parts: VoiceParts;
+  /** Printed notes that no voice sings; chords allowed. Heard with the other voices, never drawn or scored. */
+  accompaniment?: NoteEvent[] | null;
   verses: VerseLyrics[];
 }
 
