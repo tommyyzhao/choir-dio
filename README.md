@@ -68,7 +68,12 @@ Scanned hymnal PDFs stay strictly local (`.local/` and `*.pdf` are gitignored; z
    ```bash
    bun run ingest preview .local/advent-2
    ```
-4. **Publish validated scores**:
+4. **Check the notes against the page**. Each page is read a second time by [homr](https://github.com/liebharc/homr) (needs `uv`) and compared in all four voices. Look at every difference on the page, then fix the song or write the reason in `page-accept.json`. Publishing to production refuses songs with open differences:
+
+   ```bash
+   python3 tools/choir-ingest/page-check.py .local/advent-2
+   ```
+5. **Publish validated scores**:
 
    ```bash
    # Local Wrangler dev:

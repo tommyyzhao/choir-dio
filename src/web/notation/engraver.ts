@@ -7,6 +7,7 @@ import {
   type SongScore,
   type VerseLyrics,
 } from "../../shared/baml.js";
+import { barStartBeat } from "../../shared/player-contracts.js";
 
 export type NotationMode = "thumbnail" | "full";
 export type NotationLayout = "part" | "grand";
@@ -410,7 +411,6 @@ interface MeasureWindow {
 }
 
 function buildMeasures(score: SongScore, maxBeats?: number): MeasureWindow[] {
-  const bpm = Math.max(1, score.beats_per_measure);
   const pickup = Math.max(0, score.pickup_beats);
   const totalLimit =
     maxBeats !== undefined ? Math.min(score.total_beats, maxBeats) : score.total_beats;
@@ -431,18 +431,34 @@ function buildMeasures(score: SongScore, maxBeats?: number): MeasureWindow[] {
   let cursor = pickup;
   let measureNum = 1;
   while (cursor < totalLimit - 0.001) {
-    const end = Math.min(cursor + bpm, totalLimit);
+    const end = Math.min(barStartBeat(score, measureNum), totalLimit);
     list.push({
       measureNumber: measureNum,
       isPickup: false,
       startBeat: cursor,
       endBeat: end,
     });
-    cursor += bpm;
+    cursor = end;
     measureNum += 1;
   }
 
   return list;
+}
+
+const SYLLABLE_ROOM_PX = 38;
+
+/** Smallest gap in beats between sung syllables of a bar (one beat when it has none). */
+function closestSyllables(score: SongScore, bar: MeasureWindow): number {
+  let gap = 1;
+  for (const { syllables } of score.verses) {
+    for (const [i, syl] of syllables.entries()) {
+      const next = syllables[i + 1];
+      if (next && syl.start_beat >= bar.startBeat - 0.001 && syl.start_beat < bar.endBeat - 0.001) {
+        gap = Math.min(gap, next.start_beat - syl.start_beat);
+      }
+    }
+  }
+  return Math.max(0.25, gap);
 }
 
 function buildAllVersesLyrics(score: SongScore): VerseLyrics[] {
@@ -517,6 +533,20 @@ export function engraveSheetMusic(score: SongScore, options: EngraveOptions): En
   const systemGroups: MeasureWindow[][] = [];
   if (mode === "thumbnail") {
     if (visibleMeasures.length > 0) systemGroups.push(visibleMeasures);
+  } else if (score.bar_starts?.length) {
+    // Uneven bars: add bars to a line while its closest syllables keep room to be read.
+    let room = 0;
+    for (const m of visibleMeasures) {
+      const width = (m.endBeat - m.startBeat) / closestSyllables(score, m);
+      const line = systemGroups[systemGroups.length - 1];
+      if (line && (room + width) * SYLLABLE_ROOM_PX <= systemWidth) {
+        line.push(m);
+        room += width;
+      } else {
+        systemGroups.push([m]);
+        room = width;
+      }
+    }
   } else if (visibleMeasures.length > 0) {
     const hasPickup = visibleMeasures[0]?.isPickup === true;
     const pickupMeasure = hasPickup ? visibleMeasures[0] : null;
@@ -567,7 +597,7 @@ export function engraveSheetMusic(score: SongScore, options: EngraveOptions): En
     const group = systemGroups[sysIdx];
     if (!group || group.length === 0) continue;
 
-    const showTimeSig = sysIdx === 0;
+    const showTimeSig = sysIdx === 0 && !score.bar_starts?.length;
     const leftX = layout === "grand" && mode === "full" ? 20 : mode === "thumbnail" ? 8 : 14;
     const rightX = systemWidth - (mode === "thumbnail" ? 8 : 14);
     const clefX = leftX + (mode === "thumbnail" ? 4 : 8);

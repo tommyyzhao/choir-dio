@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from "bun:test";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import type { PublishPayload, SongScore } from "../../src/shared/baml.js";
@@ -144,35 +145,50 @@ describe("choir-ingest publish & CLI", () => {
     ]);
   });
 
-  it("POSTs PublishPayload with Bearer token in remote mode", async () => {
-    const dir = resolve(process.cwd(), "fixtures");
+  it("POSTs PublishPayload with Bearer token in remote mode, only once every page check is clean", async () => {
+    const dir = await makeDir();
+    await cp(resolve(process.cwd(), "fixtures"), dir, { recursive: true });
     const captured: Array<{ url: string; auth: string | null; body: PublishPayload }> = [];
+    const options = {
+      dir,
+      serviceLabel: "Advent 2",
+      serviceDate: "2026-12-06",
+      slug: "advent-2-sunday",
+      makeCurrent: true,
+      workerUrl: "https://choir-dio.workers.dev/",
+      token: "top-secret-token",
+    };
+    const checks: Record<string, { sha256: string; open: string[] }> = {};
+    for (const slug of ["o-come-o-come-emmanuel", "if-ye-love-me", "old-hundredth"]) {
+      const bytes = await readFile(join(dir, `${slug}.json`));
+      checks[slug] = { sha256: createHash("sha256").update(bytes).digest("hex"), open: [] };
+    }
+    const saveChecks = () => writeFile(join(dir, "page-check.json"), JSON.stringify(checks));
+    const refuse = async () => {
+      throw new Error("must not reach the network");
+    };
 
-    const result = await publishService(
-      {
-        dir,
-        serviceLabel: "Advent 2",
-        serviceDate: "2026-12-06",
-        slug: "advent-2-sunday",
-        makeCurrent: true,
-        workerUrl: "https://choir-dio.workers.dev/",
-        token: "top-secret-token",
+    await expect(publishService(options, { fetchFn: refuse })).rejects.toThrow("not checked");
+    checks["old-hundredth"]?.open.push("SA beat 4: ours G4x1, page A4x1");
+    await saveChecks();
+    await expect(publishService(options, { fetchFn: refuse })).rejects.toThrow("page A4x1");
+    checks["old-hundredth"]?.open.pop();
+    await saveChecks();
+
+    const result = await publishService(options, {
+      fetchFn: async (input, init) => {
+        const headers = new Headers(init?.headers);
+        captured.push({
+          url: String(input),
+          auth: headers.get("authorization"),
+          body: JSON.parse(String(init?.body)) as PublishPayload,
+        });
+        return new Response(JSON.stringify({ ok: true, published: 3 }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
       },
-      {
-        fetchFn: async (input, init) => {
-          const headers = new Headers(init?.headers);
-          captured.push({
-            url: String(input),
-            auth: headers.get("authorization"),
-            body: JSON.parse(String(init?.body)) as PublishPayload,
-          });
-          return new Response(JSON.stringify({ ok: true, published: 3 }), {
-            status: 200,
-            headers: { "content-type": "application/json" },
-          });
-        },
-      },
-    );
+    });
 
     expect(result.mode).toBe("remote");
     expect(result.validatedCount).toBe(3);
@@ -199,6 +215,7 @@ describe("choir-ingest publish & CLI", () => {
         local: true,
       },
       {
+        localVersion: 1,
         runCommand: async (command, args) => {
           const fileFlagIdx = args.indexOf("--file");
           const filePath = fileFlagIdx >= 0 ? args[fileFlagIdx + 1] : undefined;

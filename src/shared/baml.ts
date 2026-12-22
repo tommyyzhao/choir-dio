@@ -74,6 +74,8 @@ export interface SongScore {
   beats_per_measure: number;
   beat_unit: number;
   pickup_beats: number;
+  /** Printed bar starts for free rhythm or changing meters; replaces the constant meter. */
+  bar_starts?: number[] | null;
   default_bpm: number;
   total_beats: number;
   is_strophic: boolean;

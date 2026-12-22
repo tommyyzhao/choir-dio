@@ -69,9 +69,7 @@ const FIX_HINTS_BY_CODE: Record<string, string> = {
   INVALID_PHRASE_INDEX:
     "Set each note's phrase_index to the valid index of the Phrase spanning that beat.",
   PHRASE_SEAM_CROSSING:
-    "Split notes that cross a phrase boundary at phrase.end_beat (use articulated: true on the second phrase's note).",
-  LOOP_SEAM_TIED_START:
-    "Ensure the first note in each phrase for each voice has articulated: true for clean A-B loop seams.",
+    "Split notes that cross a phrase boundary at phrase.end_beat (articulated: false on the second phrase's note if the print holds it through).",
   EMPTY_PART: "Populate NoteEvents for all four SATB voices (Soprano, Alto, Tenor, Bass).",
   VOICE_MEAN_INVERSION:
     "Voice mean sits above the voice above it; check treble-8vb/bass clef and shift by +/-12 MIDI.",

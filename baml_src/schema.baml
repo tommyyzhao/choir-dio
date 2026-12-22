@@ -75,6 +75,8 @@ class SongScore {
     beats_per_measure: int @description("Time signature numerator (1..12)"),
     beat_unit: int @description("Time signature denominator (1, 2, 4, 8, or 16)"),
     pickup_beats: float @description("Anacrusis duration at [0.0, pickup_beats) before bar 1"),
+    bar_starts: float[]?
+        @description("Only for free rhythm or changing meters: start beat of every printed bar after the pickup; replaces the constant meter"),
     default_bpm: int @description("Tempo in beats per minute (30..240)"),
     total_beats: float @description("Total duration of the score in beats (> 0.0)"),
     is_strophic: bool

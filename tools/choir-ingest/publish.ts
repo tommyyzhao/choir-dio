@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -30,6 +31,7 @@ export interface PublishOptions {
 }
 
 export interface PublishDeps {
+  localVersion?: number;
   fetchFn?: (
     input: Parameters<typeof fetch>[0],
     init?: Parameters<typeof fetch>[1],
@@ -265,6 +267,32 @@ export async function buildPublishPayload(
   };
 }
 
+/** Singers only get songs that match a second reading of the printed page (see page-check.py). */
+async function assertPagesChecked(dir: string, slugs: string[]): Promise<void> {
+  const { songs } = await discoverIngestWorkspace(dir, { allowRawText: false });
+  const report = JSON.parse(
+    await readFile(join(dir, "page-check.json"), "utf8").catch(() => "{}"),
+  ) as Record<string, { sha256: string; open: string[] }>;
+  const problems: string[] = [];
+  for (const [i, slug] of slugs.entries()) {
+    const file = songs[i];
+    const entry = report[slug];
+    const sha =
+      file &&
+      createHash("sha256")
+        .update(await readFile(file.absPath))
+        .digest("hex");
+    if (!entry || entry.sha256 !== sha)
+      problems.push(`  - ${slug}: not checked since its last edit`);
+    else problems.push(...entry.open.map((d) => `  - ${slug}: ${d}`));
+  }
+  if (problems.length > 0) {
+    throw new Error(
+      `Refusing to publish songs that do not match their printed page. Run: python3 tools/choir-ingest/page-check.py ${dir}\n${problems.join("\n")}`,
+    );
+  }
+}
+
 /**
  * Validates and publishes a Sunday ServiceSet remotely via Worker API or locally via Wrangler D1/R2.
  */
@@ -293,8 +321,10 @@ export async function publishService(
     const tempDir = await mkdtemp(join(tmpdir(), "choir-ingest-publish-"));
     try {
       const r2Keys: string[] = [];
+      // Score URLs are cached for a year, so a local re-publish needs a new version too.
+      const version = deps?.localVersion ?? Math.floor(Date.now() / 1000);
       for (const score of payload.songs) {
-        const r2Key = `songs/${score.slug}/v1.json`;
+        const r2Key = `songs/${score.slug}/v${version}.json`;
         const jsonPath = join(tempDir, `${score.slug}.json`);
         await writeFile(jsonPath, `${JSON.stringify(score)}\n`, "utf8");
 
@@ -318,7 +348,7 @@ export async function publishService(
         r2Keys.push(r2Key);
       }
 
-      const sql = buildLocalSeedSql(payload, 1);
+      const sql = buildLocalSeedSql(payload, version);
       const sqlPath = join(tempDir, "publish.sql");
       await writeFile(sqlPath, sql, "utf8");
 
@@ -350,6 +380,10 @@ export async function publishService(
     }
   }
 
+  await assertPagesChecked(
+    options.dir,
+    payload.songs.map((s) => s.slug),
+  );
   const fetchFn = deps?.fetchFn ?? fetch;
   const endpoint = `${(workerUrl ?? "").replace(/\/+$/, "")}/api/admin/publish`;
   const response = await fetchFn(endpoint, {

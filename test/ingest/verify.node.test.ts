@@ -70,7 +70,7 @@ describe("choir-ingest verify", () => {
     const score = await loadFixture("old-hundredth.json");
     const sopranoNote = score.parts.Soprano[0];
     if (!sopranoNote) throw new Error("Missing fixture note");
-    sopranoNote.duration_beat = 1.5;
+    sopranoNote.duration_beat = 0.7;
 
     const file = join(dir, "bad-measure.json");
     await writeFile(file, JSON.stringify(score, null, 2), "utf8");

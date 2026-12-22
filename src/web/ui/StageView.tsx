@@ -20,6 +20,7 @@ import type {
   VoiceToggleMap,
 } from "../../shared/player-contracts.js";
 import {
+  barStartBeat,
   classifyPitchZone,
   effectiveMusicalBpm,
   effectiveScoreUnitsPerMin,
@@ -138,10 +139,9 @@ function findMeasureLabelAtBeat(score: SongScore | null, beat: number): string {
   if (pickup > 0 && beat < pickup) {
     return `Pickup · Beat ${(beat + 1).toFixed(1)}`;
   }
-  const bpm = Math.max(1, score.beats_per_measure);
-  const measureIdx = Math.floor((beat - pickup) / bpm) + 1;
-  const beatInMeasure = (((beat - pickup) % bpm) + bpm) % bpm;
-  return `Bar ${measureIdx} · Beat ${(beatInMeasure + 1).toFixed(1)}`;
+  let bar = 0;
+  while (barStartBeat(score, bar + 1) <= beat) bar++;
+  return `Bar ${bar + 1} · Beat ${(beat - barStartBeat(score, bar) + 1).toFixed(1)}`;
 }
 
 function findTargetNoteAtBeat(

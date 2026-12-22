@@ -72,7 +72,13 @@ export interface ParsedSongResult {
 }
 
 const VERIFY_TEXT_EXTENSIONS = new Set([".json", ".txt", ".raw", ".md"]);
-const IGNORED_SONG_FILENAMES = new Set(["manifest.json", "t3_task.md"]);
+const IGNORED_SONG_FILENAMES = new Set([
+  "manifest.json",
+  "readme.md",
+  "page-check.json",
+  "page-accept.json",
+  "t3_task.md",
+]);
 
 function resolveExecutable(command: string, cwd: string): string {
   if (command !== "wrangler") {

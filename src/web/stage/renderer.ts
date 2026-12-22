@@ -8,6 +8,7 @@ import {
   type VerseLyrics,
 } from "../../shared/baml.js";
 import {
+  barStartBeat,
   CHORAL_POCKET_CENTS,
   DRIFT_CENTS,
   getDiatonicPitchClasses,
@@ -366,7 +367,6 @@ export function computeMeasureBarlines(
   startBeat: number,
   endBeat: number,
 ): MeasureBarline[] {
-  const bpm = Math.max(1, score.beats_per_measure);
   const pickup = Math.max(0, score.pickup_beats);
   const clampedStart = Math.max(0, startBeat);
   const clampedEnd = Math.min(score.total_beats, endBeat);
@@ -376,9 +376,8 @@ export function computeMeasureBarlines(
     result.push({ beat: 0, measureNumber: 0, isPickupStart: true });
   }
 
-  const firstMeasureIndex = clampedStart <= pickup ? 0 : Math.ceil((clampedStart - pickup) / bpm);
-  for (let idx = firstMeasureIndex; ; idx++) {
-    const beat = pickup + idx * bpm;
+  for (let idx = 0; ; idx++) {
+    const beat = barStartBeat(score, idx);
     if (beat > clampedEnd + 1e-6) break;
     if (beat >= clampedStart - 1e-6) {
       result.push({
@@ -1975,7 +1974,6 @@ export class PitchRollRenderer {
     cycleMaxBeat: number,
     skipEndBoundary: boolean,
   ): void {
-    const bpm = Math.max(1, score.beats_per_measure);
     const pickup = Math.max(0, score.pickup_beats);
     const minBeat = Math.max(0, leftBeat - beatOffset);
     const maxBeat = Math.min(cycleMaxBeat, rightBeat - beatOffset);
@@ -1994,11 +1992,11 @@ export class PitchRollRenderer {
     }
 
     let barCount = this.visibleBarCount;
-    const firstIdx = minBeat <= pickup ? 0 : Math.ceil((minBeat - pickup) / bpm);
     const barLimit = skipEndBoundary ? cycleMaxBeat - 1e-4 : maxBeat + 1e-6;
-    for (let idx = firstIdx; ; idx++) {
-      const mb = pickup + idx * bpm;
+    for (let idx = 0; ; idx++) {
+      const mb = barStartBeat(score, idx);
       if (mb > maxBeat + 1e-6 || mb > barLimit) break;
+      if (mb < minBeat - 1e-6) continue;
       const x = nowX + (mb + beatOffset - beat) * pxPerBeat;
       ctx.beginPath();
       ctx.moveTo(x, stageTop);

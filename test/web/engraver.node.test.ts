@@ -181,4 +181,19 @@ describe("Vector SVG Sheet Music Engraver", () => {
     });
     expect(fiveBar.systems.map((s) => s.measures.length)).toEqual([3, 2]);
   });
+
+  it("gives long uneven bars their own line so syllables do not overlap", () => {
+    const uneven = { ...emmanuel, bar_starts: [1, 17, 19, 21] };
+    const sheet = engraveSheetMusic(uneven, {
+      mode: "full",
+      myPart: PartName.Soprano,
+      layout: "grand",
+      systemWidth: 680,
+      maxBeats: 23,
+    });
+    expect(sheet.systems.map((s) => s.measures.map((m) => m.startBeat))).toEqual([
+      [0, 1],
+      [17, 19, 21],
+    ]);
+  });
 });

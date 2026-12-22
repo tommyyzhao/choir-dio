@@ -166,6 +166,26 @@ function check_metadata_bounds(score: SongScore, issues: ValidationIssue[]) -> v
     }
 }
 
+function check_bar_starts(score: SongScore, issues: ValidationIssue[]) -> void {
+    let prev = score.pickup_beats;
+    let i = 0;
+    for (let start in score.bar_starts ?? []) {
+        let ok = if (i == 0) { approx_eq(start, prev) } else { start > prev + BEAT_TOL };
+        if (!ok || start >= score.total_beats - BEAT_TOL) {
+            push_issue(
+                issues,
+                ValidationSeverity.Error,
+                "BAR_STARTS_INVALID",
+                `bar_starts must begin at pickup_beats, increase, and stay inside the song; bar ${i + 1} starts at ${start}`,
+                measure_number = i + 1,
+                beat = start,
+            );
+        }
+        prev = start;
+        i += 1;
+    }
+}
+
 function check_phrases(score: SongScore, issues: ValidationIssue[]) -> void {
     if (score.phrases.length() == 0) {
         push_issue(
@@ -227,7 +247,8 @@ function check_phrases(score: SongScore, issues: ValidationIssue[]) -> void {
 
 function check_pickup_alignment(score: SongScore, issues: ValidationIssue[]) -> void {
     if (
-        score.pickup_beats <= BEAT_TOL
+        score.bar_starts != null
+            || score.pickup_beats <= BEAT_TOL
             || score.beats_per_measure <= 0
             || score.total_beats <= BEAT_TOL
     ) {
@@ -362,7 +383,6 @@ function check_note_phrase_membership(
     score: SongScore,
     part: PartName,
     note: NoteEvent,
-    seen_phrase_starts: map<int, bool>,
     issues: ValidationIssue[],
 ) -> void {
     if (note.phrase_index < 0 || note.phrase_index >= score.phrases.length()) {
@@ -390,20 +410,6 @@ function check_note_phrase_membership(
             beat = note.start_beat,
         );
     }
-    if (!(seen_phrase_starts.get(note.phrase_index) ?? false)) {
-        seen_phrase_starts.set(note.phrase_index, true);
-        if (!note.articulated) {
-            push_issue(
-                issues,
-                ValidationSeverity.Error,
-                "LOOP_SEAM_TIED_START",
-                `${part_label(part)} first note of phrase ${note.phrase_index} at beat ${note.start_beat} must have articulated = true`,
-                part = part,
-                phrase_index = note.phrase_index,
-                beat = note.start_beat,
-            );
-        }
-    }
 }
 
 function check_voice_notes_and_ranges(
@@ -425,11 +431,10 @@ function check_voice_notes_and_ranges(
     let bounds = voice_range_bounds(part);
     let prev_end = -1.0;
     let prev_start = -1.0;
-    let seen_phrase_starts: map<int, bool> = {};
 
     for (let note in notes) {
         check_note_timing_and_pitch(score, part, note, prev_start, prev_end, bounds, issues);
-        check_note_phrase_membership(score, part, note, seen_phrase_starts, issues);
+        check_note_phrase_membership(score, part, note, issues);
         prev_start = note.start_beat;
         prev_end = note.start_beat + note.duration_beat;
     }
@@ -490,7 +495,8 @@ function check_voice_pair_crossing(
             if (gap >= SEVERE_CROSSING_SEMITONES) {
                 push_issue(
                     issues,
-                    ValidationSeverity.Error,
+                    // Printed hymns do cross this far, so a person decides; octave slips still fail VOICE_MEAN_INVERSION.
+                    ValidationSeverity.Warning,
                     "SEVERE_VOICE_CROSSING",
                     `${part_label(lower_part)} (${l.midi}) crosses ${gap} semitones above ${part_label(upper_part)} (${u.midi}) at beat ${overlap_start}`,
                     part = lower_part,
@@ -559,6 +565,15 @@ function build_measures(score: SongScore) -> (int, float, float)[] {
         cursor = pickup_end;
     }
     let m_num = 1;
+    let bar_starts = score.bar_starts ?? [];
+    if (bar_starts.length() > 0) {
+        for (let next in bar_starts.slice(1, bar_starts.length()).concat([score.total_beats])) {
+            measures.push((m_num, cursor, next));
+            cursor = next;
+            m_num += 1;
+        }
+        return measures;
+    }
     while (cursor < score.total_beats - BEAT_TOL) {
         let raw_end = cursor + bar_len;
         let m_end = if (raw_end < score.total_beats) {
@@ -645,9 +660,8 @@ function report_measure_deficit(
         return;
     }
     let missing = expected - sum;
-    let part_disagrees_in_strophic = score.is_strophic && max_sum >= expected - BEAT_TOL;
-    let sub_half_beat_gap = !is_multiple_of(missing, 0.5);
-    if (part_disagrees_in_strophic || sub_half_beat_gap) {
+    // Hymns do print rests in one voice, so a clean gap is only a warning: never make a rest a held note.
+    if (!is_multiple_of(missing, 0.5)) {
         push_issue(
             issues,
             ValidationSeverity.Error,
@@ -829,6 +843,7 @@ function check_lyrics(score: SongScore, issues: ValidationIssue[]) -> void {
 function validate_song_score(score: SongScore) -> ValidationReport throws never {
     let issues: ValidationIssue[] = [];
     check_metadata_bounds(score, issues);
+    check_bar_starts(score, issues);
     check_phrases(score, issues);
     check_pickup_alignment(score, issues);
     for (let part in ALL_PARTS) {

@@ -142,6 +142,16 @@ describe("PitchRollRenderer math & rendering", () => {
     expect(barsNoPickup.map((b) => b.measureNumber)).toEqual([1, 2, 3, 4]);
   });
 
+  it("uses the printed bar starts when a hymn has uneven bars", () => {
+    const uneven = { ...emmanuel, bar_starts: [1, 7, 10] };
+    expect(computeMeasureBarlines(uneven, 0, 14).map((b) => [b.beat, b.measureNumber])).toEqual([
+      [0, 0],
+      [1, 1],
+      [7, 2],
+      [10, 3],
+    ]);
+  });
+
   it("snaps magnetically to phrase starts and measure boundaries", () => {
     // Near pickup measure 1 barline (beat 1)
     expect(findMagneticSnapBeat(1.22, emmanuel)).toBe(1);

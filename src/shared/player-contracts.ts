@@ -25,6 +25,15 @@ export function scoreUnitsPerBeat(
   return 1;
 }
 
+/** Start beat of bar `index` (0 = first full bar), or Infinity past the last listed bar. */
+export function barStartBeat(
+  score: Pick<SongScore, "beats_per_measure" | "pickup_beats" | "bar_starts">,
+  index: number,
+): number {
+  if (score.bar_starts?.length) return score.bar_starts[index] ?? Number.POSITIVE_INFINITY;
+  return Math.max(0, score.pickup_beats) + index * Math.max(1, score.beats_per_measure);
+}
+
 export function clampTempoScale(tempoScale: number): number {
   if (!Number.isFinite(tempoScale) || tempoScale < 0) return 1;
   return Math.max(MIN_TEMPO_SCALE, Math.min(MAX_TEMPO_SCALE, tempoScale));

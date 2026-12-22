@@ -260,12 +260,12 @@ testset "validation" {
         assert.equal(report.measure_count, 3)
     }
 
-    test "missing eighth note in tenor fails measure beat sum" {
+    test "broken note length in tenor fails measure beat sum" {
         let base = sample_valid_pickup_hymn();
         let bad_tenor = base.parts.Tenor.slice(0, base.parts.Tenor.length());
         bad_tenor[5] = NoteEvent {
             ...bad_tenor[5],
-            duration_beat: 1.5,
+            duration_beat: 1.7,
         };
         let bad = SongScore {
             ...base,
@@ -344,7 +344,7 @@ testset "validation" {
         }))
     }
 
-    test "orphan syllable and non-articulated phrase start are rejected" {
+    test "orphan syllable is rejected; a note tied into a phrase is not" {
         let base = sample_valid_pickup_hymn();
         let bad_sop = base.parts.Soprano.slice(0, base.parts.Soprano.length());
         bad_sop[0] = NoteEvent {
@@ -374,7 +374,7 @@ testset "validation" {
         let report = validate_song_score(bad);
         assert.is_true(!report.is_valid);
         assert.is_true(
-            report.issues.some((i) -> { i.code == "LOOP_SEAM_TIED_START" }),
+            !report.issues.some((i) -> { i.part == PartName.Soprano }),
         );
         assert.is_true(report.issues.some((i) -> { i.code == "ORPHAN_SYLLABLE" }))
     }
