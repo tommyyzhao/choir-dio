@@ -3,7 +3,8 @@ import type { PartName, PitchSample, ScaleMode, SongScore } from "./baml.js";
 export const CHORAL_POCKET_CENTS = 40;
 export const DRIFT_CENTS = 75;
 export const ONSET_GRACE_MS = 100;
-export const AUDIO_SAMPLE_FORMAT = "audio/mp4" as const;
+/** Browsers cache samples forever, so any change to the recordings needs a new path. */
+export const SAMPLE_BASE_URL = "/samples/v2";
 export const MIN_USER_BPM = 0;
 export const MAX_USER_BPM = 2000;
 export const MIN_TEMPO_SCALE = 0;
@@ -47,7 +48,6 @@ export function effectiveScoreUnitsPerMin(
   return effectiveMusicalBpm(base, tempoScale) * scoreUnitsPerBeat(score);
 }
 
-export type AudioSampleFormat = typeof AUDIO_SAMPLE_FORMAT;
 export type TimbreId = "piano" | "organ";
 export type ScaffoldMode = "solo" | "lead" | "blend" | "off";
 export type PitchZone = "in-pocket" | "drift" | "off-pitch" | "uncertain";
@@ -55,15 +55,17 @@ export type PitchZoomMode = "my-part" | "full-satb";
 export type PlaybackTransportStatus = "stopped" | "counting-in" | "playing" | "paused";
 export type VoiceToggleMap = Record<PartName, boolean>;
 
+/** One recording laid out as [note][gap][release]. Offsets are seconds into the decoded buffer. */
 export interface SampleManifestEntry {
   midi: number;
+  layer: "soft" | "full";
   url: string;
-  format: AudioSampleFormat;
+  releaseAt: number;
+  loop?: [start: number, end: number];
 }
 
 export interface SamplePackManifest {
   timbre: TimbreId;
-  format: AudioSampleFormat;
   samples: SampleManifestEntry[];
 }
 
@@ -82,7 +84,6 @@ export interface AudioEngineConfig {
   audibleParts: VoiceToggleMap;
   loop: LoopRange | null;
   loopSong?: boolean;
-  sampleBaseUrl?: string;
 }
 
 export interface AccompanimentReference {

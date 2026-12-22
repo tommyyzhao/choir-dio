@@ -1,5 +1,8 @@
 import { expect, test } from "@playwright/test";
 
+// page.route cannot see service-worker fetches, so an active worker would unblock the kernel.
+test.use({ serviceWorkers: "block" });
+
 // The source is a Web Audio graph in an isolated page. Never access a physical microphone.
 for (const fallback of [false, true]) {
   test(`live pitch marker with ${fallback ? "blocked WASM" : "SIMD"}`, async ({ page }) => {

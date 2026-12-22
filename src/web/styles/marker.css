@@ -17,24 +17,8 @@
 .pitch-marker::after {
   content: "";
   position: absolute;
-  box-sizing: border-box;
-  z-index: 1;
-  inset: -10px;
+  inset: -9px;
   border-radius: 50%;
   background: currentColor;
-  box-shadow: 0 0 0 6px color-mix(in srgb, currentColor 55%, transparent);
-  opacity: 0.19;
-}
-@media (prefers-reduced-motion: no-preference) {
-  .pitch-marker::after {
-    animation: pitch-breath 1.5s ease-in-out infinite alternate;
-  }
-}
-@keyframes pitch-breath {
-  from {
-    transform: scale(0.82);
-  }
-  to {
-    transform: scale(1.14);
-  }
+  opacity: 0.2;
 }

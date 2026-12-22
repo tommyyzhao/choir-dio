@@ -1,60 +1,53 @@
 import {
   midiToHz,
+  SAMPLE_BASE_URL,
   type SampleManifestEntry,
   type SamplePackManifest,
   type TimbreId,
 } from "../../shared/player-contracts.js";
 
-export interface NearestSampleMatch {
-  sampleMidi: number;
+/** One pitch the score needs. `soft` picks the gentler hammer layer. */
+export interface SampleNeed {
+  midi: number;
+  soft: boolean;
+}
+
+export interface SampleMatch {
+  entry: SampleManifestEntry;
   buffer: AudioBuffer;
   playbackRate: number;
 }
 
 export type SampleBankFetchLike = (input: string) => Promise<Response>;
 
-const TIMBRE_BASE_GAIN: Record<TimbreId, number> = {
-  piano: 0.94,
-  organ: 0.78,
-};
-
-/** Maps MIDI pitch (C2..C6) gently across the stereo piano soundstage (-0.22 left .. +0.22 right). */
-function pianoRegisterPan(midi: number): number {
-  const norm = Math.max(0, Math.min(1, (midi - 36) / 48));
-  return (norm * 2 - 1) * 0.22;
-}
-
-/** Alternates C-side / C#-side pipe chest layout gently (-0.16..+0.16) for choral organ clarity. */
-function organCasePan(midi: number): number {
-  const side = midi % 2 === 0 ? -1 : 1;
-  const spread = 0.08 + 0.08 * Math.max(0, Math.min(1, (midi - 36) / 48));
-  return side * spread;
-}
-
-function resolveSampleAssetUrl(entryUrl: string, timbre: TimbreId, sampleBaseUrl: string): string {
-  const cleanBase = sampleBaseUrl.replace(/\/+$/, "");
-  if (/^https?:\/\//.test(entryUrl)) {
-    return entryUrl;
+/** Pitch first, then hammer layer. */
+function closestEntry(
+  entries: Iterable<SampleManifestEntry>,
+  midi: number,
+  soft: boolean,
+): SampleManifestEntry | null {
+  let best: SampleManifestEntry | null = null;
+  let bestCost = Number.POSITIVE_INFINITY;
+  for (const entry of entries) {
+    const cost =
+      Math.abs(entry.midi - midi) * 2 + (entry.layer === (soft ? "soft" : "full") ? 0 : 1);
+    if (cost < bestCost) {
+      best = entry;
+      bestCost = cost;
+    }
   }
-  if (entryUrl.startsWith("/samples/")) {
-    return `${cleanBase}${entryUrl.slice("/samples".length)}`;
-  }
-  if (entryUrl.startsWith("/")) {
-    return entryUrl;
-  }
-  return `${cleanBase}/${timbre}/${entryUrl}`;
+  return best;
 }
 
 export class SampleBank {
-  private readonly manifests = new Map<TimbreId, SamplePackManifest>();
-  private readonly rawBytes = new Map<string, ArrayBuffer>();
-  private readonly decodedBuffers = new Map<TimbreId, Map<number, AudioBuffer>>();
-  private readonly inflightTimbres = new Map<TimbreId, Promise<void>>();
+  private readonly manifests = new Map<TimbreId, Promise<SampleManifestEntry[]>>();
+  private readonly rawBytes = new Map<SampleManifestEntry, ArrayBuffer>();
+  private readonly decoded = new Map<TimbreId, Map<SampleManifestEntry, AudioBuffer>>();
   private readonly fetchImpl: SampleBankFetchLike | null;
-  private sampleBaseUrl: string;
+  private wanted = new Set<SampleManifestEntry>();
+  private pending: Promise<unknown> = Promise.resolve();
 
-  constructor(options?: { sampleBaseUrl?: string; fetchFn?: SampleBankFetchLike | null }) {
-    this.sampleBaseUrl = options?.sampleBaseUrl ?? "/samples";
+  constructor(options?: { fetchFn?: SampleBankFetchLike | null }) {
     this.fetchImpl =
       options?.fetchFn !== undefined
         ? options.fetchFn
@@ -63,145 +56,106 @@ export class SampleBank {
           : null;
   }
 
-  setSampleBaseUrl(sampleBaseUrl: string): void {
-    if (this.sampleBaseUrl === sampleBaseUrl) return;
-    this.sampleBaseUrl = sampleBaseUrl;
-    this.manifests.clear();
-    this.rawBytes.clear();
-    this.decodedBuffers.clear();
-    this.inflightTimbres.clear();
-  }
-
   hasDecodedSamples(timbre: TimbreId): boolean {
-    const map = this.decodedBuffers.get(timbre);
-    return map !== undefined && map.size > 0;
+    return (this.decoded.get(timbre)?.size ?? 0) > 0;
   }
 
-  async preload(timbre: TimbreId, audioContext: AudioContext | null): Promise<void> {
-    if (!this.fetchImpl) return;
-    const existing = this.inflightTimbres.get(timbre);
-    if (existing) {
-      await existing;
-      if (audioContext) {
-        await this.decodeCachedBytes(timbre, audioContext);
-      }
-      return;
-    }
+  /** Resolves when the latest preload has settled. */
+  get settled(): Promise<unknown> {
+    return this.pending;
+  }
 
-    const job = (async () => {
-      const manifest = await this.loadManifest(timbre);
-      if (!manifest) return;
-      await Promise.all(
-        manifest.samples.map(async (entry) => {
-          const url = resolveSampleAssetUrl(entry.url, timbre, this.sampleBaseUrl);
-          if (!this.rawBytes.has(url)) {
-            const bytes = await this.fetchArrayBuffer(url);
-            if (bytes) {
-              this.rawBytes.set(url, bytes);
-            }
-          }
-        }),
-      );
-      if (audioContext) {
-        await this.decodeCachedBytes(timbre, audioContext);
-      }
-    })();
+  /** Fetches only the recordings `needs` can sound, and drops every other decoded buffer. */
+  preload(
+    timbre: TimbreId,
+    audioContext: AudioContext | null,
+    needs: readonly SampleNeed[],
+  ): Promise<void> {
+    const job = this.load(timbre, audioContext, needs);
+    this.pending = job;
+    return job;
+  }
 
-    this.inflightTimbres.set(timbre, job);
-    try {
-      await job;
-    } finally {
-      this.inflightTimbres.delete(timbre);
+  private async load(
+    timbre: TimbreId,
+    audioContext: AudioContext | null,
+    needs: readonly SampleNeed[],
+  ): Promise<void> {
+    const entries = await this.loadManifest(timbre);
+    const wanted = new Set<SampleManifestEntry>();
+    for (const need of needs) {
+      const entry = closestEntry(entries, need.midi, need.soft);
+      if (entry) wanted.add(entry);
     }
+    this.wanted = wanted;
+    await Promise.all(
+      [...wanted].map(async (entry) => {
+        if (this.rawBytes.has(entry) || this.decoded.get(timbre)?.has(entry)) return;
+        const bytes = await this.fetchBytes(`${timbre}/${entry.url}`);
+        if (bytes) this.rawBytes.set(entry, bytes);
+      }),
+    );
+    if (audioContext) await this.decodeCachedBytes(timbre, audioContext);
+    if (this.wanted !== wanted) return;
+    // Old buffers stay playable until their replacements are ready.
+    for (const map of this.decoded.values()) {
+      for (const entry of map.keys()) if (!wanted.has(entry)) map.delete(entry);
+    }
+    for (const entry of this.rawBytes.keys()) if (!wanted.has(entry)) this.rawBytes.delete(entry);
   }
 
   async decodeCachedBytes(timbre: TimbreId, audioContext: AudioContext): Promise<boolean> {
-    const manifest = this.manifests.get(timbre);
-    if (!manifest) return false;
-
-    let decodedMap = this.decodedBuffers.get(timbre);
-    if (!decodedMap) {
-      decodedMap = new Map<number, AudioBuffer>();
-      this.decodedBuffers.set(timbre, decodedMap);
-    }
-
-    const pending = manifest.samples.filter((entry) => !decodedMap.has(entry.midi));
+    const entries = await this.loadManifest(timbre);
+    const map = this.decoded.get(timbre) ?? new Map<SampleManifestEntry, AudioBuffer>();
+    this.decoded.set(timbre, map);
     await Promise.all(
-      pending.map(async (entry) => {
-        const url = resolveSampleAssetUrl(entry.url, timbre, this.sampleBaseUrl);
-        const bytes = this.rawBytes.get(url);
+      entries.map(async (entry) => {
+        const bytes = this.rawBytes.get(entry);
         if (!bytes) return;
+        // decodeAudioData detaches its input, so each recording is decoded once.
+        this.rawBytes.delete(entry);
         try {
-          // Clone buffer because Web Audio decodeAudioData detaches its input ArrayBuffer.
-          const buffer = await audioContext.decodeAudioData(bytes.slice(0));
-          decodedMap.set(entry.midi, buffer);
+          map.set(entry, await audioContext.decodeAudioData(bytes));
         } catch {
-          // Ignore individual decode failures; nearest remaining sample or synth fallback covers it.
+          // The nearest decoded recording or the synth fallback covers it.
         }
       }),
     );
-
-    return decodedMap.size > 0;
+    return map.size > 0;
   }
 
-  pickNearestSample(timbre: TimbreId, targetMidi: number): NearestSampleMatch | null {
-    const decodedMap = this.decodedBuffers.get(timbre);
-    if (!decodedMap || decodedMap.size === 0) return null;
-
-    let bestMidi = -1;
-    let bestDistance = Number.POSITIVE_INFINITY;
-    let bestBuffer: AudioBuffer | null = null;
-
-    for (const [sampleMidi, buffer] of decodedMap) {
-      const distance = Math.abs(sampleMidi - targetMidi);
-      if (distance < bestDistance) {
-        bestDistance = distance;
-        bestMidi = sampleMidi;
-        bestBuffer = buffer;
-      }
-    }
-
-    if (!bestBuffer || bestMidi < 0) return null;
-    return {
-      sampleMidi: bestMidi,
-      buffer: bestBuffer,
-      playbackRate: 2 ** ((targetMidi - bestMidi) / 12),
-    };
+  pick(timbre: TimbreId, midi: number, soft = false): SampleMatch | null {
+    const map = this.decoded.get(timbre);
+    const entry = map && closestEntry(map.keys(), midi, soft);
+    const buffer = entry && map.get(entry);
+    // Past a minor third a shifted recording sounds worse than the synth, except outside the pack.
+    if (!buffer || (Math.abs(entry.midi - midi) > 3 && midi >= 33 && midi <= 87)) return null;
+    return { entry, buffer, playbackRate: 2 ** ((midi - entry.midi) / 12) };
   }
 
-  private async loadManifest(timbre: TimbreId): Promise<SamplePackManifest | null> {
+  private loadManifest(timbre: TimbreId): Promise<SampleManifestEntry[]> {
     const cached = this.manifests.get(timbre);
     if (cached) return cached;
-    if (!this.fetchImpl) return null;
-
-    const cleanBase = this.sampleBaseUrl.replace(/\/+$/, "");
-    const manifestUrl = `${cleanBase}/${timbre}/manifest.json`;
-    try {
-      const response = await this.fetchImpl(manifestUrl);
-      if (!response.ok) return null;
-      const parsed = (await response.json()) as SamplePackManifest;
-      if (!Array.isArray(parsed.samples)) return null;
-      const valid: SampleManifestEntry[] = parsed.samples.filter(
-        (entry) => typeof entry.midi === "number" && typeof entry.url === "string",
-      );
-      const normalized: SamplePackManifest = {
-        timbre,
-        format: parsed.format,
-        samples: valid,
-      };
-      this.manifests.set(timbre, normalized);
-      return normalized;
-    } catch {
-      return null;
-    }
+    const job = this.fetchBytes(`${timbre}/manifest.json`).then((bytes) => {
+      try {
+        if (bytes) {
+          const parsed = JSON.parse(new TextDecoder().decode(bytes)) as SamplePackManifest;
+          if (Array.isArray(parsed.samples)) return parsed.samples;
+        }
+      } catch {
+        // Fall through and let the next preload retry.
+      }
+      this.manifests.delete(timbre);
+      return [];
+    });
+    this.manifests.set(timbre, job);
+    return job;
   }
 
-  private async fetchArrayBuffer(url: string): Promise<ArrayBuffer | null> {
-    if (!this.fetchImpl) return null;
+  private async fetchBytes(path: string): Promise<ArrayBuffer | null> {
     try {
-      const response = await this.fetchImpl(url);
-      if (!response.ok) return null;
-      return await response.arrayBuffer();
+      const response = await this.fetchImpl?.(`${SAMPLE_BASE_URL}/${path}`);
+      return response?.ok ? await response.arrayBuffer() : null;
     } catch {
       return null;
     }
@@ -214,6 +168,7 @@ export interface TriggerNoteOptions {
   bank: SampleBank;
   timbre: TimbreId;
   midi: number;
+  soft?: boolean;
   startTimeSec: number;
   durationSec: number;
   gain: number;
@@ -221,109 +176,103 @@ export interface TriggerNoteOptions {
 }
 
 export function triggerMusicalNote(opts: TriggerNoteOptions): { usedSynthFallback: boolean } {
-  const { bank, timbre, midi, durationSec, gain } = opts;
-  if (gain <= 0.0001 || durationSec <= 0.005) {
+  if (opts.gain <= 0.0001 || opts.durationSec <= 0.005) {
     return { usedSynthFallback: false };
   }
-
-  const nearest = bank.pickNearestSample(timbre, midi);
-  if (nearest) {
-    scheduleSampledVoice({
-      ...opts,
-      buffer: nearest.buffer,
-      playbackRate: nearest.playbackRate,
-    });
-    return { usedSynthFallback: false };
-  }
-
-  scheduleHarmonicSynthVoice(opts);
-  return { usedSynthFallback: true };
+  const match = opts.bank.pick(opts.timbre, opts.midi, opts.soft);
+  if (match) scheduleSampledVoice(opts, match);
+  else scheduleHarmonicSynthVoice(opts);
+  return { usedSynthFallback: !match };
 }
 
-function scheduleSampledVoice(
-  opts: TriggerNoteOptions & { buffer: AudioBuffer; playbackRate: number },
-): void {
-  const {
-    context,
-    destination,
-    timbre,
-    midi,
-    startTimeSec,
-    durationSec,
-    gain,
-    buffer,
-    playbackRate,
-    registerStopHandle,
-  } = opts;
+/**
+ * Where to enter a pipe's recorded release so it continues the wave the loop was playing. The tail is
+ * stored in phase with loopStart, and the loop is a whole number of cycles.
+ */
+export function releaseOffset(entry: SampleManifestEntry, bufferSec: number): number {
+  if (!entry.loop) return entry.releaseAt;
+  // Below E3 the 16' rank sounds an octave lower and sets the cycle length.
+  const cycle = 1 / midiToHz(entry.midi < 52 ? entry.midi - 12 : entry.midi);
+  const phase = (bufferSec - entry.loop[0]) % cycle;
+  return entry.releaseAt + (phase < 0 ? phase + cycle : phase);
+}
 
-  const source = context.createBufferSource();
-  source.buffer = buffer;
-  source.playbackRate.setValueAtTime(playbackRate, startTimeSec);
-
-  const env = context.createGain();
-  const baseGain = gain * TIMBRE_BASE_GAIN[timbre];
-  // Real Salamander C5 recordings carry authentic hammer attack; church organ pipes speak crisply
-  // (~16ms flue speech) and sustain evenly on steady windchest pressure until damper/pallet release.
-  const attackSec = Math.min(timbre === "piano" ? 0.0025 : 0.016, durationSec * 0.45);
-  const releaseSec = timbre === "piano" ? 0.22 : 0.24;
+/** Two sources: the note, then what the room or the strings do after the key lifts. */
+function scheduleSampledVoice(opts: TriggerNoteOptions, match: SampleMatch): void {
+  const { context, destination, timbre, midi, startTimeSec, durationSec, registerStopHandle } =
+    opts;
+  const { entry, buffer, playbackRate } = match;
   const noteEnd = startTimeSec + durationSec;
-  const stopSec = noteEnd + releaseSec + 0.035;
-
-  // Guard against exceeding sample duration on long sustained notes by looping organ sustain cleanly.
-  const bufferPlayableSec = buffer.duration / Math.max(0.25, playbackRate);
-  if (timbre === "organ" && durationSec + releaseSec > bufferPlayableSec * 0.92) {
-    source.loop = true;
-    source.loopStart = Math.min(0.75, buffer.duration * 0.25);
-    source.loopEnd = Math.max(source.loopStart + 0.5, buffer.duration * 0.82);
-  }
-
-  env.gain.setValueAtTime(0.0001, startTimeSec);
-  env.gain.linearRampToValueAtTime(baseGain, startTimeSec + attackSec);
-  env.gain.setValueAtTime(baseGain, Math.max(startTimeSec + attackSec, noteEnd));
-  env.gain.exponentialRampToValueAtTime(0.0001, noteEnd + releaseSec);
-
-  let panner: StereoPannerNode | null = null;
-  if (typeof context.createStereoPanner === "function") {
-    panner = context.createStereoPanner();
-    panner.pan.setValueAtTime(
-      timbre === "piano" ? pianoRegisterPan(midi) : organCasePan(midi),
-      startTimeSec,
-    );
-    source.connect(env);
-    env.connect(panner);
-    panner.connect(destination);
-  } else {
+  const voice = (gain: number) => {
+    const source = context.createBufferSource();
+    source.buffer = buffer;
+    source.playbackRate.setValueAtTime(playbackRate, startTimeSec);
+    const env = context.createGain();
+    env.gain.setValueAtTime(0, startTimeSec);
     source.connect(env);
     env.connect(destination);
+    return { source, env, gain };
+  };
+
+  const note = voice(opts.gain);
+  const attackSec = Math.min(timbre === "piano" ? 0.0015 : 0.004, durationSec * 0.45);
+  note.env.gain.linearRampToValueAtTime(note.gain, startTimeSec + attackSec);
+  note.env.gain.setValueAtTime(note.gain, noteEnd);
+
+  // String resonance fades with the note it came from, about 8 dB per second.
+  const tail = voice(entry.loop ? opts.gain : opts.gain * 10 ** (-0.4 * durationSec));
+  tail.env.gain.setValueAtTime(0, noteEnd);
+
+  let noteStop: number;
+  if (entry.loop) {
+    note.source.loop = true;
+    note.source.loopStart = entry.loop[0];
+    note.source.loopEnd = entry.loop[1];
+    noteStop = noteEnd + 0.03;
+    note.env.gain.linearRampToValueAtTime(0, noteStop);
+    tail.env.gain.linearRampToValueAtTime(tail.gain, noteStop);
+  } else {
+    // Felt dampers take longer to stop the heavy bass strings.
+    const damperSec = 0.035 + 0.055 * Math.max(0, Math.min(1, (72 - midi) / 36));
+    note.env.gain.setTargetAtTime(0, noteEnd, damperSec);
+    noteStop = noteEnd + damperSec * 8;
+    tail.env.gain.linearRampToValueAtTime(tail.gain, noteEnd + 0.02);
   }
 
+  let live = 2;
   let stopped = false;
   let unregister: (() => void) | undefined;
-  const cleanup = () => {
+  unregister = registerStopHandle(() => {
     if (stopped) return;
     stopped = true;
     unregister?.();
-    try {
-      const now = context.currentTime;
-      env.gain.cancelScheduledValues(now);
-      env.gain.setValueAtTime(Math.max(env.gain.value, 0.0001), now);
-      env.gain.exponentialRampToValueAtTime(0.0001, now + 0.022);
-      source.stop(now + 0.03);
-    } catch {
-      // Node may already have stopped.
+    const now = context.currentTime;
+    for (const { source, env } of [note, tail]) {
+      try {
+        const level = env.gain.value;
+        env.gain.cancelScheduledValues(now);
+        env.gain.setValueAtTime(level, now);
+        env.gain.linearRampToValueAtTime(0, now + 0.025);
+        source.stop(now + 0.03);
+      } catch {
+        // The source may already have stopped.
+      }
     }
-  };
-  unregister = registerStopHandle(cleanup);
-  source.onended = () => {
-    stopped = true;
-    unregister?.();
-    source.disconnect();
-    env.disconnect();
-    panner?.disconnect();
-  };
+  });
+  for (const { source, env } of [note, tail]) {
+    source.onended = () => {
+      source.disconnect();
+      env.disconnect();
+      if (--live === 0) {
+        stopped = true;
+        unregister?.();
+      }
+    };
+  }
 
-  source.start(startTimeSec);
-  source.stop(stopSec);
+  note.source.start(startTimeSec);
+  note.source.stop(noteStop);
+  tail.source.start(noteEnd, releaseOffset(entry, durationSec * playbackRate));
 }
 
 /**
@@ -376,7 +325,7 @@ function scheduleHarmonicSynthVoice(opts: TriggerNoteOptions): void {
     osc2Gain.gain.setValueAtTime(0.45, startTimeSec);
   }
 
-  const peak = gain * TIMBRE_BASE_GAIN[timbre] * 0.42;
+  const peak = gain * (timbre === "piano" ? 0.39 : 0.33);
   const attackSec = Math.min(timbre === "piano" ? 0.006 : 0.016, durationSec * 0.45);
   const releaseSec = timbre === "piano" ? 0.14 : 0.18;
   const noteEnd = startTimeSec + durationSec;

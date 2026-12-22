@@ -109,7 +109,7 @@ export function RecapSheet(props: RecapSheetProps) {
                 family={props.iconFamily ?? "critters"}
                 part={recap.part}
                 size={38}
-                mood={isCelebration ? "radiant" : "in-pocket"}
+                mood={isCelebration ? "radiant" : "idle"}
               />
             </div>
             <div class="recap-hero-stats">

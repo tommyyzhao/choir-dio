@@ -1,11 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "bun:test";
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { readFileSync, statSync } from "node:fs";
 import { resolve } from "node:path";
 import type { SongScore } from "../../src/shared/baml.js";
-import {
-  AUDIO_SAMPLE_FORMAT,
-  type AudioEngineConfig,
-  type SamplePackManifest,
+import type {
+  AudioEngineConfig,
+  SamplePackManifest,
+  TimbreId,
 } from "../../src/shared/player-contracts.js";
 import {
   buildPlaySegments,
@@ -22,7 +22,7 @@ import {
   VERSE_GAP_BEATS,
   WebAudioEngine,
 } from "../../src/web/audio/engine.js";
-import { SampleBank } from "../../src/web/audio/samples.js";
+import { releaseOffset, SampleBank } from "../../src/web/audio/samples.js";
 
 function loadFixture(name: string): SongScore {
   const raw = readFileSync(resolve(process.cwd(), "fixtures", name), "utf8");
@@ -141,73 +141,74 @@ function createFakeAudioEnv() {
   };
 }
 
-function directoryByteSize(dir: string): number {
-  let total = 0;
-  for (const entry of readdirSync(dir)) {
-    const full = resolve(dir, entry);
-    const info = statSync(full);
-    if (info.isDirectory()) {
-      total += directoryByteSize(full);
-    } else {
-      total += info.size;
-    }
-  }
-  return total;
-}
+describe("Recorded sample packs", () => {
+  const root = resolve(process.cwd(), "public/samples/v2");
+  const pack = (timbre: TimbreId) =>
+    JSON.parse(readFileSync(resolve(root, timbre, "manifest.json"), "utf8")) as SamplePackManifest;
 
-describe("Generated musical sample packs", () => {
-  it("covers C2-C6 at minor-3rd intervals in AAC-LC .m4a under 1.5 MB total", () => {
-    const samplesDir = resolve(process.cwd(), "public/samples");
-    const totalBytes = directoryByteSize(samplesDir);
-    expect(totalBytes).toBeGreaterThan(50_000);
-    expect(totalBytes).toBeLessThan(1_500_000);
-
-    const expectedMidis = [36, 39, 42, 45, 48, 51, 54, 57, 60, 63, 66, 69, 72, 75, 78, 81, 84];
+  it("covers the choir range with credited recordings and usable loops", () => {
     for (const timbre of ["piano", "organ"] as const) {
-      const manifestRaw = readFileSync(resolve(samplesDir, timbre, "manifest.json"), "utf8");
-      const manifest = JSON.parse(manifestRaw) as SamplePackManifest;
-      expect(manifest.timbre).toBe(timbre);
-      expect(manifest.format).toBe(AUDIO_SAMPLE_FORMAT);
-      expect(manifest.samples.map((s) => s.midi)).toEqual(expectedMidis);
-      for (const sample of manifest.samples) {
-        expect(sample.url).toBe(`/samples/${timbre}/${sample.midi}.m4a`);
-        expect(statSync(resolve(samplesDir, timbre, `${sample.midi}.m4a`)).size).toBeGreaterThan(
-          5_000,
-        );
+      expect(readFileSync(resolve(root, timbre, "ATTRIBUTION.txt"), "utf8")).toContain("CC BY");
+      for (const sample of pack(timbre).samples) {
+        expect(statSync(resolve(root, timbre, sample.url)).size).toBeGreaterThan(5_000);
+        if (!sample.loop) continue;
+        expect(sample.loop[1] - sample.loop[0]).toBeGreaterThan(0.9);
+        expect(sample.loop[1]).toBeLessThan(sample.releaseAt);
       }
+    }
+    const organ = pack("organ").samples.map((s) => s.midi);
+    expect(organ).toEqual(Array.from({ length: 49 }, (_, i) => 36 + i));
+    for (const layer of ["soft", "full"]) {
+      const roots = pack("piano").samples.filter((s) => s.layer === layer);
+      expect(roots.map((s) => s.midi)).toEqual(Array.from({ length: 18 }, (_, i) => 33 + i * 3));
     }
   });
 
-  it("SampleBank picks nearest sample and computes exact semitone playbackRate", async () => {
-    const manifest: SamplePackManifest = {
-      timbre: "piano",
-      format: AUDIO_SAMPLE_FORMAT,
-      samples: [
-        { midi: 60, url: "/samples/piano/60.m4a", format: AUDIO_SAMPLE_FORMAT },
-        { midi: 63, url: "/samples/piano/63.m4a", format: AUDIO_SAMPLE_FORMAT },
-      ],
-    };
-    const fakeFetch = vi.fn(async (url: string) => {
-      if (url.endsWith("manifest.json")) {
-        return new Response(JSON.stringify(manifest), { status: 200 });
-      }
-      return new Response(new Uint8Array([1, 2, 3, 4]), { status: 200 });
-    });
+  it("enters an organ release at the phase the loop was at", () => {
+    const entry = { midi: 69, layer: "full", url: "", releaseAt: 4, loop: [1, 3] } as const;
+    // 1.25 cycles past loopStart, and the same phase before loopStart is reached.
+    expect(releaseOffset({ ...entry, loop: [1, 3] }, 1 + 1.25 / 440)).toBeCloseTo(
+      4 + 0.25 / 440,
+      7,
+    );
+    expect(releaseOffset({ ...entry, loop: [1, 3] }, 1 - 0.75 / 440)).toBeCloseTo(
+      4 + 0.25 / 440,
+      7,
+    );
+  });
+
+  it("fetches only what the score needs, by pitch and hammer layer, and drops the rest", async () => {
+    const samples = [57, 60, 63].flatMap((midi) =>
+      (["soft", "full"] as const).map((layer) => ({
+        midi,
+        layer,
+        url: `${midi}-${layer}.m4a`,
+        releaseAt: 6,
+      })),
+    );
+    const fetchFn = vi.fn(async (url: string) =>
+      url.endsWith("manifest.json")
+        ? new Response(JSON.stringify({ timbre: "piano", samples }))
+        : new Response(new Uint8Array([1])),
+    );
     const env = createFakeAudioEnv();
-    const bank = new SampleBank({ fetchFn: fakeFetch });
-    await bank.preload("piano", env.ctx);
+    const bank = new SampleBank({ fetchFn });
+    await bank.preload("piano", env.ctx, [
+      { midi: 61, soft: false },
+      { midi: 62, soft: true },
+    ]);
+    expect(fetchFn.mock.calls.map(([url]) => url.split("/").pop()).sort()).toEqual([
+      "60-full.m4a",
+      "63-soft.m4a",
+      "manifest.json",
+    ]);
+    expect(bank.pick("piano", 61)?.playbackRate).toBeCloseTo(2 ** (1 / 12), 6);
+    expect(bank.pick("piano", 62, true)?.entry.url).toBe("63-soft.m4a");
+    expect(bank.pick("piano", 40)).toBeNull();
 
-    const exact = bank.pickNearestSample("piano", 60);
-    expect(exact?.sampleMidi).toBe(60);
-    expect(exact?.playbackRate).toBeCloseTo(1, 6);
-
-    const shiftedUp = bank.pickNearestSample("piano", 61);
-    expect(shiftedUp?.sampleMidi).toBe(60);
-    expect(shiftedUp?.playbackRate).toBeCloseTo(2 ** (1 / 12), 6);
-
-    const shiftedDown = bank.pickNearestSample("piano", 62);
-    expect(shiftedDown?.sampleMidi).toBe(63);
-    expect(shiftedDown?.playbackRate).toBeCloseTo(2 ** (-1 / 12), 6);
+    await bank.preload("piano", env.ctx, [{ midi: 57, soft: true }]);
+    expect(bank.pick("piano", 57, true)?.entry.url).toBe("57-soft.m4a");
+    expect(bank.pick("piano", 63)).toBeNull();
   });
 });
 
@@ -451,8 +452,7 @@ describe("WebAudioEngine transport lifecycle", () => {
 
     const manifest: SamplePackManifest = {
       timbre: "piano",
-      format: AUDIO_SAMPLE_FORMAT,
-      samples: [{ midi: 60, url: "/samples/piano/60.m4a", format: AUDIO_SAMPLE_FORMAT }],
+      samples: [{ midi: 60, url: "60.m4a", layer: "full", releaseAt: 2 }],
     };
     const fakeFetch = vi.fn(async (url: string) => {
       if (url.endsWith("manifest.json")) {
@@ -551,7 +551,7 @@ describe("WebAudioEngine transport lifecycle", () => {
     expect(onEnd).not.toHaveBeenCalled();
 
     const loopNow = engine.getPlaybackSnapshot().contextTimeSec;
-    expect(engine.beatAtContextTime(loopNow - 1.5)).toBeCloseTo(11.6, 3);
+    expect(engine.getPlaybackSnapshot(undefined, loopNow - 1.5).beat).toBeCloseTo(11.6, 3);
     expect(engine.getPlaybackSnapshot().beat).toBeCloseTo(2, 3);
     // Check zero-latency synth fallback before preload finishes, then decoded sample upgrade
     expect(env.scheduledOscs.length).toBeGreaterThan(0);

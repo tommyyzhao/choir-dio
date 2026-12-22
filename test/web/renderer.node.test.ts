@@ -337,7 +337,6 @@ describe("PitchRollRenderer math & rendering", () => {
       countInBeatsRemaining: 0,
       isPlaying: false,
       nowTimeSec: 1.1,
-      micActive: true,
     });
 
     const textsV1 = getCounts().fillTexts;
@@ -366,7 +365,6 @@ describe("PitchRollRenderer math & rendering", () => {
       countInBeatsRemaining: 0,
       isPlaying: false,
       nowTimeSec: 1.15,
-      micActive: true,
     });
     const textsV4 = getCounts().fillTexts.slice(beforeV4Count);
     expect(textsV4).toContain("Amen");
@@ -384,7 +382,6 @@ describe("PitchRollRenderer math & rendering", () => {
       loop: null,
       countInBeatsRemaining: 0,
       isPlaying: true,
-      micActive: true,
     };
     const visualTrack: number[] = [];
     for (let step = 0; step < 18; step++) {

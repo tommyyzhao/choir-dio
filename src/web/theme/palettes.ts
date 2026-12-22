@@ -7,8 +7,6 @@ export interface PartColorTokens {
   glow: string;
   ribbonFill: string;
   ribbonActiveFill: string;
-  ribbonStroke: string;
-  ribbonCenter: string;
   otherFill: string;
   label: string;
   hueDeg: number;
@@ -45,10 +43,8 @@ function buildTokens(main: string, label: string, hueDeg: number, isDark = false
     soft: rgba(main, isDark ? 0.2 : 0.12),
     border: rgba(main, isDark ? 0.56 : 0.42),
     glow: rgba(main, isDark ? 0.44 : 0.3),
-    ribbonFill: rgba(main, isDark ? 0.22 : 0.18),
-    ribbonActiveFill: rgba(main, isDark ? 0.38 : 0.32),
-    ribbonStroke: rgba(main, isDark ? 0.92 : 0.85),
-    ribbonCenter: main,
+    ribbonFill: rgba(main, isDark ? 0.46 : 0.4),
+    ribbonActiveFill: rgba(main, isDark ? 0.85 : 0.8),
     otherFill: main,
     label,
     hueDeg,

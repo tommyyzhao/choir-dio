@@ -1,5 +1,5 @@
 import type { ComponentChildren } from "preact";
-import { useEffect, useMemo, useRef, useState } from "preact/hooks";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import type { PartName, SongScore } from "../../shared/baml.js";
 import type { LoopRange } from "../../shared/player-contracts.js";
 import { findAmenCodaStartBeat } from "../audio/engine.js";
@@ -919,8 +919,9 @@ function SheetPlayheadOverlay(props: SheetPlayheadOverlayProps) {
     );
   }, [engraved, playhead, currentBeat, props.soft]);
 
-  // Scroll smoothly on natural 1-system advance; snap cleanly on multi-system jumps or verse wraps
-  useEffect(() => {
+  // Scroll smoothly on natural 1-system advance; snap cleanly on multi-system jumps or verse wraps.
+  // Layout effect: useEffect would ask for one more frame on every playhead step.
+  useLayoutEffect(() => {
     const el = scrollWrapRef.current;
     if (!el || !playhead || !engraved) return;
     const prevSys = lastScrolledSystemRef.current;

@@ -15,6 +15,7 @@
       "!.local",
       "!dist",
       "!.wrangler",
+      "!public/samples",
       "!DESIGN.md",
       "!pnpm-workspace.yaml"
     ]

@@ -1090,10 +1090,11 @@ export function engraveSheetMusic(score: SongScore, options: EngraveOptions): En
     if (mode === "full") {
       const sysStart = engravedMeasures[0]?.startBeat ?? 0;
       const sysEnd = engravedMeasures[engravedMeasures.length - 1]?.endBeat ?? 0;
-      for (const ph of score.phrases) {
+      for (const [i, ph] of score.phrases.entries()) {
         if (ph.start_beat >= sysStart - 0.001 && ph.start_beat < sysEnd - 0.001) {
           const text = ph.section_name?.trim();
-          if (text) {
+          // Name a section where it starts, not on every phrase inside it.
+          if (text && text !== score.phrases[i - 1]?.section_name?.trim()) {
             phraseLabels.push({
               label: text,
               x: beatToXInSystem(ph.start_beat),

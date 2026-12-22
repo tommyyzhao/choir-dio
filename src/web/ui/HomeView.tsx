@@ -270,7 +270,6 @@ export function HomeView(props: HomeViewProps) {
   const selectedPart = snapshot.preferredPart;
   const selectedPartTokens = getPartColors(selectedPart, palette);
   const masteryMap = props.mastery ?? snapshot.mastery;
-  const totalPulse = Math.max(0, pulse.total_parts_rehearsed);
 
   const pulseByPart = useMemo(() => {
     const map = new Map<PartName, number>();
@@ -302,7 +301,7 @@ export function HomeView(props: HomeViewProps) {
             href={GITHUB_REPO_URL}
             target="_blank"
             rel="noopener noreferrer"
-            class="btn btn-liquid btn-icon-round github-repo-btn"
+            class="btn btn-icon-round github-repo-btn"
             aria-label="View source on GitHub"
             title="View source on GitHub"
             data-testid="github-repo-link"
@@ -312,7 +311,7 @@ export function HomeView(props: HomeViewProps) {
 
           <button
             type="button"
-            class="btn btn-liquid btn-icon-round theme-tone-btn"
+            class="btn btn-icon-round theme-tone-btn"
             aria-label={
               designStyle.tone === "dark"
                 ? "Switch to Sunlit Stained Glass light theme"
@@ -349,7 +348,14 @@ export function HomeView(props: HomeViewProps) {
             <h2 id="this-sunday-heading" class="section-heading">
               This Sunday{serviceSet ? ` · ${serviceSet.label}` : ""}
             </h2>
-            {serviceSet && <span class="section-meta">{serviceSet.service_date}</span>}
+            {serviceSet && (
+              <time class="section-meta" datetime={serviceSet.service_date}>
+                {new Date(`${serviceSet.service_date}T12:00`).toLocaleDateString(undefined, {
+                  month: "short",
+                  day: "numeric",
+                })}
+              </time>
+            )}
           </div>
 
           <button
@@ -370,24 +376,6 @@ export function HomeView(props: HomeViewProps) {
               });
             }}
           >
-            <div class="pulse-bar-track" aria-hidden="true">
-              {totalPulse === 0 ? (
-                <span class="pulse-bar-empty" />
-              ) : (
-                pulseByPart.map(({ part, count, tokens }) =>
-                  count > 0 ? (
-                    <span
-                      key={part}
-                      class="pulse-bar-seg"
-                      style={{
-                        width: `${(count / totalPulse) * 100}%`,
-                        background: tokens.main,
-                      }}
-                    />
-                  ) : null,
-                )
-              )}
-            </div>
             <div class="pulse-dots-row">
               {pulseByPart.map(({ part, count, tokens }) => (
                 <span key={part} class="pulse-dot-item">

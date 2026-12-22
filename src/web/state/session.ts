@@ -1,4 +1,5 @@
 import {
+  getPartNotes,
   type HomePulse,
   type HomeResponse,
   isPartName,
@@ -11,6 +12,7 @@ import {
   type RecapSummary,
   type RecordRunResponse,
   type SongDetailResponse,
+  type SongScore,
   type SongSearchResponse,
 } from "../../shared/baml.js";
 import {
@@ -124,6 +126,54 @@ export function bestKey(songSlug: string, part: PartName): string {
 
 function roundTenths(value: number): number {
   return Math.round(value * 10) / 10;
+}
+
+/**
+ * Safari before 18.4 never reports output latency, so a Bluetooth singer's samples all land late.
+ * There, and only there, shift the whole take by the delay that fits the score best. Samples near a
+ * note change are marked as onsets, which scoring skips.
+ */
+export function alignUnreportedLatency(
+  samples: readonly PitchSample[],
+  score: SongScore,
+  part: PartName,
+  unitsPerMin: number,
+): PitchSample[] {
+  const notes = getPartNotes(score, part);
+  const beatsPerMs = unitsPerMin / 60_000;
+  let best: PitchSample[] = [];
+  let bestScore = -1;
+  for (let lateMs = 0; lateMs <= 240; lateMs += 30) {
+    const shifted: PitchSample[] = [];
+    let graded = 0;
+    let hits = 0;
+    for (const sample of samples) {
+      const beat = sample.beat - lateMs * beatsPerMs;
+      const note = notes.find((n) => beat >= n.start_beat && beat < n.start_beat + n.duration_beat);
+      if (!note) continue;
+      const sinceOnset = (beat - note.start_beat) / beatsPerMs;
+      const untilEnd = (note.start_beat + note.duration_beat - beat) / beatsPerMs;
+      const settled = sinceOnset >= ONSET_GRACE_MS && untilEnd >= ONSET_GRACE_MS;
+      shifted.push({
+        ...sample,
+        beat,
+        midi_target: note.midi,
+        phrase_index: note.phrase_index,
+        ms_since_note_onset: settled ? sinceOnset : 0,
+      });
+      if (!settled || !sample.detected_hz || sample.is_bleed_uncertain) continue;
+      graded++;
+      const cents = octaveEquivalentCents(sample.detected_hz, note.midi);
+      if (Math.abs(cents) <= CHORAL_POCKET_CENTS) hits++;
+    }
+    // Prefer the smaller delay when two fit about equally.
+    const fit = graded > 0 ? hits / graded - lateMs * 0.0001 : -1;
+    if (fit > bestScore) {
+      best = shifted;
+      bestScore = fit;
+    }
+  }
+  return bestScore < 0 ? samples.slice() : best;
 }
 
 /** Grade the same compensated beat and transition target used for live feedback. */

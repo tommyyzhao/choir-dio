@@ -58,8 +58,6 @@ export function stepBpm(currentBpm: number, delta: number): number {
 export interface BpmDialProps {
   bpm: number;
   defaultBpm: number;
-  isCompoundMeter?: boolean;
-  timeSignatureLabel?: string;
   onChangeBpm: (nextBpm: number) => void;
 }
 
@@ -382,12 +380,6 @@ export function BpmDial(props: BpmDialProps) {
         >
           +
         </button>
-      </div>
-
-      <div class="bpm-dial-caption" aria-hidden="true">
-        {props.isCompoundMeter && props.timeSignatureLabel
-          ? `${props.timeSignatureLabel} dotted-quarter · Default ${defaultBpm} · 0–2000`
-          : `Default ${defaultBpm} · Spin 0–2000 or tap number`}
       </div>
     </div>
   );

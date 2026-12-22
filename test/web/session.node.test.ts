@@ -3,7 +3,12 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { PartName, type SongScore } from "../../src/shared/baml.js";
 import { scoreTime } from "../../src/web/pitch/clock.js";
-import { ClientSession, type FetchLike, scoreSamplesLocally } from "../../src/web/state/session.js";
+import {
+  alignUnreportedLatency,
+  ClientSession,
+  type FetchLike,
+  scoreSamplesLocally,
+} from "../../src/web/state/session.js";
 
 function createMemoryStorage(): Storage {
   const map = new Map<string, string>();
@@ -131,6 +136,44 @@ describe("ClientSession persistence and offline recap", () => {
     reloaded.setSongTempoScale("o-come-o-come-emmanuel", 1);
     expect(reloaded.getSongTempoScale("o-come-o-come-emmanuel")).toBe(1);
     expect(reloaded.getPrefs().tempoBySlug["o-come-o-come-emmanuel"]).toBeUndefined();
+  });
+
+  it("recovers unreported Bluetooth delay without inventing hits", () => {
+    const unitsPerMin = score.default_bpm;
+    const notes = score.parts.Soprano;
+    const take = (lateMs: number, semitonesOff: number) => {
+      const samples = [];
+      for (let beat = 0; beat < score.total_beats; beat += 0.05) {
+        const sung = beat - (lateMs * unitsPerMin) / 60_000;
+        const at = (b: number) =>
+          notes.find((n) => b >= n.start_beat && b < n.start_beat + n.duration_beat);
+        const voice = at(sung);
+        const target = at(beat);
+        if (!voice || !target) continue;
+        samples.push({
+          beat,
+          midi_target: target.midi,
+          detected_hz: 440 * 2 ** ((voice.midi + semitonesOff - 69) / 12),
+          confidence: 0.9,
+          phrase_index: target.phrase_index,
+          ms_since_note_onset: ((beat - target.start_beat) * 60_000) / unitsPerMin,
+          is_bleed_uncertain: false,
+        });
+      }
+      return samples;
+    };
+    const accuracy = (samples: Parameters<typeof scoreSamplesLocally>[0]) => {
+      const phrases = scoreSamplesLocally(samples, score.phrases);
+      const sum = (key: "in_pocket_frames" | "voiced_frames") =>
+        phrases.reduce((total, p) => total + p[key], 0);
+      return sum("in_pocket_frames") / sum("voiced_frames");
+    };
+    const align = (samples: ReturnType<typeof take>) =>
+      accuracy(alignUnreportedLatency(samples, score, "Soprano", unitsPerMin));
+    expect(accuracy(take(210, 0))).toBeLessThan(0.9);
+    expect(align(take(210, 0))).toBeGreaterThan(0.97);
+    expect(align(take(0, 0))).toBe(1);
+    expect(align(take(0, 1))).toBeLessThan(0.4);
   });
 
   it("uses known route timing once and grades against the target shown live", () => {

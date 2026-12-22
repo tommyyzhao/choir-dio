@@ -2,14 +2,7 @@ import type { ComponentChildren } from "preact";
 import type { PartName } from "../../shared/baml.js";
 import type { IconFamily } from "../theme/styles.js";
 
-export type VoiceIconMood =
-  | "idle"
-  | "active"
-  | "singing"
-  | "in-pocket"
-  | "sharp"
-  | "flat"
-  | "radiant";
+export type VoiceIconMood = "idle" | "active" | "radiant";
 
 export interface VoiceIconProps {
   family?: IconFamily;
@@ -513,106 +506,6 @@ export function IconMic(props: UiIconProps) {
         stroke-width="1.75"
         stroke-linecap="round"
       />
-    </svg>
-  );
-}
-
-export function IconSplitView(props: UiIconProps) {
-  const s = props.size ?? 15;
-  return (
-    <svg
-      width={s}
-      height={s}
-      viewBox="0 0 20 20"
-      fill="none"
-      aria-hidden="true"
-      class={props.class}
-    >
-      <rect
-        x="3"
-        y="3.5"
-        width="14"
-        height="13"
-        rx="2.4"
-        stroke="currentColor"
-        stroke-width="1.7"
-      />
-      <path d="M10 3.8V16.2" stroke="currentColor" stroke-width="1.6" />
-    </svg>
-  );
-}
-
-export function IconSheetMusic(props: UiIconProps) {
-  const s = props.size ?? 15;
-  return (
-    <svg
-      width={s}
-      height={s}
-      viewBox="0 0 20 20"
-      fill="none"
-      aria-hidden="true"
-      class={props.class}
-    >
-      <path
-        d="M3.2 5.5H16.8M3.2 9.5H16.8M3.2 13.5H11"
-        stroke="currentColor"
-        stroke-width="1.4"
-        stroke-linecap="round"
-        opacity="0.72"
-      />
-      <circle cx="13.8" cy="14.2" r="2.1" fill="currentColor" />
-      <path d="M15.5 14V6.2" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" />
-    </svg>
-  );
-}
-
-export function IconPitchWave(props: UiIconProps) {
-  const s = props.size ?? 15;
-  return (
-    <svg
-      width={s}
-      height={s}
-      viewBox="0 0 20 20"
-      fill="none"
-      aria-hidden="true"
-      class={props.class}
-    >
-      <path
-        d="M3 13.2C5.2 13.2 5.8 6.8 8.4 6.8C11 6.8 11.4 12.8 14 12.8C15.8 12.8 16.4 9.5 17.5 8.8"
-        stroke="currentColor"
-        stroke-width="1.9"
-        stroke-linecap="round"
-        stroke-linejoin="round"
-      />
-      <circle cx="8.4" cy="6.8" r="1.5" fill="currentColor" />
-    </svg>
-  );
-}
-
-export function IconMetronome(props: UiIconProps) {
-  const s = props.size ?? 14;
-  return (
-    <svg
-      width={s}
-      height={s}
-      viewBox="0 0 20 20"
-      fill="none"
-      aria-hidden="true"
-      class={props.class}
-    >
-      <path
-        d="M6.4 16.5L8.6 4.2C8.8 3.5 9.3 3.2 10 3.2C10.7 3.2 11.2 3.5 11.4 4.2L13.6 16.5H6.4Z"
-        stroke="currentColor"
-        stroke-width="1.6"
-        stroke-linejoin="round"
-      />
-      <path
-        d="M10 13.4L14.8 6.6"
-        stroke="currentColor"
-        stroke-width="1.75"
-        stroke-linecap="round"
-      />
-      <circle cx="13.3" cy="8.7" r="1.35" fill="currentColor" />
     </svg>
   );
 }

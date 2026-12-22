@@ -224,6 +224,9 @@ function inferSampleContentType(key: string): { contentType: string; cacheContro
       cacheControl: IMMUTABLE_CACHE_CONTROL,
     };
   }
+  if (lower.endsWith(".txt")) {
+    return { contentType: "text/plain; charset=utf-8", cacheControl: IMMUTABLE_CACHE_CONTROL };
+  }
   if (lower.endsWith(".m4a") || lower.endsWith(".mp4")) {
     return {
       contentType: "audio/mp4",

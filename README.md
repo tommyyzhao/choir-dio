@@ -24,7 +24,7 @@ The [measurement guide](tools/pitch-bench/README.md) covers synthetic noise, ann
 
 - [Bun](https://bun.sh) 1.3+
 - [BAML CLI](https://boundaryml.com) toolchain `0.26.0`
-- `ffmpeg` (for regenerating `public/samples/` or running the singing benchmark) and `pdftoppm` (`poppler`, only for PDF rendering in `choir-ingest prep`)
+- `ffmpeg` (for the singing benchmark, or with `uv` on macOS to rebuild `public/samples/`) and `pdftoppm` (`poppler`, only for PDF rendering in `choir-ingest prep`)
 
 ```bash
 bun install
@@ -33,10 +33,9 @@ bun run baml:check && bun run baml:test
 bun run test
 ```
 
-Generate audio samples (if needed) and build:
+Build (`bun run samples:build` rebuilds the instruments from their source recordings):
 
 ```bash
-bun run samples:gen
 bun run build
 bun scripts/check-bundle-size.ts --client-only
 ```
@@ -107,3 +106,10 @@ Runs on Cloudflare Workers Paid ($5/mo for Workers + D1 + R2 + Static Assets, in
   - `check`: runs `bun deploy/check.ts --require-worker`.
   - `e2e`: builds client in parallel with local D1/fixture seeding and runs the Playwright smoke suite against local `wrangler dev` (`390×844`, `844×390`, `1280×800`) using preinstalled system Chrome on CI when present.
 - **`.github/workflows/deploy.yml`**: Preview Worker upload (`wrangler versions upload --var BUILD_SHA:...`) on PRs when Cloudflare secrets are set; on `push` to `main`, skips cleanly in ~2s if live `/api/health` already reports `rev == github.sha`, otherwise runs changed-only D1 migrations / `deploy/sync-samples.ts`, deploys with `BUILD_SHA`, and verifies 8 consecutive edge polls (`0.5s` apart) via `deploy/verify-live.ts`.
+
+## Recordings
+
+- Piano: [Salamander Grand Piano V3](https://archive.org/details/SalamanderGrandPianoV3) by Alexander Holm, CC BY 3.0.
+- Organ: Bureå Church by Lars Palo, CC BY-SA 2.5 SE. The organ files in `public/samples/v2/organ` carry the same licence.
+
+Each folder's `ATTRIBUTION.txt` lists the source and the changes made.

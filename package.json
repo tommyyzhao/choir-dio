@@ -15,7 +15,7 @@
     "build": "bun scripts/build-client.ts",
     "dev": "vite",
     "ingest": "bun tools/choir-ingest/cli.ts",
-    "samples:gen": "bun scripts/generate-samples.ts",
+    "samples:build": "uv run scripts/build-samples.py",
     "dsp:build": "sh dsp/build.sh",
     "bench:pitch:soak": "bun tools/pitch-bench/soak.ts",
     "bench:pitch:pilot:smoke": "bun tools/pitch-bench/pilot-smoke.ts",

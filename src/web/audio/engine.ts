@@ -16,6 +16,7 @@ import {
 import {
   SampleBank,
   type SampleBankFetchLike,
+  type SampleNeed,
   triggerCountInClick,
   triggerMusicalNote,
 } from "./samples.js";
@@ -24,6 +25,18 @@ const BEAT_TOLERANCE = 0.02;
 const COUNT_IN_BEATS = 2;
 const LOOKAHEAD_SEC = 0.18;
 const SCHEDULER_INTERVAL_MS = 25;
+
+/** The piano was miked at the strings and needs a room. The organ recordings carry their church. */
+const REVERB_SEND: Record<TimbreId, number> = { piano: 0.16, organ: 0 };
+
+/** Lifts four part-weighted voices to a normal listening level just under the limiter. */
+const VOICE_GAIN = 1.25;
+
+/** Play waits this long for recordings before it falls back to the synth. */
+const SAMPLE_WAIT_MS = 1500;
+
+/** Quiet parts use the gentler hammer layer: a softly played string is duller, not just quieter. */
+const SOFT_GAIN = 0.5;
 
 export const DEFAULT_AUDIO_ENGINE_CONFIG: AudioEngineConfig = {
   timbre: "piano",
@@ -39,7 +52,6 @@ export const DEFAULT_AUDIO_ENGINE_CONFIG: AudioEngineConfig = {
   },
   loop: null,
   loopSong: false,
-  sampleBaseUrl: "/samples",
 };
 
 export interface PreparedNoteEvent {
@@ -892,21 +904,17 @@ function buildSanctuaryImpulse(ctx: AudioContext): AudioBuffer | null {
 // Shared browser singletons keep AudioContext + decoded Salamander sample buffers warm across
 // song switches while StageView still cleanly remounts per song with zero stale state leaks.
 let sharedBrowserAudioContext: AudioContext | null = null;
-const sharedBrowserSampleBanks = new Map<string, SampleBank>();
+let sharedBrowserSampleBank: SampleBank | null = null;
 
-function getSharedSampleBank(baseUrl: string): SampleBank {
-  let bank = sharedBrowserSampleBanks.get(baseUrl);
-  if (!bank) {
-    bank = new SampleBank({ sampleBaseUrl: baseUrl });
-    sharedBrowserSampleBanks.set(baseUrl, bank);
-  }
-  return bank;
+function getSharedSampleBank(): SampleBank {
+  sharedBrowserSampleBank ??= new SampleBank();
+  return sharedBrowserSampleBank;
 }
 
 export class WebAudioEngine implements AudioEngine {
   private config: AudioEngineConfig;
   private readonly deps: WebAudioEngineDeps;
-  private sampleBank: SampleBank;
+  private readonly sampleBank: SampleBank;
   private readonly useSharedSingletons: boolean;
   private ownsAudioCtx = true;
   private prepared: PreparedScore | null = null;
@@ -959,11 +967,8 @@ export class WebAudioEngine implements AudioEngine {
     this.config.tempoScale = clampTempoScale(this.config.tempoScale);
     this.useSharedSingletons = !deps?.createAudioContext && !deps?.fetchFn;
     this.sampleBank = this.useSharedSingletons
-      ? getSharedSampleBank(this.config.sampleBaseUrl ?? "/samples")
-      : new SampleBank({
-          sampleBaseUrl: this.config.sampleBaseUrl,
-          fetchFn: deps?.fetchFn,
-        });
+      ? getSharedSampleBank()
+      : new SampleBank({ fetchFn: deps?.fetchFn });
     if (this.sampleBank.hasDecodedSamples(this.config.timbre)) {
       this.samplesLoaded = true;
       this.samplesUsingSynthFallback = false;
@@ -987,6 +992,11 @@ export class WebAudioEngine implements AudioEngine {
     const base =
       typeof ctx.baseLatency === "number" && Number.isFinite(ctx.baseLatency) ? ctx.baseLatency : 0;
     return Math.max(0, Math.min(0.4, out + base));
+  }
+
+  /** Safari before 18.4 has no outputLatency, which hides Bluetooth delay. */
+  get reportsOutputLatency(): boolean {
+    return typeof this.audioCtx?.outputLatency === "number";
   }
 
   ensureContext(): AudioContext | null {
@@ -1020,8 +1030,8 @@ export class WebAudioEngine implements AudioEngine {
   }
 
   async preloadTimbre(timbre: TimbreId): Promise<void> {
-    await this.sampleBank.preload(timbre, this.audioCtx);
-    if (this.audioCtx && !this.sampleBank.hasDecodedSamples(timbre)) {
+    await this.sampleBank.preload(timbre, this.audioCtx, this.sampleNeeds());
+    if (this.audioCtx) {
       await this.sampleBank.decodeCachedBytes(timbre, this.audioCtx);
     }
     const ready = this.sampleBank.hasDecodedSamples(timbre);
@@ -1033,10 +1043,21 @@ export class WebAudioEngine implements AudioEngine {
     });
   }
 
+  /** Every pitch in the score, at the hammer weight its part is mixed at. */
+  private sampleNeeds(): SampleNeed[] {
+    const needs = new Map<string, SampleNeed>();
+    for (const part of PART_NAMES) {
+      const soft = computePartGain(part, this.config) < SOFT_GAIN;
+      for (const { note } of this.prepared?.parts[part] ?? []) {
+        needs.set(`${note.midi}${soft}`, { midi: note.midi, soft });
+      }
+    }
+    return [...needs.values()];
+  }
+
   updateConfig(patch: Partial<AudioEngineConfig>): void {
     const prevTempo = this.config.tempoScale;
     const prevTimbre = this.config.timbre;
-    const prevBaseUrl = this.config.sampleBaseUrl;
     const prevLoopSong = Boolean(this.config.loopSong);
 
     // Re-anchor active clock BEFORE changing tempo or loop so current beat never jumps.
@@ -1064,24 +1085,12 @@ export class WebAudioEngine implements AudioEngine {
           ? { ...patch.loop }
           : null;
     }
-    if (patch.sampleBaseUrl !== undefined && patch.sampleBaseUrl !== prevBaseUrl) {
-      this.config.sampleBaseUrl = patch.sampleBaseUrl;
-      if (this.useSharedSingletons) {
-        this.sampleBank = getSharedSampleBank(patch.sampleBaseUrl);
-      } else {
-        this.sampleBank.setSampleBaseUrl(patch.sampleBaseUrl);
-      }
-      const ready = this.sampleBank.hasDecodedSamples(this.config.timbre);
-      this.samplesLoaded = ready;
-      this.samplesUsingSynthFallback = !ready;
-    }
-
     this.applyPartGainsSmoothly();
 
-    if (this.config.timbre !== prevTimbre || this.config.sampleBaseUrl !== prevBaseUrl) {
+    if (this.config.timbre !== prevTimbre) {
       if (this.audioCtx && this.reverbSendGain) {
         this.reverbSendGain.gain.setTargetAtTime(
-          this.config.timbre === "piano" ? 0.16 : 0.24,
+          REVERB_SEND[this.config.timbre],
           this.audioCtx.currentTime,
           0.03,
         );
@@ -1089,6 +1098,13 @@ export class WebAudioEngine implements AudioEngine {
       const ready = this.sampleBank.hasDecodedSamples(this.config.timbre);
       this.samplesLoaded = ready;
       this.samplesUsingSynthFallback = !ready;
+    }
+    if (
+      this.config.timbre !== prevTimbre ||
+      patch.myPart !== undefined ||
+      patch.scaffoldMode !== undefined ||
+      patch.audibleParts !== undefined
+    ) {
       void this.preloadTimbre(this.config.timbre).catch(() => {});
     }
 
@@ -1394,7 +1410,7 @@ export class WebAudioEngine implements AudioEngine {
   }
 
   /**
-   * Plays a soft, warm choral plagal "Amen" cadence (IV -> I, ~1.2s) on the Salamander piano
+   * Plays a soft, warm choral plagal "Amen" cadence (IV -> I, ~1.2s) on the current instrument
    * routed through the sanctuary reverb send. Strictly call after playback stops and mic is off.
    * Safe no-op if the AudioContext is not initialized/unlocked or muted; never throws.
    */
@@ -1445,7 +1461,8 @@ export class WebAudioEngine implements AudioEngine {
           context: ctx,
           destination: dest,
           bank: this.sampleBank,
-          timbre: "piano",
+          timbre: this.config.timbre,
+          soft: true,
           midi,
           startTimeSec: t0 + offset,
           durationSec: 0.48 - offset,
@@ -1462,7 +1479,8 @@ export class WebAudioEngine implements AudioEngine {
           context: ctx,
           destination: dest,
           bank: this.sampleBank,
-          timbre: "piano",
+          timbre: this.config.timbre,
+          soft: true,
           midi,
           startTimeSec: t1 + offset,
           durationSec: 0.72 - offset,
@@ -1473,11 +1491,6 @@ export class WebAudioEngine implements AudioEngine {
     } catch {
       // Safe no-op: victory cadence must never disrupt recap flow.
     }
-  }
-
-  /** Computes the exact score beat at an arbitrary AudioContext timestamp (for latency compensation). */
-  beatAtContextTime(contextTimeSec: number): number {
-    return this.getPlaybackSnapshot(undefined, contextTimeSec).beat;
   }
 
   /** Uncompensated transport anchor. Older observations belong to the previous seek/tempo. */
@@ -1723,11 +1736,12 @@ export class WebAudioEngine implements AudioEngine {
       let busInput: AudioNode = master;
       if (typeof ctx.createDynamicsCompressor === "function") {
         const comp = ctx.createDynamicsCompressor();
-        comp.threshold.setValueAtTime(-9, ctx.currentTime);
-        comp.knee.setValueAtTime(18, ctx.currentTime);
-        comp.ratio.setValueAtTime(3, ctx.currentTime);
-        comp.attack.setValueAtTime(0.004, ctx.currentTime);
-        comp.release.setValueAtTime(0.14, ctx.currentTime);
+        // Catches rare peaks only. Its built-in makeup gain (about 2 dB) is part of the level.
+        comp.threshold.setValueAtTime(-4, ctx.currentTime);
+        comp.knee.setValueAtTime(3, ctx.currentTime);
+        comp.ratio.setValueAtTime(12, ctx.currentTime);
+        comp.attack.setValueAtTime(0.002, ctx.currentTime);
+        comp.release.setValueAtTime(0.12, ctx.currentTime);
         comp.connect(master);
         busInput = comp;
       }
@@ -1737,10 +1751,7 @@ export class WebAudioEngine implements AudioEngine {
         const impulse = buildSanctuaryImpulse(ctx);
         if (impulse) {
           reverbSend = ctx.createGain();
-          reverbSend.gain.setValueAtTime(
-            this.config.timbre === "piano" ? 0.16 : 0.24,
-            ctx.currentTime,
-          );
+          reverbSend.gain.setValueAtTime(REVERB_SEND[this.config.timbre], ctx.currentTime);
           const hpf = ctx.createBiquadFilter();
           hpf.type = "highpass";
           hpf.frequency.setValueAtTime(180, ctx.currentTime);
@@ -1755,7 +1766,7 @@ export class WebAudioEngine implements AudioEngine {
       const partGains = {} as Record<PartName, GainNode>;
       for (const part of PART_NAMES) {
         const node = ctx.createGain();
-        node.gain.setValueAtTime(computePartGain(part, this.config), ctx.currentTime);
+        node.gain.setValueAtTime(VOICE_GAIN * computePartGain(part, this.config), ctx.currentTime);
         node.connect(busInput);
         if (reverbSend) {
           node.connect(reverbSend);
@@ -1786,16 +1797,14 @@ export class WebAudioEngine implements AudioEngine {
   }
 
   private async decodeCachedTimbreIfNeeded(timbre: TimbreId, ctx: AudioContext): Promise<void> {
-    if (this.sampleBank.hasDecodedSamples(timbre)) {
-      if (!this.samplesLoaded) {
-        this.samplesLoaded = true;
-        this.samplesUsingSynthFallback = false;
-        this.emitState({ samplesLoaded: true, samplesUsingSynthFallback: false });
-      }
-      return;
+    if (!this.sampleBank.hasDecodedSamples(timbre)) {
+      await Promise.race([
+        this.sampleBank.settled,
+        new Promise((resolve) => setTimeout(resolve, SAMPLE_WAIT_MS)),
+      ]);
     }
-    const decoded = await this.sampleBank.decodeCachedBytes(timbre, ctx);
-    if (decoded) {
+    const ready = await this.sampleBank.decodeCachedBytes(timbre, ctx);
+    if (ready && !this.samplesLoaded) {
       this.samplesLoaded = true;
       this.samplesUsingSynthFallback = false;
       this.emitState({ samplesLoaded: true, samplesUsingSynthFallback: false });
@@ -1807,7 +1816,7 @@ export class WebAudioEngine implements AudioEngine {
     const now = this.audioCtx.currentTime;
     for (const part of PART_NAMES) {
       const node = this.partGains[part];
-      const target = computePartGain(part, this.config);
+      const target = VOICE_GAIN * computePartGain(part, this.config);
       node.gain.setTargetAtTime(target, now, 0.015);
     }
   }
@@ -1849,6 +1858,7 @@ export class WebAudioEngine implements AudioEngine {
           destination: cueDest,
           bank: this.sampleBank,
           timbre: this.config.timbre,
+          soft: true,
           midi: tonicMidi,
           startTimeSec: whenSec,
           durationSec: Math.min(1.4, secPerBeat * 1.8),
@@ -1861,6 +1871,7 @@ export class WebAudioEngine implements AudioEngine {
             destination: cueDest,
             bank: this.sampleBank,
             timbre: this.config.timbre,
+            soft: true,
             midi: startMidi,
             startTimeSec: whenSec,
             durationSec: Math.min(1.4, secPerBeat * 1.8),
@@ -1972,6 +1983,7 @@ export class WebAudioEngine implements AudioEngine {
           bank: this.sampleBank,
           timbre: this.config.timbre,
           midi: slice.midi,
+          soft: computePartGain(slice.part, this.config) < SOFT_GAIN,
           startTimeSec: Math.max(now, startSec),
           durationSec,
           gain: 1.0,
@@ -2028,8 +2040,8 @@ export class WebAudioEngine implements AudioEngine {
   }
 
   private finishPlayback(): void {
+    // The last chord's releases are still ringing and stop by themselves.
     this.stopScheduler();
-    this.stopActiveVoices();
     this.status = "stopped";
     this.pausedBeat = 0;
     this.pausedVerseNumber = this.prepared?.segments[0]?.verseNumber ?? 1;

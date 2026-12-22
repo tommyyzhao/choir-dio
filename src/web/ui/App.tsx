@@ -12,7 +12,7 @@ import {
   getActiveDesignStyle,
   subscribeDesignStyle,
 } from "../theme/styles.js";
-import { AcousticAura, createInitialAuraReactiveState } from "./AcousticAura.js";
+import { AcousticAura } from "./AcousticAura.js";
 import { HomeView } from "./HomeView.js";
 import { StageView } from "./StageView.js";
 
@@ -96,7 +96,6 @@ export function App() {
   const [archiveSongs, setArchiveSongs] = useState<SongSummary[]>([]);
   const [homeLoading, setHomeLoading] = useState(true);
   const [homeError, setHomeError] = useState<string | null>(null);
-  const auraReactiveRef = useRef(createInitialAuraReactiveState());
   const hasLoadedHomeRef = useRef(false);
   const hasOptimisticPulseRef = useRef(false);
 
@@ -154,14 +153,6 @@ export function App() {
     return () => window.removeEventListener("popstate", onPopState);
   }, []);
 
-  useEffect(() => {
-    if (route.kind === "home") {
-      auraReactiveRef.current.energy = 0.14;
-      auraReactiveRef.current.resonance = 0;
-      auraReactiveRef.current.touchPulse = 0;
-    }
-  }, [route.kind]);
-
   const navigateHome = useCallback(() => {
     if (window.location.pathname !== "/") {
       window.history.pushState(null, "", "/");
@@ -195,11 +186,7 @@ export function App() {
 
   return (
     <>
-      <AcousticAura
-        style={designStyle}
-        activePart={snapshot.preferredPart}
-        reactiveRef={auraReactiveRef}
-      />
+      <AcousticAura style={designStyle} activePart={snapshot.preferredPart} />
 
       {route.kind === "stage" ? (
         <div key={routeKey} class="view-stage-transition">
@@ -210,7 +197,6 @@ export function App() {
             designStyle={designStyle}
             serviceSet={serviceSet}
             allSongs={archiveSongs}
-            auraReactiveRef={auraReactiveRef}
             onBack={navigateHome}
             onSwitchSong={(nextSlug) => navigateSong(nextSlug)}
             onRunCompleted={handleRunCompleted}

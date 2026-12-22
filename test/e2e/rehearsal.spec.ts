@@ -317,13 +317,13 @@ test.describe("choir-dio E2E rehearsal smoke", () => {
     await page.setViewportSize({ width: 390, height: 844 });
 
     // 3. Verify tightened Stage chrome: no Voices popup, no My Part Only/All Four Parts sheet toggle,
-    // no top verse buttons, visible top-right BPM + Light/Dark nav toggle + custom Song Tile Picker
+    // no top verse buttons, tempo shown only when changed, theme and source links on Home only
     await expect(page.getByTestId("voices-popover-btn")).toHaveCount(0);
     await expect(page.getByTestId("sheet-layout-part")).toHaveCount(0);
     await expect(page.getByTestId("sheet-layout-grand")).toHaveCount(0);
     await expect(page.getByTestId("verse-btn-1")).toHaveCount(0);
-    await expect(page.getByTestId("theme-tone-toggle")).toBeVisible();
-    await expect(page.getByTestId("bpm-display")).toContainText("BPM");
+    await expect(page.getByTestId("theme-tone-toggle")).toHaveCount(0);
+    await expect(page.getByTestId("bpm-display")).toHaveCount(0);
     // Must never auto-request microphone on Stage mount when permission is "prompt" (Safari refresh behavior).
     const micCallsOnMount = await page.evaluate(
       () => (window as unknown as { __getUserMediaCalls?: number }).__getUserMediaCalls ?? 0,
@@ -339,8 +339,12 @@ test.describe("choir-dio E2E rehearsal smoke", () => {
         ),
       )
       .toBeGreaterThanOrEqual(1);
+    await expect(page.getByTestId("play-pause-btn")).toHaveAccessibleName("Pause");
+    // Singing leaves the score, loop, mic, mix and Pause; everything else steps back.
+    await expect(page.getByTestId("back-home-btn")).toBeHidden();
+    await expect(page.getByTestId("settings-trigger")).toBeDisabled();
+    await expect(page.getByTestId("starting-pitch-btn")).toHaveCount(0);
     await page.getByTestId("play-pause-btn").click();
-    await expect(page.getByTestId("view-mode-split")).toHaveAttribute("aria-pressed", "true");
     await expect(page.getByTestId("sheet-music-stage")).toBeVisible();
     await expect(
       page.locator('[data-testid="sheet-music-stage"] svg.sheet-stage-svg'),
@@ -374,8 +378,10 @@ test.describe("choir-dio E2E rehearsal smoke", () => {
       .click();
     await expect(page).toHaveURL(/\/song\/o-come-o-come-emmanuel/);
 
-    // Compact expandable view mode button group; full Sheet Music stacks all verses like a hymnal
+    // View lives in Settings; full Sheet Music stacks all verses like a hymnal
+    await page.getByTestId("settings-trigger").click();
     await page.getByTestId("view-mode-sheet").click();
+    await page.keyboard.press("Escape");
     await expect(page.getByTestId("sheet-music-stage")).toBeVisible();
     await expect(page.getByTestId("pitch-roll-canvas")).toBeHidden();
     const v1FullCount = await page
@@ -386,17 +392,22 @@ test.describe("choir-dio E2E rehearsal smoke", () => {
       .count();
     expect(v1FullCount).toBeGreaterThan(0);
     expect(v2FullCount).toBeGreaterThan(0);
+    await page.getByTestId("settings-trigger").click();
     await page.getByTestId("view-mode-pitch").click();
+    await page.keyboard.press("Escape");
     await expect(page.getByTestId("pitch-roll-canvas")).toBeVisible();
     await expect(page.getByTestId("sheet-music-stage")).toHaveCount(0);
+    await page.getByTestId("settings-trigger").click();
     await page.getByTestId("view-mode-split").click();
+    await page.keyboard.press("Escape");
     await expect(page.getByTestId("sheet-music-stage")).toBeVisible();
     await expect(page.getByTestId("pitch-roll-canvas")).toBeVisible();
 
-    // 4. Unified Audio Mix segmented group
+    // 4. Who you hear
     for (const mode of ["solo", "lead", "blend", "off", "lead"] as const) {
+      await page.getByTestId("mix-trigger").click();
       await page.getByTestId(`scaffold-${mode}`).click();
-      await expect(page.getByTestId(`scaffold-${mode}`)).toHaveAttribute("aria-pressed", "true");
+      await expect(page.getByTestId(`scaffold-${mode}`)).toHaveCount(0);
       const s = await readStageHookState(page);
       expect(s?.scaffoldMode).toBe(mode);
     }
@@ -456,16 +467,12 @@ test.describe("choir-dio E2E rehearsal smoke", () => {
     await expect(popover.getByTestId("verse-btn-2")).toHaveAttribute("aria-pressed", "true");
     await expect(popover.getByRole("button", { name: "Refrain" })).toBeVisible();
 
-    await popover.getByRole("button", { name: "Church Organ" }).click();
-    await popover
-      .getByRole("group", { name: "Count-in" })
-      .getByRole("button", { name: "Off" })
-      .click();
-    await popover.getByTestId("loop-song-on").click();
-    await expect(popover.getByTestId("loop-song-on")).toHaveAttribute("aria-pressed", "true");
-    await popover.getByTestId("loop-song-off").click();
-    await expect(popover.getByTestId("loop-song-off")).toHaveAttribute("aria-pressed", "true");
-    await popover.getByRole("button", { name: "All Four Parts" }).click();
+    await popover.getByRole("button", { name: "Church organ" }).click();
+    await popover.getByRole("switch", { name: "Count-in" }).uncheck();
+    await popover.getByRole("switch", { name: "Repeat song" }).check();
+    expect((await readStageHookState(page))?.loopSong).toBe(true);
+    await popover.getByRole("switch", { name: "Repeat song" }).uncheck();
+    await popover.getByRole("switch", { name: "Show all voices" }).check();
     await popover.getByRole("button", { name: "Close settings" }).click();
     await expect(popover).toHaveCount(0);
 
@@ -484,12 +491,6 @@ test.describe("choir-dio E2E rehearsal smoke", () => {
     expect(hookState?.countInEnabled).toBe(false);
     expect(hookState?.zoomMode).toBe("full-satb");
 
-    // Stage nav bar Light/Dark toggle works cleanly
-    await page.getByTestId("theme-tone-toggle").click();
-    const stageDarkTone = await page.evaluate(() => document.documentElement.dataset.tone);
-    expect(stageDarkTone).toBe("dark");
-    await page.getByTestId("theme-tone-toggle").click();
-
     // Dock Loop button toggles Current Phrase Loop directly for drilling
     const loopBtn = page.getByTestId("phrase-loop-btn");
     await expect(loopBtn).toHaveAttribute("aria-pressed", "false");
@@ -506,7 +507,7 @@ test.describe("choir-dio E2E rehearsal smoke", () => {
     await page.getByTestId("starting-pitch-btn").click();
     const playPauseBtn = page.getByTestId("play-pause-btn");
     await playPauseBtn.click();
-    await expect(playPauseBtn).toContainText("Pause");
+    await expect(playPauseBtn).toHaveAccessibleName("Pause");
     await expect
       .poll(async () => {
         const s = await readStageHookState(page);
@@ -515,7 +516,7 @@ test.describe("choir-dio E2E rehearsal smoke", () => {
       .toBeGreaterThan(0);
 
     await page.keyboard.press("Space");
-    await expect(playPauseBtn).toContainText("Play");
+    await expect(playPauseBtn).toHaveAccessibleName("Play");
     hookState = await readStageHookState(page);
     expect(hookState?.status).toBe("paused");
 

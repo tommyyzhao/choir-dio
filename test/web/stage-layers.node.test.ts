@@ -40,7 +40,7 @@ function mock() {
   const canvas: StripElementLike = {
     width: 0,
     height: 0,
-    style: { transform: "", width: "", visibility: "" },
+    style: { transform: "", width: "" },
     getContext: () => ctx,
     animate: (kf, opts) => {
       const a = {
@@ -75,18 +75,17 @@ const state = (over: Partial<PitchRollRenderState> = {}): PitchRollRenderState =
   loop: null,
   countInBeatsRemaining: 0,
   isPlaying: true,
-  micActive: true,
   nowTimeSec: 10,
   ...over,
 });
 
-describe("PitchRollRenderer layered stage (strip + ink/labels + overlay)", () => {
+describe("PitchRollRenderer layered stage (score strip + live voice + labels)", () => {
   it("redraws the strip only on content changes and scrolls it on the compositor", () => {
-    const ink = mock(); // main canvas = ink + fixed labels
+    const labels = mock(); // main canvas = fixed labels
     const strip = mock();
-    const over = mock(); // Now line + orb
-    const r = new PitchRollRenderer(ink.canvas);
-    r.setOverlay(over.canvas);
+    const live = mock(); // sung ink + Now line
+    const r = new PitchRollRenderer(labels.canvas);
+    r.setOverlay(live.canvas);
     r.setStrip(strip.canvas);
     r.resize(390, 500, 3);
     expect(strip.canvas.style.width).toBe("520px"); // 390 + 130 px scroll room
@@ -107,14 +106,13 @@ describe("PitchRollRenderer layered stage (strip + ink/labels + overlay)", () =>
     expect(strip.c.passes).toBeLessThan(20);
     // Note changes repaint in place; the scroll restarts only when its room runs out (~1.6 s here).
     expect(strip.anims.length).toBeLessThanOrEqual(3);
-    // Silent mic: ink/labels layer and Now line + meter drawn once, untouched after.
-    expect(ink.c.passes).toBe(1);
-    expect(over.c.passes).toBe(1);
-    expect(ink.canvas.style.visibility).toBe("");
+    // Silent mic: labels and live layer drawn once, untouched after.
+    expect(labels.c.passes).toBe(1);
+    expect(live.c.passes).toBe(1);
     // The scroll runs as a linear compositor animation at the audio tempo.
-    const live = strip.anims.filter((a) => !a.cancelled);
-    expect(live.length).toBe(1);
-    const a = live[0];
+    const running = strip.anims.filter((a) => !a.cancelled);
+    expect(running.length).toBe(1);
+    const a = running[0];
     if (!a) throw new Error("no strip animation");
     const px = (s: string) => Number(/translate3d\((-?[\d.]+)px/.exec(s)?.[1]);
     const pxPerSec = ((px(a.from) - px(a.to)) / a.duration) * 1000;
@@ -122,18 +120,16 @@ describe("PitchRollRenderer layered stage (strip + ink/labels + overlay)", () =>
     expect(strip.canvas.style.transform).toBe(a.from);
     expect(pxPerSec).toBeCloseTo(bps * computePixelsPerBeat(390), 0);
 
-    // Pause: animation cancelled, strip re-anchored at the beat with the labels baked in, and the
-    // inkless main layer hidden (one compositor layer fewer per frame).
+    // Pause: animation cancelled, strip re-anchored at the beat.
     const stripPlaying = strip.c.passes;
     r.render(state({ currentBeat: beat, nowTimeSec: t, isPlaying: false }));
     expect(strip.anims.every((x) => x.cancelled)).toBe(true);
     expect(strip.c.passes).toBe(stripPlaying + 1);
     expect(strip.canvas.style.transform).toBe("translate3d(0px,0,0)");
-    expect(ink.canvas.style.visibility).toBe("hidden");
 
-    // Voiced frames while playing redraw only the ink layer; the strip is left alone.
+    // Voiced frames while playing redraw only the live layer; score and labels are left alone.
     const stripBefore = strip.c.passes;
-    const inkBefore = ink.c.passes;
+    const labelsBefore = labels.c.passes;
     const frame: PitchFrame = {
       timestampSec: t,
       beat,
@@ -154,11 +150,10 @@ describe("PitchRollRenderer layered stage (strip + ink/labels + overlay)", () =>
     r.pushPitchFrame({ ...frame, isBleedUncertain: true, zone: "uncertain" }, true, t);
     r.render(state({ currentBeat: beat, nowTimeSec: t, isPlaying: false }));
     expect(marker.hidden).toBe(true);
-    const beforeVoiced = ink.c.passes;
+    const beforeVoiced = live.c.passes;
     r.pushPitchFrame(frame, true, t);
     r.render(state({ currentBeat: beat, nowTimeSec: t, isPlaying: false }));
-    expect(beforeVoiced).toBeGreaterThanOrEqual(inkBefore);
-    expect(ink.c.passes).toBe(beforeVoiced + 1);
+    expect(live.c.passes).toBe(beforeVoiced + 1);
     expect(marker.hidden).toBe(false);
     expect(marker.style.transform).toContain("translate3d");
     r.render(state({ currentBeat: beat, nowTimeSec: t + 0.7, isPlaying: false }));
@@ -168,7 +163,7 @@ describe("PitchRollRenderer layered stage (strip + ink/labels + overlay)", () =>
     expect(marker.hidden).toBe(false);
     r.resetMarker();
     expect(marker.hidden).toBe(true);
-    expect(ink.canvas.style.visibility).toBe("");
+    expect(labels.c.passes).toBe(labelsBefore);
     expect(strip.c.passes).toBe(stripBefore);
   });
 });

@@ -33,7 +33,8 @@ const BUDGETS = {
   clientJsTotalGzipBytes: 89 * KIB,
   clientCssTotalGzipBytes: 20 * KIB,
   pitchKernelGzipBytes: 6 * KIB,
-  samplesRawTotalBytes: 1536 * KIB,
+  // Whole library; a song downloads only the notes it uses.
+  samplesRawTotalBytes: 6 * MIB,
   workerGzipTotalBytes: Math.round(8.5 * MIB),
 } as const;
 

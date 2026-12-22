@@ -57,7 +57,6 @@ function state(over: Partial<PitchRollRenderState> = {}): PitchRollRenderState {
     loop: null,
     countInBeatsRemaining: 0,
     isPlaying: false,
-    micActive: true,
     nowTimeSec: 10,
     ...over,
   };
@@ -82,14 +81,16 @@ function frame(over: Partial<PitchFrame> = {}): PitchFrame {
 }
 
 describe("PitchRollRenderer render-on-demand", () => {
-  it("skips identical paused frames, repaints only the Now-line overlay for a live voice", () => {
+  it("skips identical paused frames, moves only the marker for a voice heard while paused", () => {
     const base = mockCanvas();
+    const labels = mockCanvas();
     const over = mockCanvas();
-    const r = new PitchRollRenderer(base.canvas);
+    const r = new PitchRollRenderer(labels.canvas);
     r.setOverlay(over.canvas);
+    r.setStrip({ ...base.canvas, style: { transform: "", width: "" } });
     r.resize(390, 500, 3);
-    expect(base.canvas.width).toBe(780); // DPR capped at 2
-    expect(over.canvas.width).toBe(160);
+    expect(labels.canvas.width).toBe(780); // DPR capped at 2
+    expect(over.canvas.width).toBe(496); // Now line + scroll room + 8 px, at DPR 2
     r.setScore(score);
 
     r.render(state());
@@ -107,20 +108,13 @@ describe("PitchRollRenderer render-on-demand", () => {
     );
     expect(r.wantsFrame()).toBe(false);
 
-    // Voiced frame while paused: overlay only, keeps animating until the orb fades (~0.55s).
+    // Voiced frame while paused: the marker moves, no canvas repaints, frames stop once it fades.
     const overBefore = over.c.passes;
     r.pushPitchFrame(frame(), false, 10.05);
     expect(r.wantsFrame()).toBe(true);
-    r.render(state({ nowTimeSec: 10.05 }));
-    expect(base.c.passes).toBe(1);
-    expect(over.c.passes).toBe(overBefore + 1);
-    r.render(state({ nowTimeSec: 10.066 }));
-    expect(over.c.passes).toBe(overBefore + 2);
-    for (let t = 10.08; t < 11.5; t += 0.016) r.render(state({ nowTimeSec: t }));
+    for (let t = 10.05; t < 11.5; t += 0.016) r.render(state({ nowTimeSec: t }));
     expect(r.wantsFrame()).toBe(false);
-    const settled = over.c.passes;
-    r.render(state({ nowTimeSec: 11.6 }));
-    expect(over.c.passes).toBe(settled);
+    expect(over.c.passes).toBe(overBefore);
     expect(base.c.passes).toBe(1);
 
     // Any state change (seek, theme, part...) repaints the stage once.
@@ -129,10 +123,7 @@ describe("PitchRollRenderer render-on-demand", () => {
     r.render(state({ currentBeat: 5, nowTimeSec: 11.72 }));
     expect(base.c.passes).toBe(2);
 
-    // Playback scrolls every frame.
     r.render(state({ currentBeat: 5, isPlaying: true, nowTimeSec: 11.74 }));
-    r.render(state({ currentBeat: 5.02, isPlaying: true, nowTimeSec: 11.76 }));
-    expect(base.c.passes).toBe(4);
     expect(r.wantsFrame()).toBe(true);
   });
 

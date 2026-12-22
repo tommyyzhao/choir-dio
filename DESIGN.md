@@ -38,20 +38,21 @@ Built **natively for mobile portrait** (~390×844 viewport), expanding lookahead
 
 ```
 ┌──────────────────────────────────────┐
-│ ←  [Advent 2: Song 2/6 ▾]  [V1▾] [⚙] │  Compact top bar (dims on play)
+│ ←  Song title ▾           [voice V1 ⚙]│  Back, song picker, one Settings chip
 ├──────────────────────────────────────┤
-│        ·  │                          │
-│     ~~~~  │  ════════   ═════        │  Horizontal pitch-roll (~68% height)
-│   ──[My]──│─▶   ─── (faded S/A/B)    │  • Fixed "Now" line at ~28% from left
-│           │                          │  • Auto-zoomed to My Part (~16 semitones)
-│  [syl-la-ble synced lyrics rail]     │  • Gentle gradient vocal trace behind Now
+│  Sheet music                         │
 ├──────────────────────────────────────┤
-│  [♩ Pitch]  [↺ Phrase] [▶ PLAY] [🎙]  │  Bottom thumb-zone dock
-│  My Part:  (S)  (A)  [T]  (B)        │
-│  Guide:   Solo · [Lead] · Blend · Off│  Scaffolding progression (reversible)
-│  Voices:  [S]   [A]   [T]   [B]      │  Isolate any voice combo / conflict pair
+│     ~~~~●  ════════   ═════          │  Pitch roll, "Now" line at 28%
+│  syl- la- ble                        │  Lyrics
+├──────────────────────────────────────┤
+│  [Loop] [Mic] [Who you hear] [Pitch] [▶]│  One row
 └──────────────────────────────────────┘
 ```
+
+While singing, only the score, Loop, Mic, Who you hear and Pause remain usable. Everything else
+comes back on pause. Restart appears only when paused mid-song. View, tempo, verse, section,
+instrument, count-in and microphone live in Settings. The tempo shows on the chip only when changed.
+The theme switch and GitHub link are on Home only.
 
 #### Pitch-Roll Geometry & Visual Craft
 - **Orientation:** **Horizontal scrolling pitch-roll** in both portrait and landscape (pitch = vertical axis, higher = up; time scrolls right → left). Keeps "higher pitch = higher on screen" intuitive and lets syllable-synced lyrics read naturally left-to-right.
@@ -69,8 +70,7 @@ Built **natively for mobile portrait** (~390×844 viewport), expanding lookahead
   - Drag horizontally directly on the pitch-roll to scrub, with magnetic snap to phrase/measure boundaries.
   - **`♩ Pitch` button:** Plays a brief resonant chime of your part’s opening note.
   - **`↺ Phrase` & A–B Loop:** One-tap jump back to current phrase start (or toggle phrase/A–B loop); loop seams always respect **pickup beats (anacruses)**.
-  - **Settings popover (`⚙`):** `Timbre` (**Piano** default / **Warm Pad** sustained), `Tempo` (`75% / 85% / 100%`), `Count-in` (`2-beat breath` on/off), `Zoom` (`My Part` / `Full SATB`).
-  - **Part Scaffolding:** `My Part` (`S/A/T/B`) + 1-row prominence ladder (`Solo` → `Lead` [my part louder/clearer, others softer] → `Blend` [equal] → `Off` [acapella test]) + individual `S/A/T/B` toggles to isolate conflict pairs (e.g., Tenor + Alto). *Designed so collapsing to a flat 4-way toggle is a 1-component swap if users prefer.*
+  - **Who you hear:** `Only me`, `Mostly me` (default), `Everyone`, `Others`.
 
 ### 2.3 End-of-Run Recap (Rocksmith / Yousician Style)
 Shown as a lightweight bottom sheet when a song finishes:
@@ -86,7 +86,8 @@ Shown as a lightweight bottom sheet when a song finishes:
 
 ### 3.1 Master Clock & Sampled Synthesis
 - **Single source of time:** `AudioContext.currentTime` drives both Web Audio note scheduling (100 ms lookahead queue) and `requestAnimationFrame` Canvas rendering (60/120 fps), eliminating audio/visual drift.
-- **Sampled Timbres (not toy oscillators):** Compact multi-sampled **Acoustic Grand Piano** (default) and **Warm Organ/Vocal Pad** (sustained option so singers hear harmonic beating on held notes), ~1.5–2.5 MB total in Opus/M4A hosted on Cloudflare R2 and cached permanently by the Service Worker.
+- **Recorded instruments:** `scripts/build-samples.py` builds both from lossless public recordings, retuned to A440 and level-matched (−21 LUFS per note set). The grand piano is a Yamaha C5 (Salamander Grand V3) with two hammer strengths every three semitones and the recorded string resonance on release. The organ is Bureå Church, Sweden: five ranks recorded on every semitone in stereo, looped without an audible seam, with the church's own release tail. A song downloads only the notes it uses (about 2.5–2.9 MB piano, 0.9 MB organ), cached permanently by the Service Worker.
+- **Rendering:** the score and the sung ink are drawn once and scrolled by the compositor. The main thread updates the voice about 30 times a second.
 - **Pickup-Aware Count-In:** Subtle wooden click + tonic/starting-note chord cue timed cleanly before beat 1 (or the pickup beat), scaled identically with tempo.
 
 ### 3.2 Vocal Pitch Detection (Octave-Equivalent & Psychoacoustic)

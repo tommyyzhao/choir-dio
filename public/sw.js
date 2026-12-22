@@ -1,7 +1,7 @@
 const BUILD_VERSION = "__CHOIR_DIO_SW_VERSION__";
 const SHELL_CACHE_PREFIX = "choir-dio-shell-";
 const SHELL_CACHE = `${SHELL_CACHE_PREFIX}${BUILD_VERSION}`;
-const SAMPLES_CACHE = "choir-dio-samples-v1";
+const SAMPLES_CACHE = "choir-dio-samples-v2";
 const SONGS_CACHE = "choir-dio-songs-v1";
 
 const SHELL_URLS = ["/", "/manifest.webmanifest"];
