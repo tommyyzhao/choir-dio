@@ -86,7 +86,6 @@ export class WorkletPitchTracker implements PitchTracker {
   private readonly recordedSamples: PitchSample[] = [];
 
   private _isActive = false;
-  private _usingLoopbackAec = false;
   private currentBeat = 0;
   private isPlaying = true;
   private currentRef: AccompanimentReference = {
@@ -126,7 +125,6 @@ export class WorkletPitchTracker implements PitchTracker {
   private latestRms = 0;
   private latestHz: number | null = null;
   private silentNotified = false;
-  private lastLoopbackStream: MediaStream | null = null;
   private startGen = 0;
 
   constructor(config?: PitchTrackerConfig, deps?: WorkletPitchTrackerDeps) {
@@ -145,10 +143,6 @@ export class WorkletPitchTracker implements PitchTracker {
 
   get usesDedicatedContext(): boolean {
     return this.ownsAudioContext;
-  }
-
-  get usingLoopbackAec(): boolean {
-    return this._usingLoopbackAec;
   }
 
   get bleedHintRecommended(): boolean {
@@ -206,11 +200,7 @@ export class WorkletPitchTracker implements PitchTracker {
     return this.audioContext.state === "running";
   }
 
-  async start(
-    audioContext: AudioContext,
-    loopbackStream?: MediaStream | null,
-    options?: PitchTrackerStartOptions,
-  ): Promise<void> {
+  async start(audioContext: AudioContext, options?: PitchTrackerStartOptions): Promise<void> {
     const requestedDeviceId =
       options?.deviceId !== undefined ? options.deviceId : this.selectedDeviceId;
     const deviceChanged = requestedDeviceId !== this.selectedDeviceId;
@@ -226,9 +216,6 @@ export class WorkletPitchTracker implements PitchTracker {
           await targetCtx.resume();
         }
       }
-      this._usingLoopbackAec = Boolean(
-        loopbackStream && (loopbackStream.getAudioTracks?.().length ?? 0) > 0,
-      );
       return;
     }
 
@@ -238,7 +225,6 @@ export class WorkletPitchTracker implements PitchTracker {
 
     const myGen = ++this.startGen;
     this.selectedDeviceId = requestedDeviceId ?? null;
-    this.lastLoopbackStream = loopbackStream ?? null;
     if (!options?.retry) {
       this.triedRawFallback = false;
     }
@@ -480,9 +466,6 @@ export class WorkletPitchTracker implements PitchTracker {
       this.latestHz = null;
       this.usingAnalyserFallback = false;
       this._isActive = true;
-      this._usingLoopbackAec = Boolean(
-        loopbackStream && (loopbackStream.getAudioTracks?.().length ?? 0) > 0,
-      );
       this.emitSilentInput(false);
 
       if (!workletNode && analyserNode) {
@@ -583,7 +566,7 @@ export class WorkletPitchTracker implements PitchTracker {
         this.triedRawFallback = true;
         this.stopCaptureWatchdog();
         // Retry once with a fresh (still raw) stream.
-        void this.start(primaryCtx, this.lastLoopbackStream, {
+        void this.start(primaryCtx, {
           allowSuspended: true,
           deviceId: this.selectedDeviceId,
           retry: true,
@@ -609,7 +592,6 @@ export class WorkletPitchTracker implements PitchTracker {
   async stop(): Promise<void> {
     this.startGen++;
     this._isActive = false;
-    this._usingLoopbackAec = false;
     this.stopCaptureWatchdog();
     this.stopAnalyserFallback();
     this.emitSilentInput(false);
@@ -732,7 +714,7 @@ export class WorkletPitchTracker implements PitchTracker {
       reading.timestampSec,
       this.currentBeat,
       this.currentRef,
-      this._usingLoopbackAec,
+      true,
     );
 
     if (!valid) return frame;

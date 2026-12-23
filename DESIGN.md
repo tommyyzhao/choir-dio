@@ -87,6 +87,7 @@ Shown as a lightweight bottom sheet when a song finishes:
 ### 3.1 Master Clock & Sampled Synthesis
 - **Single source of time:** `AudioContext.currentTime` drives both Web Audio note scheduling (100 ms lookahead queue) and `requestAnimationFrame` Canvas rendering (60/120 fps), eliminating audio/visual drift.
 - **Recorded instruments:** `scripts/build-samples.py` builds both from lossless public recordings, retuned to A440 and level-matched (−21 LUFS per note set). The grand piano is a Yamaha C5 (Salamander Grand V3) with two hammer strengths every three semitones and the recorded string resonance on release. The organ is Bureå Church, Sweden: five ranks recorded on every semitone in stereo, looped without an audible seam, with the church's own release tail. A song downloads only the notes it uses (about 2.5–2.9 MB piano, 0.9 MB organ), cached permanently by the Service Worker.
+- **Mixer:** one Rust/WASM `AudioWorklet` (`dsp/mixer.rs`) plays everything: voices, stand-in tones, count-in clicks, room and limiter. The browser only decodes AAC. Recordings stay in memory as 4-bit ADPCM, an eighth of their decoded size. The page sends notes about 0.2 s ahead.
 - **Rendering:** the score and the sung ink are drawn once and scrolled by the compositor. The main thread updates the voice about 30 times a second.
 - **Pickup-Aware Count-In:** Subtle wooden click + tonic/starting-note chord cue timed cleanly before beat 1 (or the pickup beat), scaled identically with tempo.
 
@@ -103,8 +104,7 @@ Shown as a lightweight bottom sheet when a song finishes:
 Because built-in speakers sit centimeters from built-in mics—and iOS Safari Web Audio does not consistently pass through OS hardware AEC:
 1. **Mic stays off until tapped** (also avoids iOS Bluetooth HFP/SCO hands-free audio degradation).
 2. Request `getUserMedia({ audio: { echoCancellation: true, noiseSuppression: false, autoGainControl: false } })` (NS/AGC disabled so sustained vowels aren’t suppressed).
-3. When mic is active on speaker setups, route synthesis output through a local **WebRTC loopback `RTCPeerConnection`** where supported so OS hardware AEC receives the accompaniment reference signal.
-4. **Bleed Confidence Gating:** Compare detected pitch/amplitude against active accompaniment frames. When speaker bleed dominates (common if `My Part` is loud on bare speaker), mark frames **uncertain** (neutral break) instead of logging fake 98% hits, and show a single dismissible hint: *"Using speakers? Switch Guide to **Lead** or **Off**, or use headphones for sharper tracking."*
+3. **Bleed Confidence Gating:** Compare detected pitch/amplitude against active accompaniment frames. When speaker bleed dominates (common if `My Part` is loud on bare speaker), mark frames **uncertain** (neutral break) instead of logging fake 98% hits, and show a single dismissible hint: *"Using speakers? Switch Guide to **Lead** or **Off**, or use headphones for sharper tracking."*
 
 ---
 

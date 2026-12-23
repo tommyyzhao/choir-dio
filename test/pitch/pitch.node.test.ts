@@ -349,9 +349,8 @@ describe("YinWorkletProcessor and WorkletPitchTracker", () => {
     const frames = [] as ReturnType<WorkletPitchTracker["ingestWorkletReading"]>[];
     const unsub = tracker.onFrame((frame) => frames.push(frame));
 
-    await tracker.start(fakeAudioContext, fakeStream);
+    await tracker.start(fakeAudioContext);
     expect(tracker.isActive).toBe(true);
-    expect(tracker.usingLoopbackAec).toBe(true);
     expect(getUserMedia).toHaveBeenCalledWith({
       audio: {
         echoCancellation: false,
@@ -360,13 +359,12 @@ describe("YinWorkletProcessor and WorkletPitchTracker", () => {
       },
     });
 
-    // Simulate clean singing in pocket first, then sustained speaker bleed without AEC.
+    // Simulate clean singing in pocket first, then sustained speaker bleed.
     await tracker.stop();
     expect(tracker.isActive).toBe(false);
     expect(trackStop).toHaveBeenCalled();
 
-    await tracker.start(fakeAudioContext, null);
-    expect(tracker.usingLoopbackAec).toBe(false);
+    await tracker.start(fakeAudioContext);
 
     // 1. Clean dominant singing for 300ms (after 100ms onset grace) -> scored in-pocket by BAML.
     for (let i = 0; i < 6; i++) {
@@ -394,7 +392,7 @@ describe("YinWorkletProcessor and WorkletPitchTracker", () => {
         msSinceNoteOnset: 250,
       });
       fakeWorkletPort.onmessage?.({
-        data: { hz: 440, confidence: 0.9, rms: 0.02, timestampSec: t },
+        data: { hz: 440, confidence: 0.9, rms: 0.008, timestampSec: t },
       } as MessageEvent);
     }
 
@@ -501,7 +499,7 @@ describe("YinWorkletProcessor and WorkletPitchTracker", () => {
       resolveWorkletUrl: async () => "https://example.test/yin-worklet.js",
     });
 
-    await tracker.start(fakeCtx, fakeStream, { allowSuspended: true });
+    await tracker.start(fakeCtx, { allowSuspended: true });
     expect(resume).toHaveBeenCalledTimes(1);
     expect(tracker.isActive).toBe(true);
     expect(tracker.isContextRunning).toBe(false);
@@ -516,7 +514,7 @@ describe("YinWorkletProcessor and WorkletPitchTracker", () => {
       createWorkletNode: () => fakeNode,
       resolveWorkletUrl: async () => "https://example.test/yin-worklet.js",
     });
-    await safariTracker.start(safariCtx, fakeStream, { allowSuspended: false });
+    await safariTracker.start(safariCtx, { allowSuspended: false });
     expect(hangingResume).toHaveBeenCalledTimes(1);
     expect(safariTracker.isActive).toBe(true);
     await safariTracker.dispose();

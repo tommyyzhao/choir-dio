@@ -43,28 +43,34 @@ export async function buildClient(rootDir = process.cwd()): Promise<BuildClientR
     cpSync(publicDir, outDir, { recursive: true });
   }
 
-  const kernel = readFileSync(resolve(rootDir, "src/web/pitch/yin.wasm"));
-  const kernelName = `yin-${sha256Hex([kernel]).slice(0, 12)}.wasm`;
-  writeFileSync(join(assetsDir, kernelName), kernel);
+  const wasm = (path: string) => {
+    const bytes = readFileSync(resolve(rootDir, path));
+    const name = `${basename(path, ".wasm")}-${sha256Hex([bytes]).slice(0, 12)}.wasm`;
+    writeFileSync(join(assetsDir, name), bytes);
+    return `/assets/${name}`;
+  };
+  const kernelUrl = wasm("src/web/pitch/yin.wasm");
+  const mixerUrl = wasm("src/web/audio/mixer.wasm");
+  const mixerPlainUrl = wasm("src/web/audio/mixer-plain.wasm");
 
-  // 1. Build AudioWorklet module first so its hashed URL can be statically inlined into the app bundle.
-  const workletRes = await Bun.build({
-    entrypoints: [resolve(rootDir, "src/web/pitch/yin-worklet.ts")],
-    outdir: assetsDir,
-    target: "browser",
-    format: "esm",
-    minify: true,
-    naming: "[name]-[hash].[ext]",
-  });
-  if (!workletRes.success) {
-    const msg = workletRes.logs.map((l) => l.message).join("\n");
-    throw new Error(`Client worklet build failed:\n${msg}`);
-  }
-  const workletOut = workletRes.outputs.find((o) => o.path.endsWith(".js"));
-  if (!workletOut) {
-    throw new Error("Client worklet build emitted no JS output.");
-  }
-  const workletJs = basename(workletOut.path);
+  // 1. Build the AudioWorklet modules first so their hashed URLs can be inlined into the app bundle.
+  const worklet = async (path: string) => {
+    const res = await Bun.build({
+      entrypoints: [resolve(rootDir, path)],
+      outdir: assetsDir,
+      target: "browser",
+      format: "esm",
+      minify: true,
+      naming: "[name]-[hash].[ext]",
+    });
+    const out = res.outputs.find((o) => o.path.endsWith(".js"));
+    if (!res.success || !out) {
+      throw new Error(`Worklet build failed:\n${res.logs.map((l) => l.message).join("\n")}`);
+    }
+    return basename(out.path);
+  };
+  const workletJs = await worklet("src/web/pitch/yin-worklet.ts");
+  const mixerJs = await worklet("src/web/audio/mixer-worklet.ts");
 
   // 2. Build Preact app bundle + minified stylesheet with exact worklet URL inlined.
   const appRes = await Bun.build({
@@ -76,7 +82,10 @@ export async function buildClient(rootDir = process.cwd()): Promise<BuildClientR
     splitting: false,
     naming: "index-[hash].[ext]",
     define: {
-      __CHOIR_DIO_KERNEL_URL__: JSON.stringify(`/assets/${kernelName}`),
+      __CHOIR_DIO_KERNEL_URL__: JSON.stringify(kernelUrl),
+      __CHOIR_DIO_MIXER_URL__: JSON.stringify(mixerUrl),
+      __CHOIR_DIO_MIXER_PLAIN_URL__: JSON.stringify(mixerPlainUrl),
+      __CHOIR_DIO_MIXER_WORKLET_URL__: JSON.stringify(`/assets/${mixerJs}`),
       __CHOIR_DIO_WORKLET_URL__: JSON.stringify(`/assets/${workletJs}`),
       "process.env.NODE_ENV": JSON.stringify("production"),
     },
@@ -130,7 +139,10 @@ export async function buildClient(rootDir = process.cwd()): Promise<BuildClientR
     buildVersion = sha256Hex(hashChunks).slice(0, 12);
     const shellUrls = [
       "/",
-      ...hashedInputs.filter((rel) => rel !== "index.html").map((rel) => `/${rel}`),
+      // Only browsers without SIMD fetch the plain mixer; the worker caches it for them on use.
+      ...hashedInputs
+        .filter((rel) => rel !== "index.html" && `/${rel}` !== mixerPlainUrl)
+        .map((rel) => `/${rel}`),
     ];
     const swSource = readFileSync(swPath, "utf8")
       .replace("__CHOIR_DIO_SW_VERSION__", buildVersion)

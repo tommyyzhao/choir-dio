@@ -32,7 +32,8 @@ const BUDGETS = {
   clientJsMainGzipBytes: 88 * KIB,
   clientJsTotalGzipBytes: 89 * KIB,
   clientCssTotalGzipBytes: 20 * KIB,
-  pitchKernelGzipBytes: 6 * KIB,
+  // Pitch detector 4 KiB, mixer 30 KiB.
+  wasmGzipBytes: 36 * KIB,
   // Whole library; a song downloads only the notes it uses.
   samplesRawTotalBytes: 6 * MIB,
   workerGzipTotalBytes: Math.round(0.2 * MIB),
@@ -136,9 +137,10 @@ export function runBundleBudgetCheck(options: BudgetCheckOptions = {}): boolean 
 
   const wasm = measureFiles(
     clientDir,
-    clientFiles.filter((file) => file.endsWith(".wasm")),
+    // A browser downloads one of the two mixers.
+    clientFiles.filter((file) => file.endsWith(".wasm") && !file.includes("mixer-plain")),
   );
-  const kernelSize = wasm.reduce((sum, file) => sum + file.gzipBytes, 0);
+  const wasmSize = wasm.reduce((sum, file) => sum + file.gzipBytes, 0);
   const jsMeasured = measureFiles(clientDir, jsFiles);
   const cssMeasured = measureFiles(clientDir, cssFiles);
 
@@ -160,10 +162,10 @@ export function runBundleBudgetCheck(options: BudgetCheckOptions = {}): boolean 
 
   const rows: BudgetRow[] = [
     {
-      label: "Pitch WASM gzip",
-      actualBytes: kernelSize,
-      budgetBytes: BUDGETS.pitchKernelGzipBytes,
-      status: kernelSize > 0 && kernelSize <= BUDGETS.pitchKernelGzipBytes ? "PASS" : "FAIL",
+      label: "Client WASM gzip (pitch, mixer)",
+      actualBytes: wasmSize,
+      budgetBytes: BUDGETS.wasmGzipBytes,
+      status: wasmSize > 0 && wasmSize <= BUDGETS.wasmGzipBytes ? "PASS" : "FAIL",
     },
     {
       label: `Client main JS gzip (${mainJs.path})`,

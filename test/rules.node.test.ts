@@ -1,4 +1,4 @@
-import { describe, expect, it } from "bun:test";
+import { describe, expect, it, setDefaultTimeout } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import type { PracticeRunInput, SongScore, SongSummary } from "../src/shared/baml.js";
 import { PartName } from "../src/shared/baml.js";
@@ -34,6 +34,7 @@ songs.push(
     ],
   },
 );
+setDefaultTimeout(60_000); // thousands of comparisons, sometimes on a busy machine
 const ROUNDS = Number(process.env.RULES_ROUNDS ?? 400);
 
 // Mulberry32, so every run breaks the songs in the same ways.

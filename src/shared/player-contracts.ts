@@ -143,13 +143,8 @@ export interface PitchTrackerConfig {
 
 export interface PitchTracker {
   readonly isActive: boolean;
-  readonly usingLoopbackAec: boolean;
   readonly bleedHintRecommended: boolean;
-  start(
-    audioContext: AudioContext,
-    loopbackStream?: MediaStream | null,
-    options?: { allowSuspended?: boolean },
-  ): Promise<void>;
+  start(audioContext: AudioContext, options?: { allowSuspended?: boolean }): Promise<void>;
   stop(): Promise<void>;
   updateTarget(beat: number, ref: AccompanimentReference, isPlaying?: boolean): void;
   onFrame(listener: (frame: PitchFrame) => void): () => void;
@@ -200,7 +195,6 @@ export interface AudioEngine {
   playStartingPitch(part: PartName, beat?: number): Promise<void>;
   getPlaybackSnapshot(): PlaybackSnapshot;
   getActiveAccompaniment(beat: number): AccompanimentReference;
-  getLoopbackStream(): MediaStream | null;
   onSongEnd(listener: () => void): () => void;
   onStateChange(listener: (state: Partial<StagePlaybackState>) => void): () => void;
   dispose(): Promise<void>;

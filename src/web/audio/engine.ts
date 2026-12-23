@@ -19,13 +19,8 @@ import {
   scoreUnitsPerBeat,
   type TimbreId,
 } from "../../shared/player-contracts.js";
-import {
-  SampleBank,
-  type SampleBankFetchLike,
-  type SampleNeed,
-  triggerCountInClick,
-  triggerMusicalNote,
-} from "./samples.js";
+import { CADENCE_LINE, CUE_LINE, Mixer, SYNTH } from "./mixer.js";
+import { SampleBank, type SampleBankFetchLike, type SampleNeed } from "./samples.js";
 import { type Line, playsSoft, touchNote } from "./touch.js";
 
 const BEAT_TOLERANCE = 0.02;
@@ -105,6 +100,7 @@ export interface CountInCueBeat {
 
 export interface WebAudioEngineDeps {
   createAudioContext?: () => AudioContext;
+  createMixer?: (ctx: AudioContext) => Mixer;
   fetchFn?: SampleBankFetchLike | null;
   nowMs?: () => number;
   visibilityTarget?: {
@@ -921,54 +917,10 @@ export function collectArrangementSlices(params: {
   return slices;
 }
 
-/**
- * Generates a compact stereo warm-sanctuary early-reflections + hall tail impulse response.
- * Deterministic PRNG ensures zero runtime network fetches and consistent acoustics.
- */
-function buildSanctuaryImpulse(ctx: AudioContext): AudioBuffer | null {
-  if (typeof ctx.createBuffer !== "function") return null;
-  const sampleRate = ctx.sampleRate || 44_100;
-  const durationSec = 0.72;
-  const length = Math.max(1024, Math.floor(sampleRate * durationSec));
-  const buffer = ctx.createBuffer(2, length, sampleRate);
-
-  const earlyTaps: readonly [number, number, number][] = [
-    [0.011, 0.55, 0.38],
-    [0.019, 0.36, 0.52],
-    [0.029, 0.4, 0.28],
-    [0.043, 0.24, 0.34],
-  ];
-
-  for (let ch = 0; ch < 2; ch++) {
-    const data = buffer.getChannelData(ch);
-    let seed = ch === 0 ? 0x2f6e2b1 : 0x5c4a19d;
-    let lp = 0;
-    for (let i = 0; i < length; i++) {
-      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
-      const white = (seed / 4_294_967_296) * 2 - 1;
-      const t = i / sampleRate;
-      const damp = Math.min(0.92, 0.45 + t * 0.65);
-      lp = lp * damp + white * (1 - damp);
-      const decay = Math.exp(-t * 5.6);
-      const diffuse = t > 0.014 ? lp * decay * 0.24 : 0;
-      data[i] = diffuse;
-    }
-
-    for (const [sec, gainL, gainR] of earlyTaps) {
-      const idx = Math.floor(sec * sampleRate);
-      if (idx > 0 && idx < length - 2) {
-        const g = ch === 0 ? gainL : gainR;
-        data[idx] = (data[idx] ?? 0) + g * 0.42;
-        data[idx + 1] = (data[idx + 1] ?? 0) + g * 0.18;
-      }
-    }
-  }
-  return buffer;
-}
-
-// Shared browser singletons keep AudioContext + decoded Salamander sample buffers warm across
+// Shared browser singletons keep AudioContext, mixer and recordings warm across
 // song switches while StageView still cleanly remounts per song with zero stale state leaks.
 let sharedBrowserAudioContext: AudioContext | null = null;
+let sharedBrowserMixer: Mixer | null = null;
 let sharedBrowserSampleBank: SampleBank | null = null;
 
 function getSharedSampleBank(): SampleBank {
@@ -984,13 +936,7 @@ export class WebAudioEngine implements AudioEngine {
   private ownsAudioCtx = true;
   private prepared: PreparedScore | null = null;
   private audioCtx: AudioContext | null = null;
-  private masterGain: GainNode | null = null;
-  private busInput: AudioNode | null = null;
-  private reverbSendGain: GainNode | null = null;
-  private cadenceBus: GainNode | null = null;
-  private partGains: Record<Line, GainNode> | null = null;
-  private loopbackDest: MediaStreamAudioDestinationNode | null = null;
-  private loopbackStream: MediaStream | null = null;
+  private mixer: Mixer | null = null;
 
   private status: PlaybackTransportStatus = "stopped";
   private pausedBeat = 0;
@@ -1009,7 +955,6 @@ export class WebAudioEngine implements AudioEngine {
   private lastEmittedVerseNumber = 1;
 
   private schedulerTimer: ReturnType<typeof setInterval> | null = null;
-  private readonly activeStops = new Set<() => void>();
   private readonly songEndListeners = new Set<() => void>();
   private readonly stateChangeListeners = new Set<(state: Partial<StagePlaybackState>) => void>();
   private samplesLoaded = false;
@@ -1091,13 +1036,15 @@ export class WebAudioEngine implements AudioEngine {
       activePhraseIndex: this.lastEmittedPhraseIndex,
       loop: this.config.loop ? { ...this.config.loop } : null,
     });
+    // Mixer and recordings are ready before the first tap on Play.
+    this.ensureContext();
     void this.preloadTimbre(this.config.timbre).catch(() => {});
   }
 
   async preloadTimbre(timbre: TimbreId): Promise<void> {
-    await this.sampleBank.preload(timbre, this.audioCtx, this.sampleNeeds());
-    if (this.audioCtx) {
-      await this.sampleBank.decodeCachedBytes(timbre, this.audioCtx);
+    await this.sampleBank.preload(timbre, this.mixer, this.sampleNeeds());
+    if (this.mixer) {
+      await this.sampleBank.decodeCachedBytes(timbre, this.mixer);
     }
     const ready = this.sampleBank.hasDecodedSamples(timbre);
     this.samplesLoaded = ready;
@@ -1155,16 +1102,9 @@ export class WebAudioEngine implements AudioEngine {
           ? { ...patch.loop }
           : null;
     }
-    this.applyPartGainsSmoothly();
+    this.applyGains();
 
     if (this.config.timbre !== prevTimbre) {
-      if (this.audioCtx && this.reverbSendGain) {
-        this.reverbSendGain.gain.setTargetAtTime(
-          REVERB_SEND[this.config.timbre],
-          this.audioCtx.currentTime,
-          0.03,
-        );
-      }
       const ready = this.sampleBank.hasDecodedSamples(this.config.timbre);
       this.samplesLoaded = ready;
       this.samplesUsingSynthFallback = !ready;
@@ -1185,7 +1125,7 @@ export class WebAudioEngine implements AudioEngine {
     ) {
       const now = this.currentTime;
       if (this.status === "counting-in") {
-        this.stopActiveVoices();
+        this.mixer?.stop();
         this.countInStartTimeSec = now;
         this.countInStartRemaining = snapshotBefore.countInBeatsRemaining;
         this.scheduleCountInClicks(now, this.countInStartRemaining, this.countInTargetBeat);
@@ -1198,7 +1138,7 @@ export class WebAudioEngine implements AudioEngine {
             : snapshotBefore.beat;
         const beatJumped = Math.abs(targetBeat - snapshotBefore.beat) > 0.05;
         if (tempoWillChange || beatJumped) {
-          this.stopActiveVoices();
+          this.mixer?.stop();
         }
         this.playStartBeat = targetBeat;
         this.playStartArrangementBeat = this.prepared
@@ -1242,7 +1182,7 @@ export class WebAudioEngine implements AudioEngine {
     if (this.status === "playing" && this.audioCtx && !this.config.loop) {
       const snap = this.getPlaybackSnapshot();
       const clampedBeat = Math.min(snap.beat, Math.max(0, seg.endBeat - 0.05));
-      this.stopActiveVoices();
+      this.mixer?.stop();
       this.playStartBeat = clampedBeat;
       this.playStartArrangementBeat = findArrangementBeatForVerse(
         this.prepared.segments,
@@ -1274,7 +1214,7 @@ export class WebAudioEngine implements AudioEngine {
   async play(fromBeat?: number): Promise<void> {
     if (this.disposed || !this.prepared) return;
     const ctx = await this.ensureReadyAudioContext();
-    await this.decodeCachedTimbreIfNeeded(this.config.timbre, ctx);
+    await this.decodeCachedTimbreIfNeeded(this.config.timbre);
 
     const score = this.prepared.score;
     const loop = this.config.loop;
@@ -1282,7 +1222,7 @@ export class WebAudioEngine implements AudioEngine {
       fromBeat === undefined && this.status === "paused" && this.pausedBeat < score.total_beats;
 
     this.stopScheduler();
-    this.stopActiveVoices();
+    this.mixer?.stop();
 
     if (resumingPaused && this.pausedCountInRemaining > 0) {
       const now = ctx.currentTime;
@@ -1373,7 +1313,7 @@ export class WebAudioEngine implements AudioEngine {
     if (this.status !== "playing" && this.status !== "counting-in") return;
     const snap = this.getPlaybackSnapshot();
     this.stopScheduler();
-    this.stopActiveVoices();
+    this.mixer?.stop();
     if (this.status === "counting-in") {
       this.pausedCountInRemaining = snap.countInBeatsRemaining;
       this.pausedBeat = snap.beat;
@@ -1393,7 +1333,7 @@ export class WebAudioEngine implements AudioEngine {
 
   stop(): void {
     this.stopScheduler();
-    this.stopActiveVoices();
+    this.mixer?.stop();
     this.status = "stopped";
     this.pausedBeat = 0;
     this.pausedVerseNumber = this.prepared?.segments[0]?.verseNumber ?? 1;
@@ -1427,7 +1367,7 @@ export class WebAudioEngine implements AudioEngine {
     this.pausedCountInRemaining = 0;
 
     if (wasActive && this.audioCtx) {
-      this.stopActiveVoices();
+      this.mixer?.stop();
       this.status = "playing";
       this.playStartBeat = clamped;
       this.playStartArrangementBeat = findArrangementBeatForVerse(
@@ -1454,29 +1394,17 @@ export class WebAudioEngine implements AudioEngine {
   async playStartingPitch(part: PartName, beat?: number): Promise<void> {
     if (this.disposed || !this.prepared) return;
     const ctx = await this.ensureReadyAudioContext();
-    await this.decodeCachedTimbreIfNeeded(this.config.timbre, ctx);
+    await this.decodeCachedTimbreIfNeeded(this.config.timbre);
 
     const midi = findStartingMidiForPart(
       notesOf(this.prepared, this.pausedVerseNumber),
       part,
       beat,
     );
-    const dest = this.busInput ?? this.masterGain;
-    if (midi === null || !dest) return;
+    if (midi === null) return;
 
-    const whenSec = ctx.currentTime + 0.01;
-    const result = triggerMusicalNote({
-      context: ctx,
-      destination: dest,
-      bank: this.sampleBank,
-      timbre: this.config.timbre,
-      midi,
-      startTimeSec: whenSec,
-      durationSec: 1.15,
-      gain: 0.92,
-      registerStopHandle: (stopFn) => this.trackStopHandle(stopFn),
-    });
-    if (!result.usedSynthFallback && !this.samplesLoaded) {
+    const recorded = this.sound(CUE_LINE, midi, false, ctx.currentTime + 0.01, 1.15, 0.92);
+    if (recorded && !this.samplesLoaded) {
       this.samplesLoaded = true;
       this.samplesUsingSynthFallback = false;
       this.emitState({ samplesLoaded: true, samplesUsingSynthFallback: false });
@@ -1493,23 +1421,8 @@ export class WebAudioEngine implements AudioEngine {
       if (this.disposed) return;
       const ctx = this.audioCtx;
       if (ctx?.state !== "running") return;
-      if (!this.masterGain || this.masterGain.gain.value <= 0.001) return;
       const allPartsMuted = PART_NAMES.every((part) => !this.config.audibleParts[part]);
       if (allPartsMuted) return;
-
-      const dryDest = this.busInput ?? this.masterGain;
-      if (!dryDest) return;
-      let dest: AudioNode = dryDest;
-      if (this.reverbSendGain) {
-        if (!this.cadenceBus) {
-          const bus = ctx.createGain();
-          bus.gain.setValueAtTime(1, ctx.currentTime);
-          bus.connect(dryDest);
-          bus.connect(this.reverbSendGain);
-          this.cadenceBus = bus;
-        }
-        dest = this.cadenceBus;
-      }
 
       const rawTonic =
         tonicPc !== undefined && Number.isFinite(tonicPc)
@@ -1528,40 +1441,15 @@ export class WebAudioEngine implements AudioEngine {
       const t0 = ctx.currentTime + 0.02;
       const rollSec = 0.035;
 
-      for (let idx = 0; idx < ivChord.length; idx++) {
-        const midi = ivChord[idx] as number;
-        const offset = idx * rollSec;
-        triggerMusicalNote({
-          context: ctx,
-          destination: dest,
-          bank: this.sampleBank,
-          timbre: this.config.timbre,
-          soft: true,
-          midi,
-          startTimeSec: t0 + offset,
-          durationSec: 0.48 - offset,
-          gain: idx === ivChord.length - 1 ? 0.35 : 0.3 + idx * 0.02,
-          registerStopHandle: (stopFn) => this.trackStopHandle(stopFn),
-        });
-      }
-
-      const t1 = t0 + 0.48;
-      for (let idx = 0; idx < iChord.length; idx++) {
-        const midi = iChord[idx] as number;
-        const offset = idx * rollSec;
-        triggerMusicalNote({
-          context: ctx,
-          destination: dest,
-          bank: this.sampleBank,
-          timbre: this.config.timbre,
-          soft: true,
-          midi,
-          startTimeSec: t1 + offset,
-          durationSec: 0.72 - offset,
-          gain: idx === iChord.length - 1 ? 0.35 : 0.3 + idx * 0.015,
-          registerStopHandle: (stopFn) => this.trackStopHandle(stopFn),
-        });
-      }
+      const roll = (chord: number[], at: number, sec: number, rise: number) => {
+        for (const [idx, midi] of chord.entries()) {
+          const offset = idx * rollSec;
+          const gain = idx === chord.length - 1 ? 0.35 : 0.3 + idx * rise;
+          this.sound(CADENCE_LINE, midi, true, at + offset, sec - offset, gain);
+        }
+      };
+      roll(ivChord, t0, 0.48, 0.02);
+      roll(iChord, t0 + 0.48, 0.72, 0.015);
     } catch {
       // Safe no-op: victory cadence must never disrupt recap flow.
     }
@@ -1692,27 +1580,6 @@ export class WebAudioEngine implements AudioEngine {
     return computeAccompanimentAtBeat(notesOf(this.prepared, verse), beat, this.config, out);
   }
 
-  getLoopbackStream(): MediaStream | null {
-    if (this.loopbackStream) {
-      const tracks = this.loopbackStream.getAudioTracks?.() ?? [];
-      if (tracks.some((t) => t.readyState !== "ended")) {
-        return this.loopbackStream;
-      }
-    }
-
-    const ctx = this.audioCtx ?? this.tryCreateAudioContextSync();
-    if (!ctx || !this.masterGain || typeof ctx.createMediaStreamDestination !== "function") {
-      return null;
-    }
-
-    const dest = ctx.createMediaStreamDestination();
-    this.masterGain.connect(dest);
-    this.loopbackDest = dest;
-    this.loopbackStream = dest.stream;
-    // Keep direct stereo masterGain -> ctx.destination intact (no WebRTC Opus mono degradation).
-    return this.loopbackStream;
-  }
-
   onSongEnd(listener: () => void): () => void {
     this.songEndListeners.add(listener);
     return () => {
@@ -1732,24 +1599,10 @@ export class WebAudioEngine implements AudioEngine {
     this.disposed = true;
     this.stop();
     this.detachVisibilityListener();
-    this.teardownLoopback();
     this.songEndListeners.clear();
     this.stateChangeListeners.clear();
 
     if (this.audioCtx) {
-      try {
-        this.masterGain?.disconnect();
-        this.busInput?.disconnect();
-        this.reverbSendGain?.disconnect();
-        this.cadenceBus?.disconnect();
-        if (this.partGains) {
-          for (const part of LINES) {
-            this.partGains[part]?.disconnect();
-          }
-        }
-      } catch {
-        // Ignore already disconnected nodes.
-      }
       if (this.ownsAudioCtx) {
         try {
           await this.audioCtx.close();
@@ -1758,11 +1611,7 @@ export class WebAudioEngine implements AudioEngine {
         }
       }
       this.audioCtx = null;
-      this.masterGain = null;
-      this.busInput = null;
-      this.reverbSendGain = null;
-      this.cadenceBus = null;
-      this.partGains = null;
+      this.mixer = null;
     }
   }
 
@@ -1796,8 +1645,11 @@ export class WebAudioEngine implements AudioEngine {
           throw new Error("Web Audio API AudioContext is unavailable in this environment");
         }
         const created = new AudioCtx();
+        // Made when the song opens; the sound device stays asleep until something is played.
+        void created.suspend().catch(() => {});
         if (this.useSharedSingletons) {
           sharedBrowserAudioContext = created;
+          sharedBrowserMixer = null;
           this.ownsAudioCtx = false;
         } else {
           this.ownsAudioCtx = true;
@@ -1807,56 +1659,11 @@ export class WebAudioEngine implements AudioEngine {
 
     try {
       const ctx = factory();
-      const master = ctx.createGain();
-      master.gain.setValueAtTime(0.92, ctx.currentTime);
-      master.connect(ctx.destination);
-
-      let busInput: AudioNode = master;
-      if (typeof ctx.createDynamicsCompressor === "function") {
-        const comp = ctx.createDynamicsCompressor();
-        // Catches rare peaks only. Its built-in makeup gain (about 2 dB) is part of the level.
-        comp.threshold.setValueAtTime(-4, ctx.currentTime);
-        comp.knee.setValueAtTime(3, ctx.currentTime);
-        comp.ratio.setValueAtTime(12, ctx.currentTime);
-        comp.attack.setValueAtTime(0.002, ctx.currentTime);
-        comp.release.setValueAtTime(0.12, ctx.currentTime);
-        comp.connect(master);
-        busInput = comp;
-      }
-
-      let reverbSend: GainNode | null = null;
-      if (typeof ctx.createConvolver === "function") {
-        const impulse = buildSanctuaryImpulse(ctx);
-        if (impulse) {
-          reverbSend = ctx.createGain();
-          reverbSend.gain.setValueAtTime(REVERB_SEND[this.config.timbre], ctx.currentTime);
-          const hpf = ctx.createBiquadFilter();
-          hpf.type = "highpass";
-          hpf.frequency.setValueAtTime(180, ctx.currentTime);
-          const convolver = ctx.createConvolver();
-          convolver.buffer = impulse;
-          reverbSend.connect(hpf);
-          hpf.connect(convolver);
-          convolver.connect(busInput);
-        }
-      }
-
-      const partGains = {} as Record<Line, GainNode>;
-      for (const part of LINES) {
-        const node = ctx.createGain();
-        node.gain.setValueAtTime(VOICE_GAIN * computePartGain(part, this.config), ctx.currentTime);
-        node.connect(busInput);
-        if (reverbSend) {
-          node.connect(reverbSend);
-        }
-        partGains[part] = node;
-      }
-
+      if (this.deps.createMixer) this.mixer = this.deps.createMixer(ctx);
+      else if (ctx !== sharedBrowserAudioContext) this.mixer = new Mixer(ctx);
+      else this.mixer = sharedBrowserMixer ??= new Mixer(ctx);
       this.audioCtx = ctx;
-      this.masterGain = master;
-      this.busInput = busInput;
-      this.reverbSendGain = reverbSend;
-      this.partGains = partGains;
+      this.applyGains();
       return ctx;
     } catch {
       return null;
@@ -1871,17 +1678,17 @@ export class WebAudioEngine implements AudioEngine {
     if (ctx.state !== "running") {
       await ctx.resume();
     }
+    await this.mixer?.ready;
     return ctx;
   }
 
-  private async decodeCachedTimbreIfNeeded(timbre: TimbreId, ctx: AudioContext): Promise<void> {
-    if (!this.sampleBank.hasDecodedSamples(timbre)) {
-      await Promise.race([
-        this.sampleBank.settled,
-        new Promise((resolve) => setTimeout(resolve, SAMPLE_WAIT_MS)),
-      ]);
-    }
-    const ready = await this.sampleBank.decodeCachedBytes(timbre, ctx);
+  private async decodeCachedTimbreIfNeeded(timbre: TimbreId): Promise<void> {
+    if (!this.mixer) return;
+    await Promise.race([
+      this.sampleBank.settled,
+      new Promise((resolve) => setTimeout(resolve, SAMPLE_WAIT_MS)),
+    ]);
+    const ready = await this.sampleBank.decodeCachedBytes(timbre, this.mixer);
     if (ready && !this.samplesLoaded) {
       this.samplesLoaded = true;
       this.samplesUsingSynthFallback = false;
@@ -1889,14 +1696,26 @@ export class WebAudioEngine implements AudioEngine {
     }
   }
 
-  private applyPartGainsSmoothly(): void {
-    if (!this.audioCtx || !this.partGains) return;
-    const now = this.audioCtx.currentTime;
-    for (const part of LINES) {
-      const node = this.partGains[part];
-      const target = VOICE_GAIN * computePartGain(part, this.config);
-      node.gain.setTargetAtTime(target, now, 0.015);
+  private applyGains(): void {
+    for (const [line, part] of LINES.entries()) {
+      this.mixer?.gain(line, VOICE_GAIN * computePartGain(part, this.config));
     }
+    this.mixer?.reverb(REVERB_SEND[this.config.timbre]);
+  }
+
+  /** Plays one note. False when no recording was ready and the stand-in tone plays it. */
+  private sound(
+    line: number,
+    midi: number,
+    soft: boolean,
+    startSec: number,
+    durationSec: number,
+    gain: number,
+  ): boolean {
+    const { timbre } = this.config;
+    const id = this.sampleBank.pick(timbre, midi, soft);
+    this.mixer?.note(id ?? SYNTH[timbre], line, midi, startSec, durationSec, gain);
+    return id !== null;
   }
 
   private scheduleCountInClicks(
@@ -1904,7 +1723,7 @@ export class WebAudioEngine implements AudioEngine {
     remainingBeats: number,
     targetBeat: number,
   ): void {
-    if (!this.audioCtx || !this.masterGain || !this.prepared) return;
+    if (!this.mixer || !this.prepared) return;
     const bpm = this.effectiveBpm();
     if (bpm <= 0) return;
     const score = this.prepared.score;
@@ -1918,15 +1737,12 @@ export class WebAudioEngine implements AudioEngine {
       unitsPerBeat,
     );
     const elapsedAlready = COUNT_IN_BEATS - remainingBeats;
-    const cueDest = this.busInput ?? this.masterGain;
 
     for (const cue of cues) {
       const waitBeats = cue.offsetFromStart - elapsedAlready;
       if (waitBeats < -0.05) continue;
       const whenSec = startTimeSec + Math.max(0, waitBeats) * secPerBeat;
-      triggerCountInClick(this.audioCtx, this.masterGain, whenSec, cue.accented, (fn) =>
-        this.trackStopHandle(fn),
-      );
+      this.mixer.click(whenSec, cue.accented);
 
       if (cue.playTonicCue) {
         const startMidi = findStartingMidiForPart(
@@ -1935,31 +1751,10 @@ export class WebAudioEngine implements AudioEngine {
           targetBeat,
         );
         const tonicMidi = computeTonicCueMidi(score, startMidi);
-        triggerMusicalNote({
-          context: this.audioCtx,
-          destination: cueDest,
-          bank: this.sampleBank,
-          timbre: this.config.timbre,
-          soft: true,
-          midi: tonicMidi,
-          startTimeSec: whenSec,
-          durationSec: Math.min(1.4, secPerBeat * 1.8),
-          gain: 0.28,
-          registerStopHandle: (fn) => this.trackStopHandle(fn),
-        });
+        const cueSec = Math.min(1.4, secPerBeat * 1.8);
+        this.sound(CUE_LINE, tonicMidi, true, whenSec, cueSec, 0.28);
         if (startMidi !== null && startMidi !== tonicMidi) {
-          triggerMusicalNote({
-            context: this.audioCtx,
-            destination: cueDest,
-            bank: this.sampleBank,
-            timbre: this.config.timbre,
-            soft: true,
-            midi: startMidi,
-            startTimeSec: whenSec,
-            durationSec: Math.min(1.4, secPerBeat * 1.8),
-            gain: 0.24,
-            registerStopHandle: (fn) => this.trackStopHandle(fn),
-          });
+          this.sound(CUE_LINE, startMidi, true, whenSec, cueSec, 0.24);
         }
       }
     }
@@ -1980,7 +1775,7 @@ export class WebAudioEngine implements AudioEngine {
   }
 
   private schedulerTick(): void {
-    if (!this.audioCtx || !this.prepared || !this.partGains) return;
+    if (!this.audioCtx || !this.prepared) return;
     const now = this.audioCtx.currentTime;
     const bpm = this.effectiveBpm();
     if (bpm <= 0) return;
@@ -2074,20 +1869,9 @@ export class WebAudioEngine implements AudioEngine {
         const startSec =
           this.playStartTimeSec + slice.unwrappedStartBeat * secPerBeat + touch.onsetSec;
         const durationSec = slice.durationBeat * secPerBeat - touch.gapSec;
-        const partDest = this.partGains[slice.part];
-        const res = triggerMusicalNote({
-          context: this.audioCtx,
-          destination: partDest,
-          bank: this.sampleBank,
-          timbre: this.config.timbre,
-          midi: slice.midi,
-          soft: touch.soft,
-          startTimeSec: Math.max(now, startSec),
-          durationSec,
-          gain: touch.gain,
-          registerStopHandle: (fn) => this.trackStopHandle(fn),
-        });
-        if (res.usedSynthFallback) {
+        const line = LINES.indexOf(slice.part);
+        const at = Math.max(now, startSec);
+        if (!this.sound(line, slice.midi, touch.soft, at, durationSec, touch.gain)) {
           usedSynth = true;
         }
       }
@@ -2155,20 +1939,6 @@ export class WebAudioEngine implements AudioEngine {
     }
   }
 
-  private trackStopHandle(stopFn: () => void): () => void {
-    this.activeStops.add(stopFn);
-    return () => {
-      this.activeStops.delete(stopFn);
-    };
-  }
-
-  private stopActiveVoices(): void {
-    for (const stopFn of this.activeStops) {
-      stopFn();
-    }
-    this.activeStops.clear();
-  }
-
   private emitSnapshotState(): void {
     const snap = this.getPlaybackSnapshot();
     const activePhraseIndex = this.prepared
@@ -2219,17 +1989,5 @@ export class WebAudioEngine implements AudioEngine {
       target.removeEventListener("visibilitychange", this.visibilityListener);
     }
     this.visibilityListener = null;
-  }
-
-  private teardownLoopback(): void {
-    if (this.loopbackDest && this.masterGain) {
-      try {
-        this.masterGain.disconnect(this.loopbackDest);
-      } catch {
-        // Ignore already disconnected destination.
-      }
-    }
-    this.loopbackDest = null;
-    this.loopbackStream = null;
   }
 }

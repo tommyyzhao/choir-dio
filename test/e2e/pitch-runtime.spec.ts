@@ -6,7 +6,7 @@ test.use({ serviceWorkers: "block" });
 // The source is a Web Audio graph in an isolated page. Never access a physical microphone.
 for (const fallback of [false, true]) {
   test(`live pitch marker with ${fallback ? "blocked WASM" : "SIMD"}`, async ({ page }) => {
-    if (fallback) await page.route("**/*.wasm", (route) => route.fulfill({ status: 404 }));
+    if (fallback) await page.route("**/yin-*.wasm", (route) => route.fulfill({ status: 404 }));
     await page.addInitScript(() => {
       navigator.mediaDevices.getUserMedia = async () => {
         const ctx = new AudioContext(),
@@ -60,3 +60,19 @@ for (const fallback of [false, true]) {
     await page.getByTestId("play-pause-btn").click();
   });
 }
+
+test("says so when the sound cannot load, and plays on the next try", async ({ page }) => {
+  let blocked = true;
+  await page.route("**/mixer-*.wasm", (route) =>
+    blocked ? route.fulfill({ status: 503 }) : route.continue(),
+  );
+  await page.goto("/song/o-come-o-come-emmanuel");
+  await expect(page.getByTestId("pitch-roll-canvas")).toBeVisible();
+  await page.getByTestId("play-pause-btn").click();
+  await expect(page.getByText("Sound could not start")).toBeVisible();
+  blocked = false;
+  await page.getByTestId("play-pause-btn").click();
+  await expect
+    .poll(() => page.evaluate(() => window.__choirDioTest?.getState().status))
+    .toBe("playing");
+});

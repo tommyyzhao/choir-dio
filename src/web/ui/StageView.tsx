@@ -444,7 +444,7 @@ export function StageView(props: StageViewProps) {
 
       setMicState("requesting");
       const run = tracker
-        .start(ctx, engine.getLoopbackStream(), {
+        .start(ctx, {
           allowSuspended: !fromUserGesture,
           deviceId: switchingDevice ? overrideDeviceId : undefined,
         })
@@ -1221,8 +1221,12 @@ export function StageView(props: StageViewProps) {
       rendererRef.current?.resetGoldenPhrases();
     }
     await ensureMicForAction();
-    await engine.play();
-  }, [ensureMicForAction]);
+    try {
+      await engine.play();
+    } catch {
+      showStatusToast("Sound could not start. Check your connection and try again.", 4000);
+    }
+  }, [ensureMicForAction, showStatusToast]);
 
   const handlePlayPitch = async () => {
     const engine = audioEngineRef.current;

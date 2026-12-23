@@ -23,7 +23,8 @@ import {
   VERSE_GAP_BEATS,
   WebAudioEngine,
 } from "../../src/web/audio/engine.js";
-import { releaseOffset, SampleBank } from "../../src/web/audio/samples.js";
+import { type Mixer, pack as packRecording } from "../../src/web/audio/mixer.js";
+import { SampleBank } from "../../src/web/audio/samples.js";
 import { touchNote } from "../../src/web/audio/touch.js";
 
 function loadFixture(name: string): SongScore {
@@ -33,32 +34,13 @@ function loadFixture(name: string): SongScore {
 
 function createFakeAudioEnv() {
   let timeSec = 0;
-  const scheduledOscs: Array<{ startTime: number; stopTime: number; freq: number }> = [];
-  const scheduledBufferSources: Array<{
-    playbackRate: number;
-    startTime: number;
-    stopTime: number;
-  }> = [];
-
-  const makeParam = (initial = 1) => ({
-    value: initial,
-    setValueAtTime: vi.fn(),
-    linearRampToValueAtTime: vi.fn(),
-    exponentialRampToValueAtTime: vi.fn(),
-    setTargetAtTime: vi.fn(),
-    cancelScheduledValues: vi.fn(),
-  });
+  const notes: Array<{ id: number; line: number; midi: number; startSec: number; sec: number }> =
+    [];
 
   const makeNode = () => ({
     connect: vi.fn(),
     disconnect: vi.fn(),
   });
-
-  const loopbackTrack = { readyState: "live", stop: vi.fn() };
-  const loopbackStream = {
-    getAudioTracks: () => [loopbackTrack],
-    getTracks: () => [loopbackTrack],
-  } as unknown as MediaStream;
 
   let ctxState: AudioContextState = "suspended";
   const ctx = {
@@ -75,68 +57,26 @@ function createFakeAudioEnv() {
     close: vi.fn(async () => {
       ctxState = "closed";
     }),
-    createGain: vi.fn(() => ({ ...makeNode(), gain: makeParam(1) })),
-    createBiquadFilter: vi.fn(() => ({
-      ...makeNode(),
-      type: "lowpass",
-      frequency: makeParam(1000),
-      Q: makeParam(1),
-    })),
-    createOscillator: vi.fn(() => {
-      const freqParam = makeParam(440);
-      const record = { startTime: -1, stopTime: -1, freq: 440 };
-      freqParam.setValueAtTime = vi.fn((val: number) => {
-        record.freq = val;
-      });
-      return {
-        ...makeNode(),
-        type: "sine",
-        frequency: freqParam,
-        onended: null as (() => void) | null,
-        start: vi.fn((when = 0) => {
-          record.startTime = when;
-          scheduledOscs.push(record);
-        }),
-        stop: vi.fn((when = 0) => {
-          record.stopTime = when;
-        }),
-      };
-    }),
-    createBufferSource: vi.fn(() => {
-      const rateParam = makeParam(1);
-      const record = { playbackRate: 1, startTime: -1, stopTime: -1 };
-      rateParam.setValueAtTime = vi.fn((val: number) => {
-        record.playbackRate = val;
-      });
-      return {
-        ...makeNode(),
-        buffer: null as AudioBuffer | null,
-        playbackRate: rateParam,
-        loop: false,
-        loopStart: 0,
-        loopEnd: 0,
-        onended: null as (() => void) | null,
-        start: vi.fn((when = 0) => {
-          record.startTime = when;
-          scheduledBufferSources.push(record);
-        }),
-        stop: vi.fn((when = 0) => {
-          record.stopTime = when;
-        }),
-      };
-    }),
-    createMediaStreamDestination: vi.fn(() => ({
-      ...makeNode(),
-      stream: loopbackStream,
-    })),
-    decodeAudioData: vi.fn(async () => ({ duration: 2.5 }) as AudioBuffer),
   } as unknown as AudioContext;
+
+  let lastId = 0;
+  const mixer = {
+    output: makeNode(),
+    ready: Promise.resolve(),
+    add: vi.fn(async () => ++lastId),
+    drop: vi.fn(),
+    note: (id: number, line: number, midi: number, startSec: number, sec: number) =>
+      notes.push({ id, line, midi, startSec, sec }),
+    click: vi.fn(),
+    gain: vi.fn(),
+    reverb: vi.fn(),
+    stop: vi.fn(),
+  } as unknown as Mixer;
 
   return {
     ctx,
-    scheduledOscs,
-    scheduledBufferSources,
-    loopbackStream,
+    mixer,
+    notes,
     advanceTime(deltaSec: number) {
       timeSec += deltaSec;
     },
@@ -166,17 +106,36 @@ describe("Recorded sample packs", () => {
     }
   });
 
-  it("enters an organ release at the phase the loop was at", () => {
-    const entry = { midi: 69, layer: "full", url: "", releaseAt: 4, loop: [1, 3] } as const;
-    // 1.25 cycles past loopStart, and the same phase before loopStart is reached.
-    expect(releaseOffset({ ...entry, loop: [1, 3] }, 1 + 1.25 / 440)).toBeCloseTo(
-      4 + 0.25 / 440,
-      7,
-    );
-    expect(releaseOffset({ ...entry, loop: [1, 3] }, 1 - 0.75 / 440)).toBeCloseTo(
-      4 + 0.25 / 440,
-      7,
-    );
+  it.each(["mixer", "mixer-plain"])("%s packs a recording to an eighth and plays it", (name) => {
+    const wasm = readFileSync(resolve(process.cwd(), `src/web/audio/${name}.wasm`));
+    const api = new WebAssembly.Instance(new WebAssembly.Module(wasm))
+      .exports as unknown as Parameters<typeof packRecording>[0];
+    const call = api as unknown as Record<string, (...args: unknown[]) => number>;
+    const length = 48_000;
+    const wave = Float32Array.from({ length }, (_, i) => 0.3 * Math.sin((i * Math.PI) / 100));
+    const pcm = {
+      length,
+      numberOfChannels: 1,
+      copyFromChannel: (into: Float32Array, _ch: number, at: number) =>
+        into.set(wave.subarray(at, at + into.length)),
+    } as unknown as AudioBuffer;
+    const packed = packRecording(api, pcm);
+    expect(packed.length).toBeLessThan((length * 8) / 7.7);
+
+    call.init?.(48_000);
+    const at = call.reserve?.(packed.length) ?? 0;
+    new Uint8Array(api.memory.buffer).set(packed, at);
+    call.load?.(1, 60, 0, 0, 0.9);
+    call.note?.(1, 6, 60, 0, 0.5, 1);
+    const heard: number[] = [];
+    for (let frame = 0; frame < 12_800; frame += 128) {
+      const out = call.render?.(frame) ?? 0;
+      heard.push(...new Float32Array(api.memory.buffer, out, 128));
+    }
+    const delay = 192;
+    for (let i = 1000; i < 12_000; i += 37) {
+      expect(heard[i + delay]).toBeCloseTo((wave[i] ?? 0) * 1.2098, 1);
+    }
   });
 
   it("fetches only what the score needs, by pitch and hammer layer, and drops the rest", async () => {
@@ -195,7 +154,7 @@ describe("Recorded sample packs", () => {
     );
     const env = createFakeAudioEnv();
     const bank = new SampleBank({ fetchFn });
-    await bank.preload("piano", env.ctx, [
+    await bank.preload("piano", env.mixer, [
       { midi: 61, soft: false },
       { midi: 62, soft: true },
     ]);
@@ -204,13 +163,36 @@ describe("Recorded sample packs", () => {
       "63-soft.m4a",
       "manifest.json",
     ]);
-    expect(bank.pick("piano", 61)?.playbackRate).toBeCloseTo(2 ** (1 / 12), 6);
-    expect(bank.pick("piano", 62, true)?.entry.url).toBe("63-soft.m4a");
+    const held = () =>
+      (env.mixer.add as ReturnType<typeof vi.fn>).mock.calls.map(([, entry]) => entry.url);
+    const pick = (midi: number, soft: boolean) => held()[(bank.pick("piano", midi, soft) ?? 0) - 1];
+    expect(pick(61, false)).toBe("60-full.m4a");
+    expect(pick(62, true)).toBe("63-soft.m4a");
     expect(bank.pick("piano", 40)).toBeNull();
 
-    await bank.preload("piano", env.ctx, [{ midi: 57, soft: true }]);
-    expect(bank.pick("piano", 57, true)?.entry.url).toBe("57-soft.m4a");
+    await bank.preload("piano", env.mixer, [{ midi: 57, soft: true }]);
+    expect(pick(57, true)).toBe("57-soft.m4a");
+    expect(env.mixer.drop).toHaveBeenCalledTimes(2);
     expect(bank.pick("piano", 63)).toBeNull();
+
+    // The next song opens before its audio starts, and two loads overlap: nothing may pile up.
+    await bank.preload("piano", null, [{ midi: 60, soft: true }]);
+    expect(pick(60, true)).toBe("60-soft.m4a");
+    await Promise.all([1, 2].map(() => bank.preload("piano", null, [{ midi: 63, soft: false }])));
+    const [added, dropped] = [env.mixer.add, env.mixer.drop].map(
+      (fn) => (fn as ReturnType<typeof vi.fn>).mock.calls.length,
+    );
+    expect((added ?? 0) - (dropped ?? 0)).toBe(1);
+
+    // A mixer that could not start gets the same recordings when it does.
+    const add = env.mixer.add as ReturnType<typeof vi.fn>;
+    add.mockImplementationOnce(async () => {
+      throw new Error("offline");
+    });
+    await bank.preload("piano", env.mixer, [{ midi: 57, soft: false }]);
+    expect(pick(57, false)).toBeUndefined();
+    await bank.decodeCachedBytes("piano", env.mixer);
+    expect(bank.pick("piano", 57)).not.toBeNull();
   });
 });
 
@@ -592,6 +574,7 @@ describe("WebAudioEngine transport lifecycle", () => {
       { countInEnabled: true, scaffoldMode: "lead" },
       {
         createAudioContext: () => env.ctx,
+        createMixer: () => env.mixer,
         fetchFn: fakeFetch,
         visibilityTarget,
       },
@@ -648,13 +631,10 @@ describe("WebAudioEngine transport lifecycle", () => {
 
     // playStartingPitch works even in acapella off mode
     engine.updateConfig({ scaffoldMode: "off" });
-    const oscCountBefore = env.scheduledOscs.length + env.scheduledBufferSources.length;
+    const notesBefore = env.notes.length;
     await engine.playStartingPitch("Bass");
-    const oscCountAfter = env.scheduledOscs.length + env.scheduledBufferSources.length;
-    expect(oscCountAfter).toBeGreaterThan(oscCountBefore);
-
-    // Loopback stream is exposed cleanly
-    expect(engine.getLoopbackStream()).toBe(env.loopbackStream);
+    const notesAfter = env.notes.length;
+    expect(notesAfter).toBeGreaterThan(notesBefore);
 
     // Resume playback at loop [0, 12] -> wraps seamlessly and never ends song
     engine.updateConfig({
@@ -674,11 +654,11 @@ describe("WebAudioEngine transport lifecycle", () => {
     expect(engine.getPlaybackSnapshot(undefined, loopNow - 1.5).beat).toBeCloseTo(11.6, 3);
     expect(engine.getPlaybackSnapshot().beat).toBeCloseTo(2, 3);
     // Check zero-latency synth fallback before preload finishes, then decoded sample upgrade
-    expect(env.scheduledOscs.length).toBeGreaterThan(0);
+    expect(env.notes.some((n) => n.id < 0)).toBe(true);
     await engine.preloadTimbre("piano");
     expect(stateEvents.some((ev) => ev.samplesLoaded === true)).toBe(true);
     await engine.playStartingPitch("Bass");
-    expect(env.scheduledBufferSources.length).toBeGreaterThan(0);
+    expect(env.notes.some((n) => n.id > 0)).toBe(true);
 
     // Disable loop mid-iteration -> beat stays at ~2, then advance 1 full verse (48 beats) -> auto-advances to Verse 2!
     engine.updateConfig({ loop: null });
@@ -763,7 +743,12 @@ describe("WebAudioEngine transport lifecycle", () => {
     const env = createFakeAudioEnv();
     const engine = new WebAudioEngine(
       { countInEnabled: true, scaffoldMode: "lead" },
-      { createAudioContext: () => env.ctx, fetchFn: null, visibilityTarget: null },
+      {
+        createAudioContext: () => env.ctx,
+        createMixer: () => env.mixer,
+        fetchFn: null,
+        visibilityTarget: null,
+      },
     );
     await engine.loadScore(compoundScore);
     await engine.play(0);
