@@ -175,6 +175,8 @@ impl World {
                 let moved = align(samples(arg(1)), &p.song.score, Part::from_name(arg(2).str().unwrap()).unwrap(), num(3));
                 Json::Arr(moved.iter().map(|s| Json::from(vec![s.beat, s.midi as f64, s.phrase as f64, s.ms_since_onset])).collect())
             }
+            "engrave" => crate::engrave::oracle(&p.song.score, call),
+            "roll" => crate::roll::oracle(call),
             other => panic!("{other}"),
         }
     }

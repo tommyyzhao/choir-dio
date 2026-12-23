@@ -9,21 +9,27 @@ export function loadOracle() {
   // Several measurements at once share one build made before.
   if (!process.env.ORACLE_BUILT) build();
   const wasm = readFileSync(BUILT);
-  const api = new WebAssembly.Instance(new WebAssembly.Module(wasm)).exports as unknown as {
+  const api = new WebAssembly.Instance(new WebAssembly.Module(wasm), {
+    // Every character is 6 wide.
+    host: {
+      measure: (_f: number, _n: number, at: number, length: number) =>
+        6 * decode(at, length).length,
+    },
+  }).exports as unknown as {
     memory: WebAssembly.Memory;
     oracle_reserve(n: number): number;
     oracle(): number;
     oracle_length(): number;
   };
+  const decode = (at: number, length: number) =>
+    new TextDecoder().decode(new Uint8Array(api.memory.buffer, at, length));
   // biome-ignore lint/suspicious/noExplicitAny: test answers have many shapes
   return (...call: unknown[]): any => {
     const input = new TextEncoder().encode(JSON.stringify(call));
     const at = api.oracle_reserve(input.length);
     new Uint8Array(api.memory.buffer, at, input.length).set(input);
     const out = api.oracle();
-    return JSON.parse(
-      new TextDecoder().decode(new Uint8Array(api.memory.buffer, out, api.oracle_length())),
-    );
+    return JSON.parse(decode(out, api.oracle_length()));
   };
 }
 
