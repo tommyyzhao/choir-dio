@@ -97,7 +97,8 @@ export function touchNote(note: {
   const hammer = shape + voicingDb(part, lead);
 
   // The hand drifts slowly and quickly at once; the chord drifts together.
-  const drift = [1, 2, 4, 8].reduce((s, n) => s + noise(Math.floor(performedBeat / n), n), 0) / 2;
+  const drift =
+    [1, 2, 4, 8].reduce((s, n) => s + noise(Math.floor((performedBeat + 1e-6) / n), n), 0) / 2;
   // Fingers land together, but a softer hammer needs longer to arrive.
   const late = organ
     ? 9 * finger

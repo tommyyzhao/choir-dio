@@ -28,6 +28,7 @@ jobs:
         run: |
           rustup toolchain install 1.94.0 --profile minimal --target wasm32-unknown-unknown
           RUSTUP_TOOLCHAIN=1.94.0 sh dsp/build.sh
+          (cd rust/app && RUSTUP_TOOLCHAIN=1.94.0 cargo test --locked)
           git diff --exit-code -- src/web/pitch/yin.wasm
 
       - name: Run parallel checks, tests & bundle budgets

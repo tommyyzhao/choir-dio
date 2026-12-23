@@ -173,7 +173,8 @@ export class YinWorkletProcessor extends BaseAudioWorkletProcessor {
             kernel.out[0] || null,
             kernel.out[1] as number,
             kernel.out[2] as number,
-            (start + offset - 1024) / sr,
+            // Half a window, and the 32 samples the echo filter needs.
+            (start + offset - 1056) / sr,
           );
       } else {
         const win = this.windowSamples;

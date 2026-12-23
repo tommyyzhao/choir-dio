@@ -1,5 +1,8 @@
 // Streaming YIN detector. The public PCM contract here is finite mono f32, 128 samples,
 // 44100/48000 Hz. One engine per wasm instance. No allocations after construction.
+mod echo;
+use echo::Echo;
+
 #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
 mod vec4 {
     use std::arch::wasm32::*;
@@ -180,10 +183,33 @@ const EMPTY: Cache = Cache {
     sums: [0.; 224],
     valid: 0,
 };
+/// The last 160 ms of pitch. An instrument holds it within 5 cents about an eighth of
+/// the time even through a room; 48 recorded singers never did.
+struct Steady {
+    cents: [f32; 30],
+    n: usize,
+}
+impl Steady {
+    fn hear(&mut self, hz: f64, confidence: f64) -> bool {
+        if hz == 0. || confidence < 0.8 {
+            self.n = 0;
+            return false;
+        }
+        self.cents[self.n % 30] = (1200. * hz.log2()) as f32;
+        self.n += 1;
+        let (low, high) = self.cents.iter().fold((f32::MAX, 0f32), |(l, h), c| (l.min(*c), h.max(*c)));
+        self.n >= 30 && high - low < 5.
+    }
+}
 #[repr(C, align(16))]
 pub struct Engine {
     pub input: [f32; 128],
-    pub out: [f64; 3],
+    /// What the speakers play at the same time.
+    pub played: [f32; 128],
+    /// Pitch (0 for none), confidence, level, and the part of the level that may be echo.
+    pub out: [f64; 4],
+    echo: Echo,
+    steady: Steady,
     raw: [f32; 4096],
     dec: [f32; 1024],
     energies: [[f64; 2]; 16],
@@ -197,7 +223,10 @@ impl Engine {
     pub const fn new(sr: usize, recycle: bool) -> Self {
         Self {
             input: [0.; 128],
-            out: [0.; 3],
+            played: [0.; 128],
+            out: [0.; 4],
+            echo: Echo::new(),
+            steady: Steady { cents: [0.; 30], n: 0 },
             raw: [0.; 4096],
             dec: [0.; 1024],
             energies: [[0.; 2]; 16],
@@ -209,6 +238,13 @@ impl Engine {
         }
     }
     pub fn push(&mut self) -> bool {
+        // One bad sample must not stay in the filters.
+        for v in self.input.iter_mut().chain(&mut self.played) {
+            if !v.is_finite() {
+                *v = 0.;
+            }
+        }
+        self.echo.take_out(&mut self.input, &self.played);
         let p = self.pos;
         let mut s = 0.;
         let mut energy = [0f64; 4];
@@ -230,16 +266,6 @@ impl Engine {
             self.dec[slot + 512] = (a * 0.25) as f32;
         }
         let q = energy.iter().sum::<f64>();
-        // Check the energy already computed in f64, paying for a second pass
-        // only for non-finite PCM. No engine cursor has moved yet.
-        if !q.is_finite() {
-            for v in &mut self.input {
-                if !v.is_finite() {
-                    *v = 0.;
-                }
-            }
-            return self.push();
-        }
         self.energies[p / 128] = [s, q];
         self.pos = (p + 128) & 2047;
         self.n = (self.n + 128).min(2048);
@@ -260,10 +286,11 @@ impl Engine {
             sq += b
         }
         let rms = (sq / 2048. - (tot / 2048.) * (tot / 2048.)).max(0.).sqrt();
-        self.out = [0., 0., rms];
+        self.out = [0., 0., rms, self.echo.level().unwrap_or(-1.)];
         if rms >= 0.004 {
             self.detect(head)
         }
+        self.echo.steady = self.steady.hear(self.out[0], self.out[1]);
         true
     }
     fn detect(&mut self, head: usize) {
@@ -366,10 +393,11 @@ impl Engine {
 mod abi {
     use super::*;
     // Single-threaded module with a private memory, no imports and no reentrant calls.
-    static mut E: Engine = Engine::new(48000, true);
+    // All zero until `init`, so it takes no room in the download.
+    static mut E: Engine = Engine::new(0, false);
     #[no_mangle]
     pub extern "C" fn abi_version() -> u32 {
-        1
+        2
     }
     #[no_mangle]
     pub extern "C" fn init(rate: usize) -> usize {
@@ -377,9 +405,19 @@ mod abi {
             return 0;
         }
         unsafe {
-            E = Engine::new(rate, true);
+            E.sr = rate;
+            E.recycle = true;
+            (*(&raw mut E)).echo.prepare();
             (&raw mut E.input) as usize
         }
+    }
+    #[no_mangle]
+    pub extern "C" fn played() -> usize {
+        unsafe { (&raw mut E.played) as usize }
+    }
+    #[no_mangle]
+    pub extern "C" fn quiet(on: bool) {
+        unsafe { (*(&raw mut E)).echo.quiet = on }
     }
     #[no_mangle]
     pub extern "C" fn result() -> usize {

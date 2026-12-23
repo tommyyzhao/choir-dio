@@ -32,8 +32,8 @@ const BUDGETS = {
   clientJsMainGzipBytes: 88 * KIB,
   clientJsTotalGzipBytes: 89 * KIB,
   clientCssTotalGzipBytes: 20 * KIB,
-  // Pitch detector 4 KiB, mixer 30 KiB.
-  wasmGzipBytes: 36 * KIB,
+  // Pitch detector with echo filter 13 KiB, mixer 30 KiB.
+  wasmGzipBytes: 46 * KIB,
   // Whole library; a song downloads only the notes it uses.
   samplesRawTotalBytes: 6 * MIB,
   workerGzipTotalBytes: Math.round(0.2 * MIB),

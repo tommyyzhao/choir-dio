@@ -33,8 +33,8 @@ test("the first pair has different window centers but shares a single availabili
     seen.push([Math.round(r.center * 48000), Math.round(r.delivered * 48000)]),
   );
   expect(seen).toEqual([
-    [1024, 2304],
-    [1280, 2304],
+    [992, 2304],
+    [1248, 2304],
   ]);
 });
 test("the production indicator stays hidden in silence and fades after a held note", () => {
