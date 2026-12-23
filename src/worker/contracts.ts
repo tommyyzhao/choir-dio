@@ -71,7 +71,6 @@ export class ValidationFailedError extends HttpError {
 
 export interface HealthResponse {
   ok: boolean;
-  baml_workerd: boolean;
   cents: number;
   pulse_text: string;
   db_ok: boolean;

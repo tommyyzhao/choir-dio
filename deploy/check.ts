@@ -68,12 +68,11 @@ function newestMtimeMs(targetPath: string): number {
 }
 
 async function ensureBamlGenerated(rootDir: string): Promise<StepTiming | null> {
-  const webIndex = resolve(rootDir, "src/gen/baml-web/baml_sdk/index.ts");
   const nodeIndex = resolve(rootDir, "src/gen/baml-node/baml_sdk/index.ts");
-  const missing = !existsSync(webIndex) || !existsSync(nodeIndex);
+  const missing = !existsSync(nodeIndex);
   let stale = false;
   if (!missing) {
-    const genMtime = statSync(webIndex).mtimeMs;
+    const genMtime = statSync(nodeIndex).mtimeMs;
     const srcMtime = Math.max(
       newestMtimeMs(resolve(rootDir, "baml_src")),
       newestMtimeMs(resolve(rootDir, "baml.toml")),

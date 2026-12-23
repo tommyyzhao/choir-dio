@@ -1,12 +1,11 @@
 import type { Context } from "hono";
 import { Hono } from "hono/tiny";
-import type { BamlRuntime, PublishPayload, RunSubmissionBody } from "../shared/baml.js";
+import type { PublishPayload, RunSubmissionBody } from "../shared/baml.js";
 import { requireAdminToken } from "./auth.js";
 import { HttpError, type WorkerEnv } from "./contracts.js";
 import { ChoirRepository } from "./storage.js";
 
 export interface WorkerAppDeps {
-  baml?: BamlRuntime;
   cache?: Cache;
   now?: () => Date;
 }
@@ -40,7 +39,6 @@ export function createApp(deps: WorkerAppDeps = {}): Hono<{ Bindings: WorkerEnv 
       db: env.DB,
       bucket: env.BUCKET,
       cache: deps.cache,
-      baml: deps.baml,
       serviceTimeZone: env.SERVICE_TIMEZONE,
       sundayRolloverHour: env.SERVICE_ROLLOVER_HOUR,
       now: deps.now,

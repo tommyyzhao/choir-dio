@@ -12,7 +12,8 @@ A portrait-first mobile rehearsal companion for SATB church singing—open Sunda
   - `recap.baml` — Pure deterministic scoring (octave-equivalent cents delta, phrase heatmap, weakest phrase selection, personal-best delta, Community Pulse rollup, archive search).
   - `ingest.baml` — Typed multimodal LLM extraction & repair specs (`ExtractHymnPage`, `RepairHymnScore`).
   - `tests.baml` — Native `baml test` suite.
-  - `baml generate` emits two typed SDKs via `baml.toml`: `src/gen/baml-web` (Cloudflare `workerd` WASM) and `src/gen/baml-node` (Node N-API for `choir-ingest` CLI), wrapped cleanly behind `src/shared/baml.ts`.
+  - `baml generate` emits the typed Node SDK (`src/gen/baml-node`) for the `choir-ingest` CLI and the tests, wrapped behind `src/shared/baml-node.ts`.
+- **Server rules in Rust (`rust/`)**: `bun run rules:build` compiles validation, recap and search to `src/worker/rules.wasm`. `test/rules.node.test.ts` checks every answer against BAML, so change both together.
 
 ## Pitch feedback benchmarks
 

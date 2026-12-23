@@ -17,6 +17,7 @@
     "ingest": "bun tools/choir-ingest/cli.ts",
     "samples:build": "uv run scripts/build-samples.py",
     "dsp:build": "sh dsp/build.sh",
+    "rules:build": "sh rust/build.sh",
     "bench:pitch:soak": "bun tools/pitch-bench/soak.ts",
     "bench:pitch:pilot:smoke": "bun tools/pitch-bench/pilot-smoke.ts",
     "bench:pitch:pilot": "bun tools/pitch-bench/pilot-server.ts",
@@ -30,7 +31,6 @@
   },
   "dependencies": {
     "@boundaryml/baml-bridge": "0.26.0",
-    "@boundaryml/baml-bridge-web": "0.26.0",
     "hono": "^4.13.23",
     "preact": "^11.2.0"
   },

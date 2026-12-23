@@ -35,7 +35,7 @@ const BUDGETS = {
   pitchKernelGzipBytes: 6 * KIB,
   // Whole library; a song downloads only the notes it uses.
   samplesRawTotalBytes: 6 * MIB,
-  workerGzipTotalBytes: Math.round(8.5 * MIB),
+  workerGzipTotalBytes: Math.round(0.2 * MIB),
 } as const;
 
 function collectFiles(rootDir: string): string[] {

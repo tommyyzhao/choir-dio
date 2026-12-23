@@ -6,7 +6,6 @@
       "name": "choir-dio",
       "dependencies": {
         "@boundaryml/baml-bridge": "0.26.0",
-        "@boundaryml/baml-bridge-web": "0.26.0",
         "hono": "^4.13.23",
         "preact": "^11.2.0",
       },
@@ -103,8 +102,6 @@
     "@boundaryml/baml-bridge-linux-x64-gnu": ["@boundaryml/baml-bridge-linux-x64-gnu@0.26.0", "", { "os": "linux", "cpu": "x64" }, "sha512-/VKhDlGgDmSlcE3CwKaoRFDvFnQFVR+pUrbf9G/xCtvSc543MJcQ06bZpLwXmZ54USdBwQ34gH7Ie0hYG1IvkQ=="],
 
     "@boundaryml/baml-bridge-linux-x64-musl": ["@boundaryml/baml-bridge-linux-x64-musl@0.26.0", "", { "os": "linux", "cpu": "x64" }, "sha512-TFu4KCiDdxnM5NfTPpaEYc8Zp8w5gdl234wN/Lfesvrtfb3g6RmmLne9a5fnhW7yPe+oCALshg1vP8bLZmT8Sw=="],
-
-    "@boundaryml/baml-bridge-web": ["@boundaryml/baml-bridge-web@0.26.0", "", { "dependencies": { "protobufjs": "^7.6.2" } }, "sha512-g905JzRhWGODlq+x/YdHIHVzHQAEKMo4RJ2JLGdyKS9IlS3e+5hPh9HznJz24k9k79V8TAFQlZtmd4sHyQ1evw=="],
 
     "@boundaryml/baml-bridge-win32-arm64-msvc": ["@boundaryml/baml-bridge-win32-arm64-msvc@0.26.0", "", { "os": "win32", "cpu": "arm64" }, "sha512-5SooE5kOuleSqBDBWHUWAWDsaNOPXpPRMp+bTzovdVVv+TMxSD2UsH1MMeuysPs8W7UHih2rNvs1qaVOmy4vtw=="],
 

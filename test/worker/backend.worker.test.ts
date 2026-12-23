@@ -137,13 +137,11 @@ describe("Choir-Dio Worker Backend (D1 + R2 + Cache API + BAML WASM)", () => {
     expect(healthRes.status).toBe(200);
     const health = (await healthRes.json()) as {
       ok: boolean;
-      baml_workerd: boolean;
       db_ok: boolean;
       r2_ok: boolean;
       pulse_text: string;
     };
     expect(health.ok).toBe(true);
-    expect(health.baml_workerd).toBe(true);
     expect(health.db_ok).toBe(true);
     expect(health.r2_ok).toBe(true);
     expect(health.pulse_text).toBe(
@@ -416,6 +414,29 @@ describe("Choir-Dio Worker Backend (D1 + R2 + Cache API + BAML WASM)", () => {
         fetch: async () => new Response("asset-fallback-bytes", { status: 200 }),
       } as unknown as Fetcher,
     });
+    // A HEAD or range request must not leave an empty or partial recording in the cache
+    const bytes = new Uint8Array([1, 2, 3, 4]);
+    const assets = {
+      fetch: async (r: Request) =>
+        r.method === "HEAD"
+          ? new Response(null, { headers: { "Content-Type": "audio/mp4" } })
+          : r.headers.has("Range")
+            ? new Response(bytes.slice(0, 1), {
+                status: 206,
+                headers: { "Content-Type": "audio/mp4" },
+              })
+            : new Response(bytes, { headers: { "Content-Type": "audio/mp4" } }),
+    } as unknown as Fetcher;
+    for (const [name, init] of [
+      ["head", { method: "HEAD" }],
+      ["range", { headers: { Range: "bytes=0-0" } }],
+    ] as const) {
+      const url = `https://choir-dio.test/samples/pad/${name}.m4a`;
+      await dispatch(app, new Request(url, init), makeTestEnv({ ASSETS: assets }));
+      const full = await dispatch(app, new Request(url), makeTestEnv({ ASSETS: assets }));
+      expect((await full.arrayBuffer()).byteLength).toBe(4);
+    }
+
     const fallbackSampleRes = await dispatch(
       app,
       new Request("https://choir-dio.test/samples/pad/C4.m4a"),

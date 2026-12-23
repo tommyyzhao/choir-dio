@@ -1,5 +1,4 @@
 import {
-  type BamlRuntime,
   type HomeResponse,
   isPartName,
   PART_NAMES,
@@ -19,14 +18,15 @@ import {
   type SongSummary,
   type ValidationReport,
 } from "../shared/baml.js";
-import { bamlWorker } from "../shared/baml-worker.js";
 import { MAX_TEMPO_SCALE, MIN_TEMPO_SCALE } from "../shared/player-contracts.js";
+import { createRules } from "../shared/rules.js";
 import {
   type HealthResponse,
   HttpError,
   type PublishResponse,
   ValidationFailedError,
 } from "./contracts.js";
+import rulesModule from "./rules.wasm";
 import {
   ACTIVE_SERVICE_SET_ID_SQL,
   parseRolloverHour,
@@ -100,6 +100,8 @@ interface RunInsertRow {
   completed_at: string;
 }
 
+const rules = createRules(rulesModule);
+
 export interface SongDetailResult {
   notModified: boolean;
   etag: string;
@@ -110,7 +112,6 @@ export interface ChoirRepositoryDeps {
   db: D1Database;
   bucket: R2Bucket;
   cache?: Cache;
-  baml?: BamlRuntime;
   serviceTimeZone?: string;
   sundayRolloverHour?: string | number;
   now?: () => Date;
@@ -247,13 +248,12 @@ function inferSampleContentType(key: string): { contentType: string; cacheContro
 
 /**
  * Deep repository hiding Cloudflare D1 SQL, immutable versioned R2 Song JSON payloads,
- * Cache API (`caches.default`), and BAML WASM scoring/search/validation behind small domain methods.
+ * Cache API (`caches.default`), and the Rust rules behind small domain methods.
  */
 export class ChoirRepository {
   private readonly db: D1Database;
   private readonly bucket: R2Bucket;
   private readonly explicitCache?: Cache;
-  private readonly baml: BamlRuntime;
   private readonly serviceTimeZone?: string;
   private readonly sundayRolloverHour: number;
   private readonly now: () => Date;
@@ -262,7 +262,6 @@ export class ChoirRepository {
     this.db = deps.db;
     this.bucket = deps.bucket;
     this.explicitCache = deps.cache;
-    this.baml = deps.baml ?? bamlWorker;
     this.serviceTimeZone = deps.serviceTimeZone;
     this.sundayRolloverHour = parseRolloverHour(deps.sundayRolloverHour);
     this.now = deps.now ?? (() => new Date());
@@ -383,17 +382,16 @@ export class ChoirRepository {
       r2Ok = false;
     }
 
-    const pulse = await this.baml.aggregateHomePulse("health", "Health Check", [
+    const pulse = rules.homePulse("health", "Health Check", [
       { part: PartName.Soprano, count: 1 },
       { part: PartName.Alto, count: 1 },
       { part: PartName.Tenor, count: 1 },
       { part: PartName.Bass, count: 1 },
     ]);
-    const cents = this.baml.octaveEquivalentCentsDeltaSync(880, 69);
+    const cents = rules.cents(880, 69);
 
     return {
       ok: dbOk && r2Ok,
-      baml_workerd: true,
       cents,
       pulse_text: pulse.display_text,
       db_ok: dbOk,
@@ -458,11 +456,7 @@ export class ChoirRepository {
     const firstRow = setRows[0];
     let payload: HomeResponse;
     if (!firstRow) {
-      const emptyPulse = await this.baml.aggregateHomePulse(
-        "none",
-        "This Sunday",
-        zeroPartCounts(),
-      );
+      const emptyPulse = rules.homePulse("none", "This Sunday", zeroPartCounts());
       payload = {
         service_set: null,
         pulse: emptyPulse,
@@ -496,11 +490,7 @@ export class ChoirRepository {
         }
       }
 
-      const pulse = await this.baml.aggregateHomePulse(
-        serviceSet.slug,
-        serviceSet.label,
-        partCounts,
-      );
+      const pulse = rules.homePulse(serviceSet.slug, serviceSet.label, partCounts);
       payload = {
         service_set: serviceSet,
         pulse,
@@ -553,7 +543,7 @@ export class ChoirRepository {
       .all<SongRow>();
 
     const summaries = results.map(mapSongRowToSummary);
-    const ranked = trimmed.length > 0 ? await this.baml.searchSongs(summaries, trimmed) : summaries;
+    const ranked = trimmed.length > 0 ? rules.searchSongs(summaries, trimmed) : summaries;
     return {
       songs: ranked,
       query: trimmed,
@@ -752,7 +742,7 @@ export class ChoirRepository {
       completed_at: completedAtInput,
     };
 
-    const recap = await this.baml.computeRecap(runInput, phrases, lookup.previous_best_pct ?? null);
+    const recap = rules.computeRecap(runInput, phrases, lookup.previous_best_pct ?? null);
 
     // Query 2: Persist run and return ID + timestamp.
     const inserted = await this.db
@@ -867,7 +857,7 @@ export class ChoirRepository {
       }
       payloadSlugs.add(slug);
 
-      const report = await this.baml.validateSongScore(song);
+      const report = rules.validateSongScore(song);
       if (!report.is_valid) {
         failedSongs.push({ slug, report });
       }
@@ -923,7 +913,7 @@ export class ChoirRepository {
             cacheControl: "public, max-age=31536000, immutable",
           },
         });
-        const summary = await this.baml.summarizeSong(song, { r2Key, version: nextVersion });
+        const summary = rules.summarizeSong(song, r2Key, nextVersion);
         stagedSongs.push({ song, summary, r2Key });
       }),
     );
@@ -1122,7 +1112,8 @@ export class ChoirRepository {
     }
 
     if (assets) {
-      const assetRes = await assets.fetch(request);
+      // The body is cached for everyone, so never pass on a HEAD or Range from one caller.
+      const assetRes = await assets.fetch(new Request(request.url));
       const rawType = assetRes.headers.get("Content-Type") ?? "";
       if (assetRes.ok && !rawType.includes("text/html")) {
         const bodyBytes = await assetRes.arrayBuffer();

@@ -1,11 +1,6 @@
 [package]
 name = "choir_dio"
 
-[generator.web]
-output_type = "typescript/web"
-output_dir = "src/gen/baml-web"
-naming_convention = "preserve-case"
-
 [generator.node]
 output_type = "typescript/node"
 output_dir = "src/gen/baml-node"
