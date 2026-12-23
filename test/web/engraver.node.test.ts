@@ -9,7 +9,7 @@ import {
   formatVersePreview,
   lyricAt,
   resolveKeySignature,
-} from "../../src/web/notation/engraver.js";
+} from "../reference/notation/engraver.js";
 
 function loadFixture(name: string): SongScore {
   return JSON.parse(readFileSync(resolve(process.cwd(), "fixtures", name), "utf8")) as SongScore;

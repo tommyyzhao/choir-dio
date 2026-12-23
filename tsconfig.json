@@ -4,8 +4,6 @@
     "lib": ["ES2024.ArrayBuffer", "ES2023", "DOM", "DOM.Iterable"],
     "module": "ESNext",
     "moduleResolution": "bundler",
-    "jsx": "react-jsx",
-    "jsxImportSource": "preact",
     "strict": true,
     "noUncheckedIndexedAccess": true,
     "isolatedModules": true,
@@ -17,13 +15,11 @@
   },
   "include": [
     "src/**/*.ts",
-    "src/**/*.tsx",
     "test/**/*.ts",
     "scripts/**/*.ts",
     "deploy/**/*.ts",
     "tools/**/*.ts",
     "playwright.config.ts",
-    "vite.config.ts",
     "vitest.config.ts"
   ],
   "exclude": ["node_modules", "dist", ".wrangler", ".local", "src/gen"]

@@ -5,9 +5,9 @@ import {
   centsToGradientColor,
   PitchRollRenderer,
   type PitchRollRenderState,
-} from "../../src/web/stage/renderer.js";
-import { getPartColors, getVesperPalette } from "../../src/web/theme/palettes.js";
-import { DESIGN_STYLES } from "../../src/web/theme/styles.js";
+} from "../reference/stage/renderer.js";
+import { getPartColors, getVesperPalette } from "../reference/theme/palettes.js";
+import { DESIGN_STYLES } from "../reference/theme/styles.js";
 import { loadOracle, loadSongs, random } from "./oracle.js";
 
 const rust = loadOracle();
@@ -485,7 +485,7 @@ function rehearse(song: SongScore, seed: number, steps: number) {
 }
 
 // The page passes the start of the Amen, which the new view knows by itself.
-const { findAmenCodaStartBeat: findAmen } = await import("../../src/web/audio/engine.js");
+const { findAmenCodaStartBeat: findAmen } = await import("../reference/audio/engine.js");
 
 test("draws exactly like the TypeScript pitch view", () => {
   let [frames, drawn, orders, numbers] = [0, 0, 0, 0];

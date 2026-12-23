@@ -6,8 +6,8 @@ import {
   type SongScore,
   scoreForVerse,
   type VerseLyrics,
-} from "../../shared/baml.js";
-import { barStartBeat, syllableLabel } from "../../shared/player-contracts.js";
+} from "../../../src/shared/baml.js";
+import { barStartBeat, syllableLabel } from "../../../src/shared/player-contracts.js";
 
 export type NotationMode = "thumbnail" | "full";
 export type NotationLayout = "part" | "grand";

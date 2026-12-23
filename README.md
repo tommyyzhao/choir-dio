@@ -4,7 +4,7 @@ A portrait-first mobile rehearsal companion for SATB church singing—open Sunda
 
 ## Architecture
 
-- **Frontend PWA (`src/web/`)**: Preact + Vite SPA (`dist/client`), layered Canvas 2D pitch roll with a composited live marker (`src/web/stage/renderer.ts`), recorded instruments mixed by Rust/WASM in an `AudioWorklet` (`dsp/mixer.rs`, driven by `src/web/audio/engine.ts`), and streaming Rust/WASM SIMD pitch tracking in an `AudioWorklet` with TypeScript fallback (`src/web/pitch/`).
+- **Frontend PWA (`rust/app/`, `src/web/`)**: one Rust/WASM program holds the state, writes the page as HTML, engraves the sheet music, draws the pitch view and plans playback and scoring. `src/web/host.ts` passes it what the singer does and carries out its orders. Two more WASM modules run in `AudioWorklet`s: the instruments (`dsp/mixer.rs`) and the pitch detector (`dsp/yin.rs`). `bun run rules:build` rebuilds `src/web/app.wasm` (needs `nightly-2026-08-15` with `rust-src`, and `wasm-opt`). `test/app` compares it with the TypeScript it replaced (`test/reference/`).
 - **Edge API (`src/worker/`)**: Hono on Cloudflare Workers (`workerd` + `nodejs_compat`), serving static PWA assets via Workers Static Assets, relational state in Cloudflare D1 (`DB`), and immutable versioned `SongScore` JSON + audio samples in Cloudflare R2 (`BUCKET`).
 - **BAML Single Source of Truth (`baml_src/`)**:
   - `schema.baml` — Canonical domain contracts (`SongScore`, `ServiceSet`, `PracticeRunInput`, `RecapSummary`, `HomePulse`, `ValidationReport`).

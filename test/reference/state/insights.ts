@@ -5,7 +5,7 @@ import {
   type PhraseScore,
   type PitchSample,
   type SongScore,
-} from "../../shared/baml.js";
+} from "../../../src/shared/baml.js";
 import {
   CHORAL_POCKET_CENTS,
   effectiveMusicalBpm,
@@ -13,7 +13,7 @@ import {
   octaveEquivalentCents,
   type ScaffoldMode,
   scoreUnitsPerBeat,
-} from "../../shared/player-contracts.js";
+} from "../../../src/shared/player-contracts.js";
 
 export type MasteryTier = 0 | 1 | 2 | 3 | 4;
 

@@ -217,7 +217,7 @@ Because 300-DPI scanned hymnals (`Advent 2.pdf`, `Advent 3.pdf`) still cause occ
 
 | Layer | Technology | Cost / Fit |
 |---|---|---|
-| **Frontend (PWA)** | Lean TypeScript SPA (Svelte 5 or Preact + Vite), Canvas 2D pitch-roll, Web Audio + AudioWorklet DSP | Served via Cloudflare Workers Static Assets (included) |
+| **Frontend (PWA)** | One Rust/WASM program (`rust/app`) with a small TypeScript host, Canvas 2D pitch view, `AudioWorklet` DSP | Served via Cloudflare Workers Static Assets (included) |
 | **API & Edge Logic** | Cloudflare Worker (TypeScript + BAML WASM runtime) | Included in $5/mo Workers Paid (10M req/mo) |
 | **Relational DB** | **Cloudflare D1** (SQLite) | Included (5 GB storage, 25B rows read/mo) |
 | **Object Storage** | **Cloudflare R2** (versioned Song JSON + cached piano/pad audio samples) | Free tier (10 GB storage, zero egress fees) |

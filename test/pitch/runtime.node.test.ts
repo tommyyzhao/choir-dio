@@ -1,10 +1,10 @@
 import { expect, it } from "bun:test";
 import { readFileSync } from "node:fs";
-import { CaptureClock } from "../../src/web/pitch/clock";
-import { WorkletPitchTracker } from "../../src/web/pitch/tracker";
-import { PitchFrameProcessor } from "../../src/web/pitch/yin";
-import { YinWorkletProcessor } from "../../src/web/pitch/yin-worklet";
 import { melody, PilotScore } from "../../tools/pitch-bench/pilot-score";
+import { CaptureClock } from "../reference/pitch/clock";
+import { WorkletPitchTracker } from "../reference/pitch/tracker";
+import { PitchFrameProcessor } from "../reference/pitch/yin";
+import { YinWorkletProcessor } from "../reference/pitch/yin-worklet";
 
 const kernel = new WebAssembly.Module(new Uint8Array(readFileSync("src/web/pitch/yin.wasm")));
 function withClock(sr: number, run: () => void) {

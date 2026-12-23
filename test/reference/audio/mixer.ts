@@ -1,4 +1,4 @@
-import type { SampleManifestEntry } from "../../shared/player-contracts.js";
+import type { SampleManifestEntry } from "../../../src/shared/player-contracts.js";
 
 declare const __CHOIR_DIO_MIXER_URL__: string;
 declare const __CHOIR_DIO_MIXER_PLAIN_URL__: string;

@@ -4,7 +4,7 @@ import {
   type PartName,
   type SongScore,
   scoreForVerse,
-} from "../../shared/baml.js";
+} from "../../../src/shared/baml.js";
 import {
   type AccompanimentReference,
   type AudioEngine,
@@ -18,7 +18,7 @@ import {
   type StagePlaybackState,
   scoreUnitsPerBeat,
   type TimbreId,
-} from "../../shared/player-contracts.js";
+} from "../../../src/shared/player-contracts.js";
 import { CADENCE_LINE, CUE_LINE, Mixer, SYNTH } from "./mixer.js";
 import { SampleBank, type SampleBankFetchLike, type SampleNeed } from "./samples.js";
 import { type Line, playsSoft, touchNote } from "./touch.js";

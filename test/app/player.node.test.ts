@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { PART_NAMES } from "../../src/shared/baml.js";
-import { WebAudioEngine } from "../../src/web/audio/engine.js";
+import { WebAudioEngine } from "../reference/audio/engine.js";
 import { loadOracle, loadSongs, random, same } from "./oracle.js";
 
 const rust = loadOracle();

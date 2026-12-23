@@ -8,7 +8,7 @@ import {
   type CanvasElementLike,
   PitchRollRenderer,
   type PitchRollRenderState,
-} from "../../src/web/stage/renderer.js";
+} from "../reference/stage/renderer.js";
 
 // Counts draw passes on a no-op 2D context: a stage pass starts with the full background fill,
 // a layer pass (overlay, ink, strip-less fixed layer) with clearRect.

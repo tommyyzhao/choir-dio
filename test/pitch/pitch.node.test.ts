@@ -1,14 +1,14 @@
 import { describe, expect, it, vi } from "bun:test";
 import { bamlNode } from "../../src/shared/baml-node.js";
 import { type AccompanimentReference, midiToHz } from "../../src/shared/player-contracts.js";
-import { WorkletPitchTracker } from "../../src/web/pitch/tracker.js";
+import { WorkletPitchTracker } from "../reference/pitch/tracker.js";
 import {
   isSpeakerBleedUncertain,
   PitchFrameProcessor,
   VibratoCenterSmoother,
   YinDetector,
-} from "../../src/web/pitch/yin.js";
-import { YinWorkletProcessor } from "../../src/web/pitch/yin-worklet.js";
+} from "../reference/pitch/yin.js";
+import { YinWorkletProcessor } from "../reference/pitch/yin-worklet.js";
 
 function makeVocalSignal(params: {
   hz: number;

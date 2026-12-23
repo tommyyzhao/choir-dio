@@ -4,7 +4,10 @@ export async function servePilot(port = 46149) {
   const assets = new Map<string, [string | Blob, string]>([
     ["/", [Bun.file("tools/pitch-bench/pilot.html"), "text/html; charset=utf-8"]],
     ["/pilot.js", [await bundle("tools/pitch-bench/pilot.ts"), "application/javascript"]],
-    ["/worklet.js", [await bundle("src/web/pitch/yin-worklet.ts"), "application/javascript"]],
+    [
+      "/worklet.js",
+      [await bundle("test/reference/pitch/yin-worklet.ts"), "application/javascript"],
+    ],
     ["/yin.wasm", [Bun.file("src/web/pitch/yin.wasm"), "application/wasm"]],
   ]);
   return Bun.serve({

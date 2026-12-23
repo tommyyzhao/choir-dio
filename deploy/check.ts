@@ -117,10 +117,22 @@ export async function runChecks(options: CheckOptions = {}): Promise<CheckResult
       throw new Error("check: dependencies missing (run bun install)");
     }
 
+    const unitTests = [...new Bun.Glob("{test,tools}/**/*.node.test.ts").scanSync(rootDir)].map(
+      (f) => `./${f}`,
+    );
     const tasks: Array<Promise<ExecResult>> = [
       runCmd("biome", [biomeBin, "check", "."], rootDir),
       runCmd("tsc", [tscBin, "--noEmit"], rootDir),
-      runCmd("bun-test", ["bun", "test", ".node.test.ts"], rootDir),
+      runCmd(
+        "bun-test",
+        ["bun", "test", ...unitTests.filter((f) => !f.includes("/app/"))],
+        rootDir,
+      ),
+      runCmd(
+        "rust-vs-ts",
+        ["bun", "test", ...unitTests.filter((f) => f.includes("/app/"))],
+        rootDir,
+      ),
     ];
 
     if (!skipBaml) {

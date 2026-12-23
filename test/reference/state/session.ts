@@ -14,7 +14,7 @@ import {
   type SongDetailResponse,
   type SongScore,
   type SongSearchResponse,
-} from "../../shared/baml.js";
+} from "../../../src/shared/baml.js";
 import {
   CHORAL_POCKET_CENTS,
   MAX_TEMPO_SCALE,
@@ -24,7 +24,7 @@ import {
   type PitchZoomMode,
   type ScaffoldMode,
   type TimbreId,
-} from "../../shared/player-contracts.js";
+} from "../../../src/shared/player-contracts.js";
 import {
   type MasteryRecord,
   type RunContext,

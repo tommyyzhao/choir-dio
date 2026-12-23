@@ -1,4 +1,4 @@
-import type { PartName } from "../../shared/baml.js";
+import type { PartName } from "../../../src/shared/baml.js";
 
 export interface PartColorTokens {
   main: string;

@@ -1,4 +1,4 @@
-import { WorkletPitchTracker } from "../../src/web/pitch/tracker";
+import { WorkletPitchTracker } from "../../test/reference/pitch/tracker";
 import { kernel, streaming } from "./kernel";
 import { distribution, firstCorrect, latency, type Point } from "./metrics";
 import { stage } from "./stage";

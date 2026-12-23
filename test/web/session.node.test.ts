@@ -2,13 +2,13 @@ import { describe, expect, it } from "bun:test";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { PartName, type SongScore } from "../../src/shared/baml.js";
-import { scoreTime } from "../../src/web/pitch/clock.js";
+import { scoreTime } from "../reference/pitch/clock.js";
 import {
   alignUnreportedLatency,
   ClientSession,
   type FetchLike,
   scoreSamplesLocally,
-} from "../../src/web/state/session.js";
+} from "../reference/state/session.js";
 
 function createMemoryStorage(): Storage {
   const map = new Map<string, string>();

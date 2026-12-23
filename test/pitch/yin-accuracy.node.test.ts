@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { YinDetector } from "../../src/web/pitch/yin.js";
+import { YinDetector } from "../reference/pitch/yin.js";
 
 const WIN = 2048;
 

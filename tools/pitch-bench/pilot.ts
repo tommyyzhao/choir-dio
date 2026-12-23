@@ -1,5 +1,5 @@
-import { scoreTime } from "../../src/web/pitch/clock";
-import { WorkletPitchTracker } from "../../src/web/pitch/tracker";
+import { scoreTime } from "../../test/reference/pitch/clock";
+import { WorkletPitchTracker } from "../../test/reference/pitch/tracker";
 import { beatSec, delayMs, melody, PilotScore } from "./pilot-score";
 
 const key = "choir-dio.six-notes.v1";

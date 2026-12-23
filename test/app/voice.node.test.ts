@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { PitchFrameProcessor } from "../../src/web/pitch/yin.js";
+import { PitchFrameProcessor } from "../reference/pitch/yin.js";
 import { loadOracle, random, same } from "./oracle.js";
 
 const rust = loadOracle();

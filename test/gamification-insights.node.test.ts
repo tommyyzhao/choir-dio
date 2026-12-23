@@ -19,14 +19,14 @@ import {
   MASTERY_TIER_META,
   pickNextStep,
   type RunContext,
-} from "../src/web/state/insights.js";
+} from "./reference/state/insights.js";
 import {
   bestKey,
   ClientSession,
   computeLocalRecap,
   type FetchLike,
   scoreSamplesLocally,
-} from "../src/web/state/session.js";
+} from "./reference/state/session.js";
 
 function createMemoryStorage(): Storage {
   const map = new Map<string, string>();

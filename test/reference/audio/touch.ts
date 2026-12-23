@@ -1,5 +1,5 @@
-import type { NoteEvent, PartName, SongScore } from "../../shared/baml.js";
-import { scoreUnitsPerBeat, type TimbreId } from "../../shared/player-contracts.js";
+import type { NoteEvent, PartName, SongScore } from "../../../src/shared/baml.js";
+import { scoreUnitsPerBeat, type TimbreId } from "../../../src/shared/player-contracts.js";
 
 /** What a player's hands add to a written note. */
 export interface Touch {

@@ -1,8 +1,8 @@
 import { expect, test } from "bun:test";
 import { PART_NAMES, type PitchSample } from "../../src/shared/baml.js";
 import { effectiveScoreUnitsPerMin } from "../../src/shared/player-contracts.js";
-import { computeRunInsights } from "../../src/web/state/insights.js";
-import { alignUnreportedLatency, scoreSamplesLocally } from "../../src/web/state/session.js";
+import { computeRunInsights } from "../reference/state/insights.js";
+import { alignUnreportedLatency, scoreSamplesLocally } from "../reference/state/session.js";
 import { loadOracle, loadSongs, random, same } from "./oracle.js";
 
 const rust = loadOracle();

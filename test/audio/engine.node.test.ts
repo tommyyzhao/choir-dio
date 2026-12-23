@@ -22,10 +22,10 @@ import {
   strikeOnce,
   VERSE_GAP_BEATS,
   WebAudioEngine,
-} from "../../src/web/audio/engine.js";
-import { type Mixer, pack as packRecording } from "../../src/web/audio/mixer.js";
-import { SampleBank } from "../../src/web/audio/samples.js";
-import { touchNote } from "../../src/web/audio/touch.js";
+} from "../reference/audio/engine.js";
+import { type Mixer, pack as packRecording } from "../reference/audio/mixer.js";
+import { SampleBank } from "../reference/audio/samples.js";
+import { touchNote } from "../reference/audio/touch.js";
 
 function loadFixture(name: string): SongScore {
   const raw = readFileSync(resolve(process.cwd(), "fixtures", name), "utf8");

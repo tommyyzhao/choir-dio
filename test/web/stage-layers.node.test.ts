@@ -9,7 +9,7 @@ import {
   PitchRollRenderer,
   type PitchRollRenderState,
   type StripElementLike,
-} from "../../src/web/stage/renderer.js";
+} from "../reference/stage/renderer.js";
 
 // No-op 2D context counting passes: a full background fill (strip) or a clearRect (layers).
 function mock() {

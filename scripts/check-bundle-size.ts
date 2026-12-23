@@ -27,13 +27,11 @@ const KIB = 1024;
 const MIB = 1024 * 1024;
 
 const BUDGETS = {
-  // ponytail: +3 KiB (2026-12-18) bought 25x cheaper YIN + on-demand Stage rendering, +1 KiB the mic
-  // voicing gate; JS is full, so trim before the next feature or go v2 (Rust/WASM).
-  clientJsMainGzipBytes: 88 * KIB,
-  clientJsTotalGzipBytes: 89 * KIB,
+  clientJsMainGzipBytes: 9 * KIB,
+  clientJsTotalGzipBytes: 12 * KIB,
   clientCssTotalGzipBytes: 20 * KIB,
-  // Pitch detector with echo filter 13 KiB, mixer 30 KiB.
-  wasmGzipBytes: 46 * KIB,
+  // The app 131 KiB, pitch detector 13, mixer 30.
+  wasmGzipBytes: 178 * KIB,
   // Whole library; a song downloads only the notes it uses.
   samplesRawTotalBytes: 6 * MIB,
   workerGzipTotalBytes: Math.round(0.2 * MIB),
@@ -162,7 +160,7 @@ export function runBundleBudgetCheck(options: BudgetCheckOptions = {}): boolean 
 
   const rows: BudgetRow[] = [
     {
-      label: "Client WASM gzip (pitch, mixer)",
+      label: "Client WASM gzip (app, pitch, mixer)",
       actualBytes: wasmSize,
       budgetBytes: BUDGETS.wasmGzipBytes,
       status: wasmSize > 0 && wasmSize <= BUDGETS.wasmGzipBytes ? "PASS" : "FAIL",

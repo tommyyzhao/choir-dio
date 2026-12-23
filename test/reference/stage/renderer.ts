@@ -7,7 +7,7 @@ import {
   type SongScore,
   scoreForVerse,
   type VerseLyrics,
-} from "../../shared/baml.js";
+} from "../../../src/shared/baml.js";
 import {
   barStartBeat,
   CHORAL_POCKET_CENTS,
@@ -19,7 +19,7 @@ import {
   type PitchZoomMode,
   syllableLabel,
   type VoiceToggleMap,
-} from "../../shared/player-contracts.js";
+} from "../../../src/shared/player-contracts.js";
 import { findAmenCodaStartBeat } from "../audio/engine.js";
 import { DEFAULT_PART_PALETTE, getPartColors, type PartPaletteScheme } from "../theme/palettes.js";
 import { LIGHT_STAGE_CANVAS_THEME, type StageCanvasTheme } from "../theme/styles.js";

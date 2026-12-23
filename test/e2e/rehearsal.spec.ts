@@ -58,7 +58,7 @@ interface ChoirDioWindowHook {
   getState: () => StageHookSnapshot;
 }
 
-type HookedWindow = Window & { __choirDioTest?: ChoirDioWindowHook };
+type HookedWindow = Omit<Window, "__choirDioTest"> & { __choirDioTest?: ChoirDioWindowHook };
 
 function midiToHz(midi: number): number {
   return 440 * 2 ** ((midi - 69) / 12);

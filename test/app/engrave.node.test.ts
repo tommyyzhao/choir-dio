@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { PART_NAMES, type ScaleMode, type SongScore } from "../../src/shared/baml.js";
-import { findAmenCodaStartBeat } from "../../src/web/audio/engine.js";
+import { findAmenCodaStartBeat } from "../reference/audio/engine.js";
 import {
   clefForPart,
   type EngravedSheet,
@@ -9,7 +9,7 @@ import {
   formatVersePreview,
   lyricAt,
   resolveKeySignature,
-} from "../../src/web/notation/engraver.js";
+} from "../reference/notation/engraver.js";
 import { loadOracle, loadSongs, random, same } from "./oracle.js";
 
 const rust = loadOracle();

@@ -1,4 +1,4 @@
-import { YinDetector } from "../../src/web/pitch/yin";
+import { YinDetector } from "../../test/reference/pitch/yin";
 import { distribution } from "./metrics";
 
 // Time batches to reduce timer quantization on non-isolated browser pages.
@@ -27,8 +27,8 @@ export function kernel(rate: number) {
   return { windowsPerBatch: frames.length, batchMs: distribution(durations), checksum };
 }
 
-import { loadKernel } from "../../src/web/pitch/load-kernel";
-import { YinWorkletProcessor } from "../../src/web/pitch/yin-worklet";
+import { loadKernel } from "../../test/reference/pitch/load-kernel";
+import { YinWorkletProcessor } from "../../test/reference/pitch/yin-worklet";
 
 // Compare the same block adapter including incoming copies, ring and dispatch.
 // Synchronous port stand-in. No browser scheduling or microphone in the timer.

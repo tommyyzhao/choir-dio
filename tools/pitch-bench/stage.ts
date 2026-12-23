@@ -1,6 +1,6 @@
 import score from "../../fixtures/o-come-o-come-emmanuel.json";
 import type { SongScore } from "../../src/shared/baml";
-import { PitchRollRenderer, type StripElementLike } from "../../src/web/stage/renderer";
+import { PitchRollRenderer, type StripElementLike } from "../../test/reference/stage/renderer";
 
 // Observes the production marker, including its release fade.
 export function stage(canvas: () => StripElementLike) {

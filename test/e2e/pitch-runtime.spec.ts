@@ -1,5 +1,17 @@
 import { expect, test } from "@playwright/test";
 
+declare global {
+  interface Window {
+    __choirDioTest?: {
+      getState(): {
+        status: string;
+        traceCount: number;
+        micDiagnostics?: { workletFramesReceived: number; latestHz: number };
+      };
+    };
+  }
+}
+
 // page.route cannot see service-worker fetches, so an active worker would unblock the kernel.
 test.use({ serviceWorkers: "block" });
 

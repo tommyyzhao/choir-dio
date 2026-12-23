@@ -1,10 +1,10 @@
-import type { PitchSample } from "../../shared/baml.js";
+import type { PitchSample } from "../../../src/shared/baml.js";
 import type {
   AccompanimentReference,
   PitchFrame,
   PitchTracker,
   PitchTrackerConfig,
-} from "../../shared/player-contracts.js";
+} from "../../../src/shared/player-contracts.js";
 import { loadKernel } from "./load-kernel.js";
 import { PitchFrameProcessor, type YinDetectionResult, YinDetector } from "./yin.js";
 

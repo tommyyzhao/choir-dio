@@ -3,7 +3,7 @@ import {
   type SampleManifestEntry,
   type SamplePackManifest,
   type TimbreId,
-} from "../../shared/player-contracts.js";
+} from "../../../src/shared/player-contracts.js";
 import type { Mixer } from "./mixer.js";
 
 /** Recordings decoded at once. Each is briefly held at full size. */

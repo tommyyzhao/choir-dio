@@ -1,12 +1,12 @@
 import { readFileSync } from "node:fs";
 import type { PitchFrame } from "../../src/shared/player-contracts";
-import { PitchFrameProcessor } from "../../src/web/pitch/yin";
+import { PitchFrameProcessor } from "../../test/reference/pitch/yin";
 import {
   WORKLET_BATCH_HOPS,
   WORKLET_READING_STRIDE,
   YinWorkletProcessor,
-} from "../../src/web/pitch/yin-worklet";
-import type { StripElementLike } from "../../src/web/stage/renderer";
+} from "../../test/reference/pitch/yin-worklet";
+import type { StripElementLike } from "../../test/reference/stage/renderer";
 import { distribution } from "./metrics";
 import { stage } from "./stage";
 

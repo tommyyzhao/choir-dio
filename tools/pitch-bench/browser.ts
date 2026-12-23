@@ -25,7 +25,7 @@ document.querySelector("button").onclick=async event=>{
 }
 </script>`;
 const trial = await bundle("tools/pitch-bench/trial.ts");
-const worklet = await bundle("src/web/pitch/yin-worklet.ts");
+const worklet = await bundle("test/reference/pitch/yin-worklet.ts");
 const server = Bun.serve({
   hostname: "127.0.0.1",
   port: 0,

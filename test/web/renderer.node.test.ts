@@ -14,7 +14,7 @@ import {
   NOW_LINE_RATIO,
   PALETTE,
   PitchRollRenderer,
-} from "../../src/web/stage/renderer.js";
+} from "../reference/stage/renderer.js";
 
 function loadFixture(name: string): SongScore {
   const path = resolve(process.cwd(), "fixtures", name);
