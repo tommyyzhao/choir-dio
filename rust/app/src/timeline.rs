@@ -1,5 +1,6 @@
 //! Which note sounds at which beat, across verses, loops and the Amen.
 use crate::score::*;
+use crate::small::sort;
 
 pub const BEAT_TOLERANCE: f64 = 0.02;
 /// Rest before each verse after the first, so singers can find the new line.
@@ -47,7 +48,6 @@ pub struct Slice {
     pub at: f64,
 }
 
-#[derive(Default)]
 pub struct Timeline {
     pub score: Score,
     /// The common notes, then those of verses with their own.
@@ -100,7 +100,7 @@ pub fn amen_start(score: &Score) -> f64 {
 
 fn by_number(score: &Score) -> Vec<&Verse> {
     let mut verses: Vec<&Verse> = score.verses.iter().collect();
-    verses.sort_by_key(|v| v.number);
+    sort(&mut verses, |v| v.number as f64);
     verses
 }
 
@@ -108,7 +108,7 @@ fn events(notes: &[Note]) -> Vec<Event> {
     let mut out: Vec<Event> = (notes.iter())
         .map(|&note| Event { note, strikes: true, onset: note.start, release: note.end() })
         .collect();
-    out.sort_by(|a, b| a.note.start.total_cmp(&b.note.start));
+    sort(&mut out, |e| e.note.start);
     for i in 1..out.len() {
         let (prev, cur) = (out[i - 1], &mut out[i]);
         let joined = (cur.note.start - prev.note.end()).abs() <= BEAT_TOLERANCE;
@@ -126,6 +126,13 @@ fn events(notes: &[Note]) -> Vec<Event> {
         from += tied + 1;
     }
     out
+}
+
+/// A song without notes, so that nothing needs to ask whether there is one.
+impl Default for Timeline {
+    fn default() -> Timeline {
+        Timeline::new(Score::read(&crate::json::NULL))
+    }
 }
 
 impl Timeline {
@@ -199,7 +206,8 @@ impl Timeline {
             for e in events {
                 let (start, end) = (e.note.start, e.note.end());
                 let beat = if start >= from - 1e-6 && start < to - 1e-6 {
-                    if !e.strikes && !(head && (start - from).abs() <= BEAT_TOLERANCE) {
+                    let resumes = head && (start - from).abs() <= BEAT_TOLERANCE;
+                    if !e.strikes && !resumes {
                         continue;
                     }
                     start

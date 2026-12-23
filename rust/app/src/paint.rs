@@ -1,24 +1,42 @@
 //! Canvas drawing as a list of numbers. The host reads it in one pass, so a frame crosses into
 //! JavaScript once instead of once per line.
-use std::collections::HashMap;
-
 /// Colours, fonts and words, sent to the host once and then named by number.
 #[derive(Default)]
 pub struct Words {
-    known: HashMap<String, u32>,
+    known: Vec<String>,
+    /// Finds a word by its hash: its number plus one, or 0 for a free place.
+    places: Vec<u32>,
     /// Not yet with the host, in order of their numbers.
     pub fresh: Vec<String>,
 }
 
 impl Words {
     pub fn id(&mut self, word: &str) -> u32 {
-        if let Some(id) = self.known.get(word) {
-            return *id;
+        if self.known.len() * 2 >= self.places.len() {
+            self.places = vec![0; (self.places.len() * 2).max(256)];
+            for i in 0..self.known.len() {
+                let at = self.place(&self.known[i]);
+                self.places[at] = i as u32 + 1;
+            }
         }
-        let id = self.known.len() as u32;
-        self.known.insert(word.into(), id);
-        self.fresh.push(word.into());
-        id
+        let at = self.place(word);
+        if self.places[at] == 0 {
+            self.known.push(word.into());
+            self.fresh.push(word.into());
+            self.places[at] = self.known.len() as u32;
+        }
+        self.places[at] - 1
+    }
+
+    /// Where a word is, or would be.
+    fn place(&self, word: &str) -> usize {
+        let hash = word.bytes().fold(0x811c_9dc5u32, |h, b| (h ^ b as u32).wrapping_mul(0x0100_0193));
+        let mask = self.places.len() - 1;
+        let mut at = hash as usize & mask;
+        while self.places[at] != 0 && self.known[self.places[at] as usize - 1] != word {
+            at = (at + 1) & mask;
+        }
+        at
     }
 }
 
@@ -88,6 +106,11 @@ impl Pen<'_> {
     pub fn fill_text(&mut self, text: &str, x: f64, y: f64) {
         let id = self.words.id(text);
         self.out.extend([40.0, id as f32, x as f32, y as f32]);
+    }
+    /// Squeezed if it would be wider than `max`.
+    pub fn fill_text_within(&mut self, text: &str, x: f64, y: f64, max: f64) {
+        let id = self.words.id(text);
+        self.out.extend([41.0, id as f32, x as f32, y as f32, max as f32]);
     }
 }
 

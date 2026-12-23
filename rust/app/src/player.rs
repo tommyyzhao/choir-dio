@@ -1,6 +1,7 @@
 //! The transport: what sounds when, and where the song is at a given moment of the audio clock.
 use crate::json::Json;
 use crate::score::*;
+use crate::small::sort;
 use crate::timeline::*;
 use crate::touch::*;
 
@@ -774,7 +775,7 @@ impl Player {
                 t.neighbour = beside(next, next.map_or(0.0, |n| n.note.start - e.note.end()));
             }
         }
-        t.sounding.sort_unstable();
+        sort(&mut t.sounding, |m| *m as f64);
         t.phrase = score.phrase_at(beat);
         t
     }

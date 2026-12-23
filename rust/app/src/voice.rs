@@ -1,6 +1,7 @@
 //! From raw pitch readings to what the singer sees: steady, matched to the note, and theirs.
 use crate::player::Target;
 use crate::score::*;
+use crate::small::sort;
 
 /// One reading of the microphone, about 190 a second.
 #[derive(Clone, Copy, Debug)]
@@ -77,7 +78,7 @@ impl Smoother {
         self.recent.push((at, raw));
         let mut near: Vec<f64> =
             self.recent.iter().filter(|r| r.0 >= at - SMOOTH_SEC).map(|r| r.1).collect();
-        near.sort_unstable_by(f64::total_cmp);
+        sort(&mut near, |v| *v);
         let mid = near.len() / 2;
         let median = if near.len() % 2 == 1 { near[mid] } else { (near[mid - 1] + near[mid]) / 2.0 };
         let level = match self.level {

@@ -1,13 +1,3 @@
-declare const sampleRate: number;
-declare const currentFrame: number;
-declare class AudioWorkletProcessor {
-  readonly port: MessagePort;
-}
-declare function registerProcessor(name: string, ctor: new (options: Options) => unknown): void;
-
-interface Options {
-  processorOptions: { bytes: ArrayBuffer };
-}
 type Api = { memory: WebAssembly.Memory } & Record<string, (...args: unknown[]) => number>;
 
 /** Hands messages to the Rust mixer by export name, and its output to the browser. */
@@ -15,7 +5,7 @@ class MixerProcessor extends AudioWorkletProcessor {
   private readonly api: Api;
   private out = new Float32Array(0);
 
-  constructor({ processorOptions: { bytes } }: Options) {
+  constructor({ processorOptions: { bytes } }: WorkletOptions) {
     super();
     const api = new WebAssembly.Instance(new WebAssembly.Module(bytes)).exports as unknown as Api;
     this.api = api;

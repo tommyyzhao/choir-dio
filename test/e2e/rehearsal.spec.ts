@@ -370,10 +370,10 @@ test.describe("choir-dio E2E rehearsal smoke", () => {
     await expect(page.getByTestId("stage-verse-badge")).toHaveText("V1");
     await expect(page.getByTestId("live-voice-companion")).toHaveCount(0);
     const v1SplitCount = await page
-      .locator('[data-testid="sheet-music-stage"] text[data-verse="1"][data-active-verse="true"]')
+      .locator('[data-testid="sheet-music-stage"] [data-verse="1"][data-active-verse="true"] text')
       .count();
     const v2SplitCount = await page
-      .locator('[data-testid="sheet-music-stage"] text[data-verse="2"]')
+      .locator('[data-testid="sheet-music-stage"] [data-verse="2"] text')
       .count();
     expect(v1SplitCount).toBeGreaterThan(0);
     expect(v2SplitCount).toBe(0);
@@ -398,16 +398,16 @@ test.describe("choir-dio E2E rehearsal smoke", () => {
     await expect(page.getByTestId("sheet-music-stage")).toBeVisible();
     await expect(page.getByTestId("pitch-roll-canvas")).toBeHidden();
     const v1FullCount = await page
-      .locator('[data-testid="sheet-music-stage"] text[data-verse="1"][data-active-verse="true"]')
+      .locator('[data-testid="sheet-music-stage"] [data-verse="1"][data-active-verse="true"] text')
       .count();
     const v2FullCount = await page
-      .locator('[data-testid="sheet-music-stage"] text[data-verse="2"][data-active-verse="false"]')
+      .locator('[data-testid="sheet-music-stage"] [data-verse="2"][data-active-verse="false"] text')
       .count();
     expect(v1FullCount).toBeGreaterThan(0);
     expect(v2FullCount).toBeGreaterThan(0);
     // A click on a word goes to that word of that verse.
     for (const verse of [2, 1]) {
-      const words = page.locator(`[data-testid="sheet-music-stage"] text[data-verse="${verse}"]`);
+      const words = page.locator(`[data-testid="sheet-music-stage"] [data-verse="${verse}"] text`);
       const box = await words.nth(2).boundingBox();
       if (!box) throw new Error(`verse ${verse} is not on the page`);
       await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
@@ -491,7 +491,7 @@ test.describe("choir-dio E2E rehearsal smoke", () => {
     await expect(page.getByTestId("bpm-display")).toContainText("78 BPM");
     await expect(page.getByTestId("stage-verse-badge")).toHaveText("V2");
     const v2ActiveCount = await page
-      .locator('[data-testid="sheet-music-stage"] text[data-verse="2"][data-active-verse="true"]')
+      .locator('[data-testid="sheet-music-stage"] [data-verse="2"][data-active-verse="true"] text')
       .count();
     expect(v2ActiveCount).toBeGreaterThan(0);
 

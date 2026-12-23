@@ -30,9 +30,12 @@ function sha256Hex(chunks: ReadonlyArray<string | Uint8Array>): string {
  * Native Bun.build() production client bundler (~25ms end-to-end vs ~500ms+ Vite).
  * Emits content-hashed ES modules + CSS, copies public/, rewrites index.html, and stamps sw.js.
  */
-export async function buildClient(rootDir = process.cwd()): Promise<BuildClientResult> {
+export async function buildClient(
+  rootDir = process.cwd(),
+  out = "dist/client",
+): Promise<BuildClientResult> {
   const t0 = performance.now();
-  const outDir = resolve(rootDir, "dist/client");
+  const outDir = resolve(rootDir, out);
   const assetsDir = join(outDir, "assets");
 
   rmSync(outDir, { recursive: true, force: true });
@@ -49,6 +52,7 @@ export async function buildClient(rootDir = process.cwd()): Promise<BuildClientR
     writeFileSync(join(assetsDir, name), bytes);
     return `/assets/${name}`;
   };
+  const appUrl = wasm("src/web/app.wasm");
   const kernelUrl = wasm("src/web/pitch/yin.wasm");
   const mixerUrl = wasm("src/web/audio/mixer.wasm");
   const mixerPlainUrl = wasm("src/web/audio/mixer-plain.wasm");
@@ -69,12 +73,12 @@ export async function buildClient(rootDir = process.cwd()): Promise<BuildClientR
     }
     return basename(out.path);
   };
-  const workletJs = await worklet("src/web/pitch/yin-worklet.ts");
+  const workletJs = await worklet("src/web/pitch/pitch-worklet.ts");
   const mixerJs = await worklet("src/web/audio/mixer-worklet.ts");
 
-  // 2. Build Preact app bundle + minified stylesheet with exact worklet URL inlined.
+  // 2. Build the page's host + minified stylesheet with exact asset URLs inlined.
   const appRes = await Bun.build({
-    entrypoints: [resolve(rootDir, "src/web/main.tsx")],
+    entrypoints: [resolve(rootDir, "src/web/host.ts")],
     outdir: assetsDir,
     target: "browser",
     format: "esm",
@@ -82,6 +86,7 @@ export async function buildClient(rootDir = process.cwd()): Promise<BuildClientR
     splitting: false,
     naming: "index-[hash].[ext]",
     define: {
+      __CHOIR_DIO_APP_URL__: JSON.stringify(appUrl),
       __CHOIR_DIO_KERNEL_URL__: JSON.stringify(kernelUrl),
       __CHOIR_DIO_MIXER_URL__: JSON.stringify(mixerUrl),
       __CHOIR_DIO_MIXER_PLAIN_URL__: JSON.stringify(mixerPlainUrl),
@@ -105,17 +110,20 @@ export async function buildClient(rootDir = process.cwd()): Promise<BuildClientR
 
   // 3. Rewrite index.html with hashed script + stylesheet tags.
   const rawHtml = readFileSync(resolve(rootDir, "index.html"), "utf8");
-  const scriptTag = '<script type="module" src="/src/web/main.tsx"></script>';
+  const scriptTag = '<script type="module" src="/src/web/host.ts"></script>';
   if (!rawHtml.includes(scriptTag)) {
     throw new Error(`Expected ${scriptTag} in index.html`);
   }
-  const headInject = mainCss
-    ? `    <script type="module" crossorigin src="/assets/${mainJs}"></script>\n    <link rel="stylesheet" crossorigin href="/assets/${mainCss}" />\n  </head>`
-    : `    <script type="module" crossorigin src="/assets/${mainJs}"></script>\n  </head>`;
+  const headInject = [
+    `<script type="module" crossorigin src="/assets/${mainJs}"></script>`,
+    `<link rel="preload" as="fetch" crossorigin href="${appUrl}" />`,
+    mainCss ? `<link rel="stylesheet" crossorigin href="/assets/${mainCss}" />` : "",
+    "</head>",
+  ].join("");
   const builtHtml = rawHtml
     .replace(`    ${scriptTag}\n`, "")
     .replace(scriptTag, "")
-    .replace("  </head>", headInject);
+    .replace("</head>", headInject);
   writeFileSync(join(outDir, "index.html"), builtHtml, "utf8");
 
   // 4. Stamp sw.js with SHA-256 build hash + immutable asset SHELL_URLS.
@@ -164,7 +172,7 @@ export async function buildClient(rootDir = process.cwd()): Promise<BuildClientR
 }
 
 if (import.meta.main) {
-  const res = await buildClient();
+  const res = await buildClient(process.cwd(), process.argv[2]);
   console.log(
     `build-client: ${res.mainJs}${res.mainCss ? ` + ${res.mainCss}` : ""} + ${res.workletJs} (sw ${res.buildVersion}) in ${Math.round(res.durationMs)}ms`,
   );

@@ -1,4 +1,5 @@
 //! Lays a song out as sheet music: where every line, note, word and bar goes, in the screen's own units.
+use crate::small::sort;
 use crate::score::{round, round_to, Lines, Note, Part, Score, Verse};
 use std::ops::Range;
 
@@ -399,7 +400,7 @@ fn space_line(bars: &[Measure], verses: &[&Verse], squeeze: f64) -> Option<Vec<V
     let here = |beat: f64| beat >= first.start - 0.001 && beat < last.end - 0.001;
     let mut beats: Vec<f64> =
         verses.iter().flat_map(|v| &v.syllables).map(|s| s.start).filter(|&b| here(b)).collect();
-    beats.sort_by(f64::total_cmp);
+    sort(&mut beats, |b| *b);
     beats.dedup();
 
     let mut nodes = vec![];
@@ -1014,7 +1015,7 @@ pub fn engrave(score: &Score, options: &Options) -> Sheet {
     let mut verses: Vec<&Verse> = vec![];
     if !thumbnail && score.lyrics {
         verses.extend(&score.verses);
-        verses.sort_by_key(|v| v.number);
+        sort(&mut verses, |v| v.number as f64);
     }
     let wanted = options.verse.unwrap_or(1);
     let active = verses.iter().find(|v| v.number == wanted).or(verses.first()).copied();

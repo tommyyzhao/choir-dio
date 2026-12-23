@@ -14,6 +14,7 @@ export function loadOracle() {
     host: {
       measure: (_f: number, _n: number, at: number, length: number) =>
         6 * decode(at, length).length,
+      ...{ page() {}, orders() {}, word() {}, paint() {} },
     },
   }).exports as unknown as {
     memory: WebAssembly.Memory;

@@ -1,4 +1,5 @@
 //! Just enough JSON: serde would add 57 KiB to the download, more than the rest of this crate.
+use crate::small::{number, Decimal};
 use std::fmt::Write;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -95,7 +96,7 @@ impl Json {
         match self {
             Json::Null => out.push_str("null"),
             Json::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
-            Json::Num(n) if n.is_finite() => _ = write!(out, "{n}"),
+            Json::Num(n) if n.is_finite() => _ = write!(out, "{}", Decimal(*n, 9, true)),
             Json::Num(_) => out.push_str("null"),
             Json::Str(s) => quote(s, out),
             Json::Arr(items) => {
@@ -130,7 +131,7 @@ impl Json {
     }
 }
 
-fn quote(s: &str, out: &mut String) {
+pub fn quote(s: &str, out: &mut String) {
     out.push('"');
     for c in s.chars() {
         match c {
@@ -233,7 +234,7 @@ impl Parser<'_> {
                 while self.s.get(self.at).is_some_and(|c| b"+-.eE0123456789".contains(c)) {
                     self.at += 1;
                 }
-                std::str::from_utf8(&self.s[from..self.at]).ok()?.parse().ok().map(Json::Num)
+                std::str::from_utf8(&self.s[from..self.at]).ok().and_then(number).map(Json::Num)
             }
         }
     }

@@ -2,6 +2,7 @@
 use crate::json::Json;
 use crate::player::Mode;
 use crate::score::*;
+use crate::small::{sort, Decimal};
 
 /// One graded moment of singing, about 50 a second.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -128,7 +129,7 @@ pub fn weakest(scores: &[PhraseScore]) -> Option<&PhraseScore> {
 fn notes_sung(samples: &[&Sample], notes: &[&Note]) -> f64 {
     const EPS: f64 = 1e-3;
     let mut notes: Vec<&Note> = notes.to_vec();
-    notes.sort_by(|a, b| a.start.total_cmp(&b.start));
+    sort(&mut notes, |n| n.start);
     let mut sung = vec![false; notes.len()];
     for s in samples {
         let last = notes.partition_point(|n| n.start - EPS <= s.beat);
@@ -203,7 +204,7 @@ pub fn tip(samples: &[Sample], notes: &[Note], streak: f64) -> Option<String> {
     if all_n >= 60 && all.abs() >= 10.0 {
         return say(all, "overall");
     }
-    (streak >= 3.0).then(|| format!("Longest in-tune streak: {streak:.1}s"))
+    (streak >= 3.0).then(|| format!("Longest in-tune streak: {}s", Decimal(streak, 1, false)))
 }
 
 /// What to do after a run.
@@ -304,7 +305,7 @@ pub fn grade(samples: &[Sample], score: &Score, part: Part, with: &Setting) -> R
         s.accuracy >= 85.0 && s.voiced >= 8 && coverage(samples, notes, Some(s.phrase)) >= 0.7
     };
     let mut golden: Vec<i32> = scores.iter().filter(gold).map(|s| s.phrase).collect();
-    golden.sort_unstable();
+    sort(&mut golden, |p| *p as f64);
     let units = score.units_per_min(with.tempo);
     let streak = if units > 0.0 { longest_streak(samples, 60.0 / units) } else { 0.0 };
     Run {
