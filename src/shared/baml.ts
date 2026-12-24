@@ -431,19 +431,6 @@ export function isPartName(value: string): value is PartName {
   return value === "Soprano" || value === "Alto" || value === "Tenor" || value === "Bass";
 }
 
-export function partShortLabel(part: PartName): "S" | "A" | "T" | "B" {
-  switch (part) {
-    case PartName.Soprano:
-      return "S";
-    case PartName.Alto:
-      return "A";
-    case PartName.Tenor:
-      return "T";
-    case PartName.Bass:
-      return "B";
-  }
-}
-
 /** The song with the notes of one verse. */
 export function scoreForVerse(score: SongScore, verseNumber: number | undefined): SongScore {
   const own = score.verse_music?.find((m) => m.verses.includes(verseNumber ?? -1));

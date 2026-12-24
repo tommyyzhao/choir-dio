@@ -27,9 +27,11 @@ jobs:
       - name: Verify the checked-in SIMD detector
         run: |
           rustup toolchain install 1.94.0 --profile minimal --target wasm32-unknown-unknown
-          RUSTUP_TOOLCHAIN=1.94.0 sh dsp/build.sh
-          (cd rust/app && RUSTUP_TOOLCHAIN=1.94.0 cargo test --locked)
-          git diff --exit-code -- src/web/pitch/yin.wasm
+          export RUSTUP_TOOLCHAIN=1.94.0
+          echo "RUSTUP_TOOLCHAIN=${RUSTUP_TOOLCHAIN}" >> "${GITHUB_ENV}"
+          sh dsp/build.sh yin
+          (cd rust/app && cargo test --locked)
+          git diff --exit-code -- src/web/pitch
 
       - name: Run parallel checks, tests & bundle budgets
         run: bun deploy/check.ts --require-worker

@@ -135,8 +135,8 @@ export function runBundleBudgetCheck(options: BudgetCheckOptions = {}): boolean 
 
   const wasm = measureFiles(
     clientDir,
-    // A browser downloads one of the two mixers.
-    clientFiles.filter((file) => file.endsWith(".wasm") && !file.includes("mixer-plain")),
+    // A browser downloads one of the two builds, with SIMD or plain.
+    clientFiles.filter((file) => file.endsWith(".wasm") && !file.includes("-plain-")),
   );
   const wasmSize = wasm.reduce((sum, file) => sum + file.gzipBytes, 0);
   const jsMeasured = measureFiles(clientDir, jsFiles);

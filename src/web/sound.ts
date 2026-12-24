@@ -1,4 +1,5 @@
 declare const __CHOIR_DIO_KERNEL_URL__: string;
+declare const __CHOIR_DIO_KERNEL_PLAIN_URL__: string;
 declare const __CHOIR_DIO_WORKLET_URL__: string;
 declare const __CHOIR_DIO_MIXER_URL__: string;
 declare const __CHOIR_DIO_MIXER_PLAIN_URL__: string;
@@ -11,10 +12,11 @@ const CHUNK = 4096; // as in dsp/mixer.rs
 const BLOCK = 256;
 const BLOCK_BYTES = 262;
 /** The smallest module that uses a SIMD instruction: `() => v128.const 0`, dropped. */
-const SIMD_PROBE = Uint8Array.of(
+const PROBE = Uint8Array.of(
   ...[0, 97, 115, 109, 1, 0, 0, 0, 1, 4, 1, 96, 0, 0, 3, 2, 1, 0],
   ...[10, 23, 1, 21, 0, 253, 12, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 26, 11],
 );
+const simd = WebAssembly.validate(PROBE);
 
 interface Packer {
   memory: WebAssembly.Memory;
@@ -114,7 +116,6 @@ export class Sound {
 
   private async fetchMixer(): Promise<void> {
     const ctx = this.context();
-    const simd = WebAssembly.validate(SIMD_PROBE);
     const [bytes] = await Promise.all([
       download(simd ? __CHOIR_DIO_MIXER_URL__ : __CHOIR_DIO_MIXER_PLAIN_URL__),
       ctx.audioWorklet.addModule(__CHOIR_DIO_MIXER_WORKLET_URL__),
@@ -221,6 +222,8 @@ export class Sound {
 
   close(): void {
     this.opening++;
+    // A detector that still receives sound goes on running.
+    if (this.nodes[1] && this.capture === this.ctx) this.output?.disconnect(this.nodes[1]);
     for (const node of this.nodes.splice(0)) node.disconnect();
     this.ears?.postMessage("stop");
     this.ears = undefined;
@@ -263,7 +266,7 @@ export class Sound {
       }
       this.capture = ctx;
       const [bytes] = await Promise.all([
-        download(__CHOIR_DIO_KERNEL_URL__),
+        download(simd ? __CHOIR_DIO_KERNEL_URL__ : __CHOIR_DIO_KERNEL_PLAIN_URL__),
         ctx.audioWorklet.addModule(__CHOIR_DIO_WORKLET_URL__),
       ]);
       if (mine !== this.opening) return;

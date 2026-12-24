@@ -31,10 +31,18 @@ self.addEventListener("install", (event) => {
   event.waitUntil(
     caches
       .open(SHELL_CACHE)
-      .then((cache) => Promise.all(SHELL_URLS.map((url) => cache.add(url).catch(() => undefined))))
+      .then((cache) => Promise.all(SHELL_URLS.map((url) => keep(cache, url))))
       .then(() => self.skipWaiting()),
   );
 });
+
+/** One missing file fails the install, and the version before it, still complete, stays. */
+async function keep(cache, url) {
+  const response = await fetch(url);
+  // The server answers a file it does not have with the page.
+  if (url === "/" ? !response.ok : !isCacheableAssetResponse(response)) throw new Error(url);
+  await cache.put(url, response);
+}
 
 self.addEventListener("activate", (event) => {
   const validCaches = new Set([SHELL_CACHE, SAMPLES_CACHE, SONGS_CACHE]);
@@ -81,7 +89,7 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  // Content-hashed Vite bundles: cache-first, evicted automatically on SHELL_CACHE version bump.
+  // Content-hashed bundles: cache-first, evicted automatically on SHELL_CACHE version bump.
   if (url.pathname.startsWith("/assets/")) {
     event.respondWith(cacheFirst(request, SHELL_CACHE));
     return;

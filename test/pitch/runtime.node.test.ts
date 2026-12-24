@@ -6,7 +6,10 @@ import { WorkletPitchTracker } from "../reference/pitch/tracker";
 import { PitchFrameProcessor } from "../reference/pitch/yin";
 import { YinWorkletProcessor } from "../reference/pitch/yin-worklet";
 
-const kernel = new WebAssembly.Module(new Uint8Array(readFileSync("src/web/pitch/yin.wasm")));
+const load = (path: string) => new WebAssembly.Module(new Uint8Array(readFileSync(path)));
+const kernel = load("src/web/pitch/yin.wasm");
+/** For browsers without SIMD. */
+const plain = load("src/web/pitch/yin-plain.wasm");
 function withClock(sr: number, run: () => void) {
   const clock = globalThis as typeof globalThis & { sampleRate?: number; currentFrame?: number };
   const { sampleRate, currentFrame } = clock;
@@ -21,9 +24,9 @@ function withClock(sr: number, run: () => void) {
     else clock.currentFrame = currentFrame;
   }
 }
-function stream(sr: number, blocks: number[], simd: boolean) {
+function stream(sr: number, blocks: number[], simd: boolean, module = kernel) {
   const node = new YinWorkletProcessor({
-    processorOptions: { hopSize: 256, kernel: simd ? kernel : undefined },
+    processorOptions: { hopSize: 256, kernel: simd ? module : undefined },
   });
   expect(node.usingSimd).toBe(simd);
   const readings: number[] = [];
@@ -54,6 +57,9 @@ for (const rate of [44100, 48000])
     withClock(rate, () => {
       const rust = stream(rate, [128], true);
       expect(stream(rate, [63, 192, 1, 750, 128, 512], true)).toEqual(rust);
+      const slow = stream(rate, [128], true, plain);
+      expect(slow.length).toBe(rust.length);
+      for (const [i, value] of slow.entries()) expect(value || 0).toBeCloseTo(rust[i] || 0, 2);
       const ts = stream(rate, [63, 192, 1, 750, 128, 512], false);
       expect(ts.length).toBe(120 * 4);
       expect(rust.length).toBe(ts.length);

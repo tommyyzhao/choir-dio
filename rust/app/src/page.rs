@@ -480,7 +480,7 @@ fn picker(out: &mut String, app: &mut App, query: &str) {
         }
         put!(out, "<div data-k=\"{0}\" class=\"song-picker-group\"><span class=\"setting-label\">{0}</span><div class=\"song-picker-grid\">", Esc(name));
         for t in tiles {
-            tile(out, app, t);
+            tile(out, app, t, name);
         }
         out.push_str("</div></div>");
     }
@@ -490,7 +490,7 @@ fn picker(out: &mut String, app: &mut App, query: &str) {
     out.push_str("</div></section></div>");
 }
 
-fn tile(out: &mut String, app: &mut App, t: &Tile) {
+fn tile(out: &mut String, app: &mut App, t: &Tile, group: &str) {
     let part = app.session.part;
     let colors = tint(part, app.dark);
     let slug = Esc(&t.slug);
@@ -515,7 +515,7 @@ fn tile(out: &mut String, app: &mut App, t: &Tile) {
          <span class=\"song-picker-tile-title\">{}</span>{}</div><div class=\"song-picker-tile-right\">{result}{bpm}</div></div>{}</button>",
         when(current, " song-picker-tile-active"),
         line("song-role-badge", &t.role), Esc(&t.title), line("song-picker-tile-sub", &t.about),
-        thumb(app, &t.slug, &t.title, "tile")
+        thumb(app, &t.slug, &t.title, group)
     );
 }
 

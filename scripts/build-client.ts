@@ -54,6 +54,7 @@ export async function buildClient(
   };
   const appUrl = wasm("src/web/app.wasm");
   const kernelUrl = wasm("src/web/pitch/yin.wasm");
+  const kernelPlainUrl = wasm("src/web/pitch/yin-plain.wasm");
   const mixerUrl = wasm("src/web/audio/mixer.wasm");
   const mixerPlainUrl = wasm("src/web/audio/mixer-plain.wasm");
 
@@ -88,6 +89,7 @@ export async function buildClient(
     define: {
       __CHOIR_DIO_APP_URL__: JSON.stringify(appUrl),
       __CHOIR_DIO_KERNEL_URL__: JSON.stringify(kernelUrl),
+      __CHOIR_DIO_KERNEL_PLAIN_URL__: JSON.stringify(kernelPlainUrl),
       __CHOIR_DIO_MIXER_URL__: JSON.stringify(mixerUrl),
       __CHOIR_DIO_MIXER_PLAIN_URL__: JSON.stringify(mixerPlainUrl),
       __CHOIR_DIO_MIXER_WORKLET_URL__: JSON.stringify(`/assets/${mixerJs}`),
@@ -147,9 +149,9 @@ export async function buildClient(
     buildVersion = sha256Hex(hashChunks).slice(0, 12);
     const shellUrls = [
       "/",
-      // Only browsers without SIMD fetch the plain mixer; the worker caches it for them on use.
+      // Only browsers without SIMD fetch the plain modules; the worker caches them on use.
       ...hashedInputs
-        .filter((rel) => rel !== "index.html" && `/${rel}` !== mixerPlainUrl)
+        .filter((rel) => rel !== "index.html" && !rel.includes("-plain-"))
         .map((rel) => `/${rel}`),
     ];
     const swSource = readFileSync(swPath, "utf8")

@@ -320,7 +320,7 @@ fn scale(score: &Score, low: f64, high: f64) -> impl Iterator<Item = (i32, i32)>
         .filter(move |l| steps.contains(&l.1))
 }
 
-fn note_name(midi: i32) -> String {
+pub fn note_name(midi: i32) -> String {
     let names = ["C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"];
     format!("{}{}", names[midi.rem_euclid(12) as usize], midi.div_euclid(12) - 1)
 }

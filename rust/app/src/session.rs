@@ -83,11 +83,6 @@ impl Session {
         self.mastery.get(&key(slug, part)).get("tier").int().unwrap_or(0)
     }
 
-    /// Best result of a run that sang enough of the song.
-    pub fn best_covered(&self, slug: &str, part: Part) -> f64 {
-        self.mastery.get(&key(slug, part)).get("bestPct").num().unwrap_or(0.0)
-    }
-
     /// Keeps a finished run. Returns the best before it.
     pub fn record(&mut self, slug: &str, part: Part, run: &Run, mode: Mode, tempo: f64, now: &str) -> Option<f64> {
         let key = key(slug, part);

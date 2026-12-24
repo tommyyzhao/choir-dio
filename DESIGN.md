@@ -103,7 +103,7 @@ Shown as a lightweight bottom sheet when a song finishes:
 ### 3.3 Built-in Speaker + Mic Strategy (iPhone & MacBook)
 Because built-in speakers sit centimeters from built-in mics—and iOS Safari Web Audio does not consistently pass through OS hardware AEC:
 1. **Mic stays off until tapped** (also avoids iOS Bluetooth HFP/SCO hands-free audio degradation).
-2. Request `getUserMedia({ audio: { echoCancellation: true, noiseSuppression: false, autoGainControl: false } })` (NS/AGC disabled so sustained vowels aren’t suppressed).
+2. Request `getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } })`: with any of these on, the system turns the piano down whenever the singer sings. The pitch detector filters out what the speakers play itself (`dsp/echo.rs`).
 3. **Bleed Confidence Gating:** Compare detected pitch/amplitude against active accompaniment frames. When speaker bleed dominates (common if `My Part` is loud on bare speaker), mark frames **uncertain** (neutral break) instead of logging fake 98% hits, and show a single dismissible hint: *"Using speakers? Switch Guide to **Lead** or **Off**, or use headphones for sharper tracking."*
 
 ---

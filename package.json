@@ -30,11 +30,11 @@
     "e2e": "playwright test"
   },
   "dependencies": {
-    "@boundaryml/baml-bridge": "0.26.0",
     "hono": "^4.13.23"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.6.10",
+    "@boundaryml/baml-bridge": "0.26.0",
     "@cloudflare/vitest-pool-workers": "^0.23.0",
     "@cloudflare/workers-types": "^5.20261202.1",
     "@playwright/test": "^1.65.2",

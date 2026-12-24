@@ -449,8 +449,10 @@ document.addEventListener("keydown", (event) => {
 });
 
 let held: HTMLElement | null = null;
+/** Other fingers do not move what this one holds. */
+let finger = 0;
 function drag(phase: string, event: PointerEvent): void {
-  if (!held) return;
+  if (!held || event.pointerId !== finger) return;
   const r = held.getBoundingClientRect();
   const dial = held.dataset.drag === "dial";
   const x = event.clientX - r.left - (dial ? r.width / 2 : 0);
@@ -464,6 +466,7 @@ document.addEventListener("pointerdown", (event) => {
   const el = near(event, "[data-drag]");
   if (!el || held || event.button !== 0 || near(event, "input")) return;
   held = el;
+  finger = event.pointerId;
   el.setPointerCapture(event.pointerId);
   if (!near(event, "[data-bpm-center]")) el.focus();
   drag("down", event);
@@ -475,7 +478,7 @@ for (const [name, phase] of [
 ] as const) {
   document.addEventListener(name, (event) => {
     drag(phase, event);
-    held = null;
+    if (event.pointerId === finger) held = null;
   });
 }
 const mouse = matchMedia("(hover: hover) and (pointer: fine)");
@@ -530,7 +533,12 @@ const host = {
   paint,
 };
 
-const { instance } = await WebAssembly.instantiateStreaming(fetch(__CHOIR_DIO_APP_URL__), { host });
+const { instance } = await WebAssembly.instantiateStreaming(fetch(__CHOIR_DIO_APP_URL__), {
+  host,
+}).catch((error) => {
+  root.textContent = "Choirdio could not load. Check your connection, then reload the page.";
+  throw error;
+});
 app = instance.exports as unknown as App;
 let store = {};
 try {

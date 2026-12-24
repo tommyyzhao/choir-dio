@@ -343,11 +343,6 @@ fn iso(ms: f64) -> String {
     )
 }
 
-fn note_name(midi: i32) -> String {
-    const NAMES: [&str; 12] = ["C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"];
-    format!("{}{}", NAMES[midi.rem_euclid(12) as usize], midi.div_euclid(12) - 1)
-}
-
 impl App {
     /// `about` holds what the browser knows at the start: storage, system tone, an id, the time.
     pub fn new(about: &Json) -> App {
@@ -479,7 +474,11 @@ impl App {
         } else {
             let read = |v: &Json| v.get("songs").arr().iter().filter_map(Song::read).collect::<Vec<_>>();
             match url.strip_prefix("/api/songs?q=") {
-                None => self.songs = json.map_or(vec![], |v| read(&v)),
+                None => {
+                    if let Some(v) = json {
+                        self.songs = read(&v);
+                    }
+                }
                 Some(q) if q == encode(self.home.query.trim()) => {
                     self.home.searching = false;
                     // Without an answer the search goes on over the songs already here.
@@ -590,7 +589,10 @@ impl App {
 
     fn route(&mut self, path: &str) {
         let slug = path.strip_prefix("/song/").map(|s| s.trim_end_matches('/')).filter(|s| !s.is_empty() && !s.contains('/'));
-        self.player.stop();
+        // The home page alone needs no sound device.
+        if self.stage.is_some() {
+            self.player.stop();
+        }
         match slug {
             Some(slug) => self.enter(slug.to_string()),
             None => {
@@ -730,7 +732,7 @@ impl App {
         let beat = self.player.at(self.now.audio).beat;
         let midi = self.player.song.pitch_at(self.player.verse(), self.session.part, beat);
         if let Some(st) = &mut self.stage {
-            st.first_note = midi.map_or(String::new(), note_name);
+            st.first_note = midi.map_or(String::new(), crate::roll::note_name);
         }
     }
 
@@ -742,6 +744,7 @@ impl App {
         let Some(st) = &mut self.stage else { return };
         if self.session.view() == View::Pitch {
             st.sheet_id.clear();
+            st.sheet = None;
             return;
         }
         let Some(score) = &st.score else { return };
@@ -1090,11 +1093,14 @@ impl App {
         let part = config.part;
         let Some(st) = &mut self.stage else { return };
         let Some(score) = st.score.clone() else { return };
+        // Taken, not copied: the next run starts with none of these.
+        let (sung, test) = (std::mem::take(&mut st.samples), std::mem::take(&mut st.test_samples));
+        st.sampled_at = -1.0;
         let samples = match given {
             Some(s) => s,
-            None if !st.test_samples.is_empty() => st.test_samples.clone(),
-            None if self.now.knows_latency => st.samples.clone(),
-            None => align(st.samples.clone(), &score, part, score.units_per_min(config.tempo)),
+            None if !test.is_empty() => test,
+            None if self.now.knows_latency => sung,
+            None => align(sung, &score, part, score.units_per_min(config.tempo)),
         };
         let heard = forced || (self.mic.state == Mic::On && !samples.is_empty());
         let run = grade(&samples, &score, part, &Setting {

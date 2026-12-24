@@ -243,7 +243,8 @@ impl Timeline {
             let beat = l.start + pos;
             let head = pos.abs() <= 1e-6 && at > 1e-6;
             self.window(music, at, beat, beat + take, l.end, head, held && at <= 1e-6, &mut out);
-            at += take;
+            // Rounding can leave a step too small to move `at`.
+            at += take.max(1e-9);
         }
         out
     }

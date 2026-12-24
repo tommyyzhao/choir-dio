@@ -83,3 +83,96 @@ test("says so when the sound cannot load, and plays on the next try", async ({ p
     .poll(() => page.evaluate(() => window.__choirDioTest?.getState().status))
     .toBe("playing");
 });
+
+test("the detector stops with the microphone, and the home page starts no sound", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    const seen = { contexts: 0, readings: 0 };
+    Object.assign(window, { seen });
+    const Context = window.AudioContext;
+    window.AudioContext = class extends Context {
+      constructor(options?: AudioContextOptions) {
+        super(options);
+        seen.contexts++;
+      }
+    };
+    const Node = window.AudioWorkletNode;
+    window.AudioWorkletNode = class extends Node {
+      constructor(ctx: BaseAudioContext, name: string, options?: AudioWorkletNodeOptions) {
+        super(ctx, name, options);
+        if (name === "choir-dio-yin") this.port.addEventListener("message", () => seen.readings++);
+      }
+    };
+    navigator.mediaDevices.getUserMedia = async () =>
+      new Context().createMediaStreamDestination().stream;
+  });
+  const seen = () =>
+    page.evaluate(
+      () => (window as unknown as { seen: { contexts: number; readings: number } }).seen,
+    );
+  await page.goto("/");
+  await expect(page.getByTestId("sunday-song-list")).toBeVisible();
+  expect((await seen()).contexts).toBe(0);
+  await page.getByTestId("sunday-song-o-come-o-come-emmanuel").click();
+  const mic = page.getByTestId("mic-toggle-btn");
+  await mic.click();
+  await expect.poll(async () => (await seen()).readings).toBeGreaterThan(5);
+  await mic.click();
+  await page.waitForTimeout(300);
+  const { readings } = await seen();
+  await page.waitForTimeout(500);
+  expect((await seen()).readings).toBe(readings);
+});
+
+test("each run is graded alone, and only the finger that holds the song moves it", async ({
+  page,
+}) => {
+  const runs: { phrase_scores: { accuracy_pct?: number }[] }[] = [];
+  await page.route("**/api/runs", (route) => {
+    runs.push(route.request().postDataJSON());
+    return route.fulfill({ json: {} });
+  });
+  await page.goto("/song/o-come-o-come-emmanuel");
+  const canvas = page.getByTestId("pitch-roll-canvas");
+  await expect(canvas).toBeVisible();
+  type Hooks = {
+    emitPitchFrame(frame: object): void;
+    simulateRunEnd(): Promise<void>;
+    getState(): { currentBeat: number };
+  };
+  const end = (sing: boolean) =>
+    page.evaluate(async (sing) => {
+      const app = (window as unknown as { __choirDioTest: Hooks }).__choirDioTest;
+      if (sing)
+        for (let beat = 0; beat < 8; beat += 0.25) app.emitPitchFrame({ beat, centsDelta: 0 });
+      await app.simulateRunEnd();
+    }, sing);
+  await end(true);
+  await expect.poll(() => runs.length).toBe(1);
+  await page.keyboard.press("Escape");
+  await end(false);
+  await expect.poll(() => runs.length).toBe(2);
+  expect(runs[1]?.phrase_scores).not.toEqual(runs[0]?.phrase_scores);
+  await page.keyboard.press("Escape");
+
+  const beat = () =>
+    page.evaluate(
+      () => (window as unknown as { __choirDioTest: Hooks }).__choirDioTest.getState().currentBeat,
+    );
+  const box = await canvas.boundingBox();
+  if (!box) throw new Error("No pitch view");
+  const [x, y] = [box.x + box.width / 2, box.y + box.height / 2];
+  const before = await beat();
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.evaluate(() => {
+    const other = { pointerId: 99, clientX: 10, clientY: 10, bubbles: true };
+    document.body.dispatchEvent(new PointerEvent("pointermove", other));
+    document.body.dispatchEvent(new PointerEvent("pointerup", other));
+  });
+  expect(await beat()).toBe(before);
+  await page.mouse.move(x - 120, y, { steps: 5 });
+  await page.mouse.up();
+  await expect.poll(beat).toBeGreaterThan(before);
+});
