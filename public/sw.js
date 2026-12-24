@@ -178,7 +178,7 @@ async function networkFirst(request, cacheName) {
   } catch {
     const cached = await cache.match(request);
     if (cached) return cached;
-    return new Response(JSON.stringify({ error: "offline" }), {
+    return new Response(JSON.stringify({ error: "You are offline." }), {
       status: 503,
       headers: { "content-type": "application/json" },
     });

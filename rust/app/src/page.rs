@@ -380,6 +380,7 @@ fn stage(out: &mut String, app: &mut App) {
                 }
                 out.push_str("</button>");
             }
+            _ if st.error.is_some() => {}
             _ => out.push_str("<div class=\"sheet-stage-empty\">Loading sheet music…</div>"),
         }
         out.push_str("</div></section>");

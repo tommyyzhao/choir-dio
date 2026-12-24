@@ -11,24 +11,33 @@
 const N: usize = 64;
 const SIZE: usize = 2 * N;
 const BINS: usize = N + 1;
+/// `BINS`, up to whole vectors.
+const WIDE: usize = BINS.next_multiple_of(4);
 /// 48 blocks of 5.3 ms: the browser's delay, the air and the room.
 const PARTS: usize = 48;
 /// Low-pass for both ways through the lower rate. Together they delay by `TAPS - 1` samples.
 const TAPS: usize = 33;
+const UP: usize = TAPS / 4 + 1;
 
 /// How far each block corrects the filter, in quiet and under a voice.
 const FAST: f32 = 0.4;
 const SLOW: f32 = 0.003;
 
-type Spectrum = [[f32; 2]; BINS];
-const EMPTY: Spectrum = [[0.0; 2]; BINS];
+/// Real and imaginary parts apart, for vector instructions.
+type Spectrum = [[f32; WIDE]; 2];
+const EMPTY: Spectrum = [[0.0; WIDE]; 2];
 
 pub struct Echo {
     low: [f32; TAPS],
-    twiddle: [[f32; 2]; N],
-    mic_in: [f32; TAPS],
-    ref_in: [f32; TAPS],
-    late: [f32; TAPS],
+    /// The same filter for the way back up: for each low sample, its part in four high ones.
+    up: [[f32; 4]; UP],
+    /// Cosines and sines for each step of the transform, one after the other.
+    twiddle: [[f32; SIZE]; 2],
+    order: [u8; SIZE],
+    /// The end of the last block, and this one.
+    mic_in: [f32; TAPS - 1 + 128],
+    ref_in: [f32; TAPS - 1 + 128],
+    late: [f32; UP - 1 + 32],
     /// The block being filled, all at the lower rate; `expect` is already complete.
     fill: usize,
     mic: [f32; N],
@@ -51,27 +60,33 @@ pub struct Echo {
     found: [f32; 2],
 }
 
-fn dot(a: &[f32; TAPS], b: &[f32; TAPS]) -> f32 {
-    a.iter().zip(b).map(|(x, y)| x * y).sum()
+fn dot(a: &[f32], b: &[f32; TAPS]) -> f32 {
+    let mut sum = [0.0; 4];
+    for (a, b) in a.chunks_exact(4).zip(b.chunks_exact(4)) {
+        for i in 0..4 {
+            sum[i] += a[i] * b[i];
+        }
+    }
+    sum.iter().sum::<f32>() + a[TAPS - 1] * b[TAPS - 1]
 }
 
-fn slide(line: &mut [f32; TAPS], next: f32) {
-    line.copy_within(1.., 0);
-    line[TAPS - 1] = next;
-}
-
-fn square(v: [f32; 2]) -> f32 {
-    v[0] * v[0] + v[1] * v[1]
+/// Puts `next` behind the end of what was there.
+fn follow(line: &mut [f32], next: &[f32]) {
+    line.copy_within(next.len().., 0);
+    let start = line.len() - next.len();
+    line[start..].copy_from_slice(next);
 }
 
 impl Echo {
     pub const fn new() -> Echo {
         Echo {
             low: [0.0; TAPS],
-            twiddle: [[0.0; 2]; N],
-            mic_in: [0.0; TAPS],
-            ref_in: [0.0; TAPS],
-            late: [0.0; TAPS],
+            up: [[0.0; 4]; UP],
+            twiddle: [[0.0; SIZE]; 2],
+            order: [0; SIZE],
+            mic_in: [0.0; TAPS - 1 + 128],
+            ref_in: [0.0; TAPS - 1 + 128],
+            late: [0.0; UP - 1 + 32],
             fill: 0,
             mic: [0.0; N],
             expect: [0.0; N],
@@ -99,10 +114,14 @@ impl Echo {
         };
         let sum: f64 = (0..TAPS).map(tap).sum();
         self.low = std::array::from_fn(|i| (tap(i) / sum) as f32);
-        self.twiddle = std::array::from_fn(|i| {
-            let (s, c) = (-pi * i as f64 / N as f64).sin_cos();
-            [c as f32, s as f32]
-        });
+        self.up = std::array::from_fn(|m| std::array::from_fn(|r| (4 * m).checked_sub(r).map_or(0.0, |t| self.low[t])));
+        for half in (0..SIZE.trailing_zeros()).map(|b| 1 << b) {
+            for k in 0..half {
+                let (s, c) = (-pi * k as f64 / half as f64).sin_cos();
+                (self.twiddle[0][half - 1 + k], self.twiddle[1][half - 1 + k]) = (c as f32, s as f32);
+            }
+        }
+        self.order = std::array::from_fn(|i| (i as u8).reverse_bits() >> (8 - SIZE.trailing_zeros()));
     }
 
     /// With headphones nothing is worth taking out, and the microphone stays as it is. And a tone
@@ -121,18 +140,24 @@ impl Echo {
     /// Replaces 128 microphone samples by what they are without the echo of `played`.
     pub fn take_out(&mut self, mic: &mut [f32; 128], played: &[f32; 128]) {
         let gain = if self.helps() { 4.0 } else { 0.0 };
-        for i in 0..128 {
-            slide(&mut self.mic_in, mic[i]);
-            slide(&mut self.ref_in, played[i]);
-            if i % 4 == 0 {
-                let at = self.fill + i / 4;
-                self.mic[at] = dot(&self.mic_in, &self.low);
-                self.played[N + at] = dot(&self.ref_in, &self.low);
-                slide(&mut self.late, self.expect[at] * gain);
-            } else {
-                slide(&mut self.late, 0.0);
+        follow(&mut self.mic_in, mic);
+        follow(&mut self.ref_in, played);
+        for i in 0..32 {
+            self.mic[self.fill + i] = dot(&self.mic_in[4 * i..][..TAPS], &self.low);
+            self.played[N + self.fill + i] = dot(&self.ref_in[4 * i..][..TAPS], &self.low);
+        }
+        let expect: [f32; 32] = std::array::from_fn(|i| self.expect[self.fill + i] * gain);
+        follow(&mut self.late, &expect);
+        for i in 0..32 {
+            let mut echo = [0.0; 4];
+            for (late, up) in self.late[i..][..UP].iter().zip(&self.up) {
+                for r in 0..4 {
+                    echo[r] += late * up[r];
+                }
             }
-            mic[i] = self.mic_in[0] - dot(&self.late, &self.low);
+            for r in 0..4 {
+                mic[4 * i + r] = self.mic_in[4 * i + r] - echo[r];
+            }
         }
         self.fill = (self.fill + 32) % N;
         if self.fill == 0 {
@@ -165,9 +190,10 @@ impl Echo {
         let mut out = EMPTY;
         for (p, w) in self.path.iter().enumerate() {
             let x = &self.history[(self.newest + p) % PARTS];
-            for k in 0..BINS {
-                out[k][0] += x[k][0] * w[k][0] - x[k][1] * w[k][1];
-                out[k][1] += x[k][0] * w[k][1] + x[k][1] * w[k][0];
+            let ([xr, xi], [wr, wi], [or, oi]) = (x, w, &mut out);
+            for k in 0..WIDE {
+                or[k] += xr[k] * wr[k] - xi[k] * wi[k];
+                oi[k] += xr[k] * wi[k] + xi[k] * wr[k];
             }
         }
         let wave = self.wave(&out);
@@ -175,21 +201,21 @@ impl Echo {
     }
 
     fn learn(&mut self, left: &[f32; N], step: f32) {
-        let e = self.spectrum(|i| if i < N { 0.0 } else { left[i - N] });
-        let mut power = [1e-6f32; BINS];
+        let [er, ei] = self.spectrum(|i| if i < N { 0.0 } else { left[i - N] });
+        let mut power = [1e-6f32; WIDE];
         for (p, share) in self.share.iter().enumerate() {
-            let x = &self.history[(self.newest + p) % PARTS];
-            for k in 0..BINS {
-                power[k] += share * square(x[k]);
+            let [xr, xi] = &self.history[(self.newest + p) % PARTS];
+            for k in 0..WIDE {
+                power[k] += share * (xr[k] * xr[k] + xi[k] * xi[k]);
             }
         }
         let steps = power.map(|p| step / p);
-        for (p, w) in self.path.iter_mut().enumerate() {
-            let x = &self.history[(self.newest + p) % PARTS];
-            for k in 0..BINS {
+        for (p, [wr, wi]) in self.path.iter_mut().enumerate() {
+            let [xr, xi] = &self.history[(self.newest + p) % PARTS];
+            for k in 0..WIDE {
                 let g = steps[k] * self.share[p];
-                w[k][0] += g * (x[k][0] * e[k][0] + x[k][1] * e[k][1]);
-                w[k][1] += g * (x[k][0] * e[k][1] - x[k][1] * e[k][0]);
+                wr[k] += g * (xr[k] * er[k] + xi[k] * ei[k]);
+                wi[k] += g * (xr[k] * ei[k] - xi[k] * er[k]);
             }
         }
         // Each part may only answer within its own block. One part a block is enough.
@@ -199,50 +225,53 @@ impl Echo {
             self.path[p] = self.spectrum(|i| if i < N { wave[i] } else { 0.0 });
         }
         // Parts that carry more of the echo learn faster.
-        let size: [f32; PARTS] = std::array::from_fn(|p| self.path[p].iter().map(|v| square(*v)).sum::<f32>().sqrt());
+        let size: [f32; PARTS] = std::array::from_fn(|p| energy(&self.path[p]).sqrt());
         let top = size.iter().fold(1e-6f32, |m, s| m.max(*s));
         let total: f32 = size.iter().map(|s| s + 0.1 * top).sum();
         self.share = std::array::from_fn(|p| 0.99 * (size[p] + 0.1 * top) / total);
     }
 
     fn spectrum(&self, x: impl Fn(usize) -> f32) -> Spectrum {
-        let mut z: [[f32; 2]; SIZE] = std::array::from_fn(|i| [x(i), 0.0]);
-        self.fft(&mut z);
-        std::array::from_fn(|k| z[k])
+        let z = self.fft([std::array::from_fn(|i| x(self.order[i] as usize)), [0.0; SIZE]]);
+        z.map(|z| std::array::from_fn(|k| if k < BINS { z[k] } else { 0.0 }))
     }
 
-    fn wave(&self, s: &Spectrum) -> [f32; SIZE] {
+    fn wave(&self, [re, im]: &Spectrum) -> [f32; SIZE] {
         // Forward transform of the conjugate: the inverse, as the result is real.
-        let mut z: [[f32; 2]; SIZE] = std::array::from_fn(|k| match s.get(k) {
-            Some([r, i]) => [*r, -i],
-            None => s[SIZE - k],
-        });
-        self.fft(&mut z);
-        std::array::from_fn(|i| z[i][0] / SIZE as f32)
+        let mut z = [[0.0; SIZE]; 2];
+        for (i, k) in self.order.iter().map(|k| *k as usize).enumerate() {
+            (z[0][i], z[1][i]) = if k < BINS { (re[k], -im[k]) } else { (re[SIZE - k], im[SIZE - k]) };
+        }
+        self.fft(z)[0].map(|x| x / SIZE as f32)
     }
 
-    fn fft(&self, z: &mut [[f32; 2]; SIZE]) {
-        for i in 1..SIZE {
-            let j = (i as u32).reverse_bits() as usize >> (32 - SIZE.trailing_zeros());
-            if i < j {
-                z.swap(i, j);
-            }
-        }
+    /// Takes its input in the order of `self.order`.
+    fn fft(&self, [mut re, mut im]: [[f32; SIZE]; 2]) -> [[f32; SIZE]; 2] {
         let mut half = 1;
         while half < SIZE {
-            for start in (0..SIZE).step_by(2 * half) {
+            let (cos, sin) = (&self.twiddle[0][half - 1..][..half], &self.twiddle[1][half - 1..][..half]);
+            for (re, im) in re.chunks_exact_mut(2 * half).zip(im.chunks_exact_mut(2 * half)) {
+                let ((ar, br), (ai, bi)) = (re.split_at_mut(half), im.split_at_mut(half));
                 for k in 0..half {
-                    let [c, s] = self.twiddle[k * (N / half)];
-                    let [r, i] = z[start + k + half];
-                    let (tr, ti) = (r * c - i * s, r * s + i * c);
-                    let [ur, ui] = z[start + k];
-                    z[start + k] = [ur + tr, ui + ti];
-                    z[start + k + half] = [ur - tr, ui - ti];
+                    let (tr, ti) = (br[k] * cos[k] - bi[k] * sin[k], br[k] * sin[k] + bi[k] * cos[k]);
+                    (br[k], bi[k]) = (ar[k] - tr, ai[k] - ti);
+                    (ar[k], ai[k]) = (ar[k] + tr, ai[k] + ti);
                 }
             }
             half *= 2;
         }
+        [re, im]
     }
+}
+
+fn energy(s: &Spectrum) -> f32 {
+    let mut sum = [0.0; 4];
+    for x in s.iter().flat_map(|x| x.chunks_exact(4)) {
+        for i in 0..4 {
+            sum[i] += x[i] * x[i];
+        }
+    }
+    sum.iter().sum()
 }
 
 #[cfg(test)]

@@ -22,8 +22,8 @@ interface Packer {
   encode(frames: number, first: boolean): number;
 }
 type Send = (event: (string | number | boolean | object | null)[], body?: string) => void;
-/** Pitch in Hz, confidence, loudness, loudness of the speakers' share, time, and the clock's present. */
-type Hear = (...reading: [number, number, number, number, number, number]) => void;
+/** Readings of five numbers each: pitch in Hz, confidence, loudness, loudness of the speakers' share, time. */
+type Hear = (readings: Float64Array, now: number) => void;
 
 async function download(url: string): Promise<ArrayBuffer> {
   const answer = await fetch(url);
@@ -273,17 +273,7 @@ export class Sound {
         processorOptions: { bytes },
       });
       ears.port.onmessage = ({ data }: MessageEvent<Float64Array>) => {
-        for (let i = 0; i < data.length && this.ears === ears.port; i += 5) {
-          const [hz, sure, rms, echo, at] = data.subarray(i, i + 5);
-          this.hear(
-            hz as number,
-            sure as number,
-            rms as number,
-            echo as number,
-            at as number,
-            ctx.currentTime,
-          );
-        }
+        if (this.ears === ears.port) this.hear(data, ctx.currentTime);
       };
       source.connect(ears);
       this.nodes = [source, ears];

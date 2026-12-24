@@ -58,7 +58,14 @@ function send(event: Value[], body?: string): boolean {
   return Boolean(call(() => app.event(pass(JSON.stringify(event), body))));
 }
 
-const sound = new Sound(send, (...reading) => call(() => app.hear(...reading)));
+const sound = new Sound(send, (readings, now) =>
+  call(() => {
+    for (let i = 0; i < readings.length; i += 5) {
+      const [hz, sure, rms, echo, at] = readings.subarray(i, i + 5) as unknown as number[];
+      app.hear(hz as number, sure as number, rms as number, echo as number, at as number, now);
+    }
+  }),
+);
 
 // Drawing. The app writes a frame as numbers, and names colours, fonts and texts by number.
 
@@ -230,16 +237,18 @@ async function ask(url: string): Promise<void> {
     const answer = await fetch(url, { credentials: "include" });
     const body = await answer.text();
     if (answer.ok) return void send(["got", url], body);
-    let said = `HTTP ${answer.status}`;
+    let said = lost();
     try {
       const { error, message } = JSON.parse(body);
       said = error || message || said;
     } catch {}
     send(["failed", url], said);
-  } catch (error) {
-    send(["failed", url], error instanceof Error ? error.message : "");
+  } catch {
+    send(["failed", url], lost());
   }
 }
+const lost = () =>
+  navigator.onLine ? "This could not be loaded. Please try again." : "You are offline.";
 
 interface Look {
   style: string;
