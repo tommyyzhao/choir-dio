@@ -8,7 +8,7 @@ import {
   octaveEquivalentCents,
   type PitchFrame,
   type PitchTrackerConfig,
-} from "../../../src/shared/player-contracts.js";
+} from "./contracts.js";
 
 export interface YinDetectionResult {
   hz: number | null;

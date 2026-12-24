@@ -1,14 +1,12 @@
 import { readFileSync } from "node:fs";
-import type { PitchFrame } from "../../src/shared/player-contracts";
+import type { PitchFrame } from "../../test/reference/pitch/contracts";
 import { PitchFrameProcessor } from "../../test/reference/pitch/yin";
 import {
   WORKLET_BATCH_HOPS,
   WORKLET_READING_STRIDE,
   YinWorkletProcessor,
 } from "../../test/reference/pitch/yin-worklet";
-import type { StripElementLike } from "../../test/reference/stage/renderer";
 import { distribution } from "./metrics";
-import { stage } from "./stage";
 
 const kernel =
   process.env.PITCH_BACKEND === "typescript"
@@ -99,52 +97,16 @@ export function replay(
   return distribution(times);
 }
 
-function canvas(): StripElementLike {
-  const ctx = new Proxy(
-    { measureText: (t: string) => ({ width: t.length * 7 }) },
-    { get: (t, k) => Reflect.get(t, k) ?? (() => {}) },
-  );
-  return {
-    width: 390,
-    height: 500,
-    style: { width: "", transform: "" },
-    getContext: () => ctx,
-  } as unknown as StripElementLike;
-}
-
-export function visibility(pcm: Float32Array, sr: number) {
-  const { renderer, draw } = stage(canvas);
-  let any = 0,
-    full = 0,
-    bursts = 0,
-    passed = 0,
-    appearances = 0,
-    frames = 0,
-    prior = false,
-    visible = false;
-  function until(end: number) {
-    while (frames / 60 < end) {
-      const { alpha } = draw(1 + frames / 60, false, 4.1);
-      if (alpha > 0) {
-        if (!visible) appearances++;
-        any++;
-      }
-      visible = alpha > 0;
-      if (alpha === 1) full++;
-      frames++;
-    }
-  }
-  replay(pcm, sr, ({ frame, delivered }) => {
-    until(delivered);
-    if (frame.detectedHz) {
-      passed++;
-      if (!prior) bursts++;
-    }
-    prior = frame.detectedHz !== null;
-    renderer.pushPitchFrame(frame, false, 1 + delivered);
+/** Readings that pass the voicing gate, and in how many bursts. */
+export function passes(pcm: Float32Array, sr: number) {
+  let [passed, bursts, prior] = [0, 0, false];
+  replay(pcm, sr, ({ frame }) => {
+    const heard = frame.detectedHz !== null;
+    if (heard) passed++;
+    if (heard && !prior) bursts++;
+    prior = heard;
   });
-  until(pcm.length / sr);
-  return { passed, bursts, appearances, anySec: any / 60, fullSec: full / 60, frames };
+  return { passed, bursts };
 }
 
 export function noiseSet(sr: number, seconds = 60) {

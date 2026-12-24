@@ -329,7 +329,8 @@ fn system(out: &mut String, sheet: &Sheet, sys: &System, mine: Part, dark: bool,
     signs.draw(out, s, INK);
 
     for m in &sys.measures {
-        if !small && m.number > 1 {
+        let goes_on = sheet.systems.iter().filter_map(|s| s.measures.last()).any(|l| l.open && l.end == m.start);
+        if !small && m.number > 1 && !goes_on {
             let _ = write!(
                 out,
                 "<text x=\"{}\" y=\"{}\" text-anchor=\"middle\" font-size=\"8.5\" font-weight=\"600\" fill=\"{HARMONY}\">{}</text>",
@@ -345,7 +346,7 @@ fn system(out: &mut String, sheet: &Sheet, sys: &System, mine: Part, dark: bool,
         if m.is_final || m.repeat_end {
             d!(bars, "MV", x - 4.0, top, low);
             d!(ends, "MV", x, top, low);
-        } else {
+        } else if !m.open {
             d!(bars, "MV", x, top, low);
         }
     }

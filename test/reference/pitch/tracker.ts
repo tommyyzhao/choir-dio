@@ -4,7 +4,7 @@ import type {
   PitchFrame,
   PitchTracker,
   PitchTrackerConfig,
-} from "../../../src/shared/player-contracts.js";
+} from "./contracts.js";
 import { loadKernel } from "./load-kernel.js";
 import { PitchFrameProcessor, type YinDetectionResult, YinDetector } from "./yin.js";
 

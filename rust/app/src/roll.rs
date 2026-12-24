@@ -153,8 +153,8 @@ struct Song {
     amen: f64,
     /// Name of a section where it starts, otherwise empty.
     sections: Vec<String>,
-    /// By verse number.
-    verses: Vec<(i32, Vec<Word>)>,
+    /// By verse number, and by voice if the voices have words of their own.
+    verses: Vec<(i32, Vec<Vec<Word>>)>,
     music: Vec<Music>,
 }
 
@@ -175,6 +175,10 @@ fn words(verse: &Verse, total: f64) -> Vec<Word> {
     sung.iter().enumerate().map(word).collect()
 }
 
+fn voice_of(words: &[Vec<Word>], part: Part) -> &[Word] {
+    words.get(part as usize).or(words.first()).map_or(&[], |w| w)
+}
+
 /// One round of the song: the verse on stage, or the one before or after it.
 struct Round {
     verse: i32,
@@ -188,7 +192,10 @@ impl Song {
     fn new(score: Score) -> Song {
         let name = |i: usize| score.phrases[i].section.as_deref().unwrap_or("").trim();
         let new = |i: usize| if i > 0 && name(i) == name(i - 1) { "" } else { name(i) };
-        let mut verses: Vec<_> = score.verses.iter().map(|v| (v.number, words(v, score.total))).collect();
+        let own = score.verses.iter().any(|v| !v.own.is_empty());
+        let voices = &PARTS[..if own { 4 } else { 1 }];
+        let all = |v: &Verse| voices.iter().map(|&p| words(&v.sung_by(p), score.total)).collect();
+        let mut verses: Vec<_> = score.verses.iter().map(|v| (v.number, all(v))).collect();
         sort(&mut verses, |v| v.0 as f64);
         let own = score.verse_music.iter().map(|m| Music::new(&m.1));
         Song {
@@ -205,13 +212,13 @@ impl Song {
         self.score.verse_music.iter().position(|m| m.0.contains(&verse)).map_or(0, |i| i + 1)
     }
 
-    fn words(&self, verse: i32) -> Option<&[Word]> {
-        self.verses.iter().find(|v| v.0 == verse).map(|v| &v.1[..])
+    fn words(&self, verse: i32, part: Part) -> Option<&[Word]> {
+        self.verses.iter().find(|v| v.0 == verse).map(|v| voice_of(&v.1, part))
     }
 
     /// The words of a verse, or of the first when there is no such verse.
-    fn words_or_first(&self, verse: i32) -> &[Word] {
-        self.words(verse).or(self.verses.first().map(|v| &v.1[..])).unwrap_or(&[])
+    fn words_or_first(&self, verse: i32, part: Part) -> &[Word] {
+        self.words(verse, part).or(self.verses.first().map(|v| voice_of(&v.1, part))).unwrap_or(&[])
     }
 
     fn has_rail(&self, verse: i32, height: f64) -> bool {
@@ -219,7 +226,7 @@ impl Song {
             || self.score.phrases.iter().any(|p| p.caption.as_ref().is_some_and(|c| !c.is_empty()));
         self.score.lyrics
             && height >= 165.0
-            && (self.words(verse).is_some_and(|w| !w.is_empty()) || captions())
+            && (self.words(verse, Part::Soprano).is_some_and(|w| !w.is_empty()) || captions())
     }
 
     /// The verse on stage with its neighbours: the singer sees across the seam between two verses.
@@ -548,15 +555,15 @@ impl<'a> Painter<'a> {
         self.pen.stroke_style(theme.border);
         self.pen.line_width(1.0);
         self.line(0.0, v.bottom, v.width, v.bottom);
-        if song.words_or_first(self.s.verse).is_empty() {
+        if song.words_or_first(self.s.verse, self.s.part).is_empty() {
             return;
         }
         self.type_with(WORD, "left");
         let mut edge = -100.0;
         for r in rounds {
             let words = match r.offset {
-                0.0 => song.words_or_first(r.verse),
-                _ => song.words(r.verse).unwrap_or(&[]),
+                0.0 => song.words_or_first(r.verse, self.s.part),
+                _ => song.words(r.verse, self.s.part).unwrap_or(&[]),
             };
             if r.offset > 0.0 {
                 let seam = v.x(r.offset);
@@ -1267,7 +1274,7 @@ impl Roll {
                 next = i + 1;
             }
         }
-        let words = song.words_or_first(s.verse).iter().enumerate();
+        let words = song.words_or_first(s.verse, s.part).iter().enumerate();
         for (i, w) in words.take_while(|w| w.1.start <= beat && w.1.start < self.len - EPS) {
             begun += (w.start < beat) as usize;
             if beat < w.end.min(self.len) {
@@ -1410,7 +1417,7 @@ impl Roll {
 
     fn labels(&self, s: &State, v: &View) -> Labels {
         let caption = self.song.as_ref().and_then(|g| {
-            let silent = v.rail && g.words_or_first(s.verse).is_empty();
+            let silent = v.rail && g.words_or_first(s.verse, s.part).is_empty();
             let phrase = g.score.phrases.get(usize::try_from(s.phrase).ok()?).filter(|_| silent)?;
             phrase.caption.as_deref().map(str::trim).filter(|c| !c.is_empty()).map(Into::into)
         });
@@ -1587,10 +1594,7 @@ pub fn oracle(call: &crate::json::Json) -> crate::json::Json {
                         c.glow,
                         c.ribbon,
                         c.ribbon_active,
-                        c.main,
-                        c.label,
                     ]),
-                    c.hue.into(),
                     floats(c.rgb.to_vec()),
                     t.dark.into(),
                     Json::from(vec![
@@ -1609,13 +1613,10 @@ pub fn oracle(call: &crate::json::Json) -> crate::json::Json {
                         t.grid_fifth,
                         t.grid_tonic,
                         t.measure_line,
-                        t.beat_tick,
                         t.loop_wash,
                         t.loop_border,
                         t.now_line,
                         t.lyric_highlight,
-                        t.halo_fill,
-                        t.halo_border,
                     ]),
                     Json::from((-1..140).map(|c| t.pitch((c >= 0).then_some(c as f64))).collect::<Vec<_>>()),
                 ]);

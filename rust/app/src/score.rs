@@ -68,6 +68,30 @@ impl Syllable {
 pub struct Verse {
     pub number: i32,
     pub syllables: Vec<Syllable>,
+    /// Words some voices sing at beats of their own, such as an echo.
+    pub own: Vec<OwnWords>,
+}
+
+/// These replace the common words between two beats.
+#[derive(Clone, Debug)]
+pub struct OwnWords {
+    parts: Vec<Part>,
+    start: f64,
+    end: f64,
+    syllables: Vec<Syllable>,
+}
+
+impl Verse {
+    /// The verse with the words that one voice sings.
+    pub fn sung_by(&self, part: Part) -> Verse {
+        let mut verse = Verse { own: vec![], ..self.clone() };
+        for own in self.own.iter().filter(|o| o.parts.contains(&part)) {
+            verse.syllables.retain(|s| s.start < own.start - 1e-6 || s.start >= own.end - 1e-6);
+            verse.syllables.extend(own.syllables.iter().cloned());
+        }
+        crate::small::sort(&mut verse.syllables, |s| s.start);
+        verse
+    }
 }
 
 pub type Lines = [Vec<Note>; LINES];
@@ -132,6 +156,13 @@ impl Score {
             text: s.get("text").string(),
             hyphen: s.get("hyphen_next").bool().unwrap_or(false),
         };
+        let syllables = |v: &Json| v.get("syllables").arr().iter().map(syllable).collect();
+        let own = |o: &Json| OwnWords {
+            parts: o.get("parts").arr().iter().filter_map(|p| Part::from_name(p.str()?)).collect(),
+            start: o.get("start_beat").num().unwrap_or(0.0),
+            end: o.get("end_beat").num().unwrap_or(0.0),
+            syllables: syllables(o),
+        };
         Score {
             slug: v.get("slug").string(),
             title: v.get("title").string(),
@@ -152,7 +183,8 @@ impl Score {
             verses: (v.get("verses").arr().iter())
                 .map(|s| Verse {
                     number: s.get("verse_number").int().unwrap_or(1),
-                    syllables: s.get("syllables").arr().iter().map(syllable).collect(),
+                    syllables: syllables(s),
+                    own: s.get("own_words").arr().iter().map(own).collect(),
                 })
                 .collect(),
             verse_music: (v.get("verse_music").arr().iter())

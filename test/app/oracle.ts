@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { readdirSync, readFileSync } from "node:fs";
-import type { SongScore } from "../../src/shared/baml.js";
+import type { PartName, SongScore } from "../../src/shared/baml.js";
 
 const BUILT = "rust/app/target/oracle/wasm32-unknown-unknown/debug/app.wasm";
 
@@ -51,7 +51,7 @@ export function loadSongs(): SongScore[] {
     ? JSON.parse(readFileSync(list, "utf8"))
     : readdirSync("fixtures").flatMap((f) => (f.endsWith(".json") ? [`fixtures/${f}`] : []));
   const songs: SongScore[] = files.map((f) => JSON.parse(readFileSync(f, "utf8")));
-  // The fixtures have neither per-verse music nor free rhythm, so give one song both.
+  // The fixtures lack per-verse music, free rhythm and own words, so give one song all three.
   const plain = songs.find((s) => s.verses.length > 1 && s.is_strophic) as SongScore;
   const bars = Math.ceil((plain.total_beats - plain.pickup_beats) / plain.beats_per_measure);
   songs.push({
@@ -67,6 +67,17 @@ export function loadSongs(): SongScore[] {
         accompaniment: plain.parts.Tenor,
       },
     ],
+    verses: plain.verses.map((v) => ({
+      ...v,
+      own_words: [
+        {
+          parts: ["Alto", "Bass"] as PartName[],
+          start_beat: 0,
+          end_beat: 8,
+          syllables: v.syllables.filter((s) => s.start_beat < 8).slice(1),
+        },
+      ],
+    })),
   });
   return songs;
 }
@@ -77,16 +88,4 @@ export function random(seed: number) {
     s = (Math.imul(s, 1664525) + 1013904223) | 0;
     return (s >>> 0) / 2 ** 32;
   };
-}
-
-/** Numbers within 1e-6, null as good as missing, everything else equal. */
-export function same(a: unknown, b: unknown, path: string): void {
-  if (typeof a === "number" && typeof b === "number") {
-    if (Math.abs(a - b) <= 1e-6 * Math.max(1, Math.abs(a))) return;
-  } else if (a && b && typeof a === "object" && typeof b === "object") {
-    for (const k of new Set([...Object.keys(a), ...Object.keys(b)]))
-      same((a as never)[k], (b as never)[k], `${path}.${k}`);
-    return;
-  } else if ((a ?? null) === (b ?? null)) return;
-  throw new Error(`${path}: ${JSON.stringify(a)} is not ${JSON.stringify(b)}`);
 }

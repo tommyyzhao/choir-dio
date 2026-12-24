@@ -526,8 +526,12 @@ test.describe("choir-dio E2E rehearsal smoke", () => {
       })
       .toBeGreaterThan(0);
 
+    // The space bar plays and pauses, whatever button was clicked last.
+    await loopBtn.click();
     await page.keyboard.press("Space");
     await expect(playPauseBtn).toHaveAccessibleName("Play");
+    await expect(loopBtn).toHaveAttribute("aria-pressed", "true");
+    await loopBtn.click();
     hookState = await readStageHookState(page);
     expect(hookState?.status).toBe("paused");
 

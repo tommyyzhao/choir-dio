@@ -4,7 +4,8 @@ Reads each page image with homr (optical music recognition, about 20 s a page, c
 as <page>.omr), then compares pitches, lengths and held notes in all four voices. Writes
 <workspace>/page-check.json, which remote `ingest publish` requires. A difference is a question, not a
 verdict: look at the page, then fix the song or give the reason in <workspace>/page-accept.json as
-{"<slug>": {"<difference text>": "<reason>"}}.
+{"<slug>": {"<difference text>": "<reason>"}}. For a page homr cannot read, such as plainsong, give one
+reason for the whole song, naming the other check it passed: {"<slug>": "<reason>"}.
 
 ponytail: lyrics are not compared, and neither is which voice sings which note of a chord. Add both if
 errors of that kind ever show up.
@@ -221,9 +222,12 @@ def main():
     report, open_count = {}, 0
     for entry in manifest["songs"]:
         slug, file = entry["slug"], root / entry["file"]
-        pages = [read_page(root / p["file"]) for p in manifest["pages"] if slug in (p.get("songSlugs") or [])]
-        differences = check(json.loads(file.read_text()), pages)
-        still_open = [d for d in differences if not accepted.get(slug, {}).get(d, "").strip()]
+        reasons = accepted.get(slug, {})
+        still_open = []
+        if not (isinstance(reasons, str) and reasons.strip()):
+            pages = [read_page(root / p["file"]) for p in manifest["pages"] if slug in (p.get("songSlugs") or [])]
+            differences = check(json.loads(file.read_text()), pages)
+            still_open = [d for d in differences if not reasons.get(d, "").strip()]
         report[slug] = {"sha256": hashlib.sha256(file.read_bytes()).hexdigest(), "open": still_open}
         open_count += len(still_open)
         print(f"{'OK  ' if not still_open else 'LOOK'} {slug}")

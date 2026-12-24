@@ -1,5 +1,5 @@
 import { expect, it } from "bun:test";
-import type { AccompanimentReference } from "../../src/shared/player-contracts.js";
+import type { AccompanimentReference } from "../reference/pitch/contracts.js";
 import { PitchFrameProcessor } from "../reference/pitch/yin.js";
 
 const ref: AccompanimentReference = {

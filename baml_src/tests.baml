@@ -379,6 +379,32 @@ testset "validation" {
         assert.is_true(report.issues.some((i) -> { i.code == "ORPHAN_SYLLABLE" }))
     }
 
+    test "own words must fit the notes of the voices that sing them" {
+        let base = sample_valid_pickup_hymn();
+        let verse = base.verses[0];
+        let own = OwnWords {
+            parts: [PartName.Bass],
+            start_beat: 0.0,
+            end_beat: 1.0,
+            syllables: [SyllableAnchor { ...verse.syllables[0], start_beat: 0.0 }],
+        };
+        let with = (o: OwnWords) -> SongScore {
+            SongScore { ...base, verses: [VerseLyrics { ...verse, own_words: [o] }] }
+        };
+        assert.is_true(validate_song_score(with(own)).is_valid);
+        let off = OwnWords {
+            ...own,
+            syllables: [SyllableAnchor { ...verse.syllables[0], start_beat: 0.3 }],
+        };
+        assert.is_true(
+            validate_song_score(with(off)).issues.some((i) -> { i.code == "ORPHAN_SYLLABLE" }),
+        );
+        let empty = OwnWords { ...own, end_beat: 0.0 };
+        assert.is_true(
+            validate_song_score(with(empty)).issues.some((i) -> { i.code == "OWN_WORDS_INVALID" }),
+        );
+    }
+
     test "a verse is checked against its own notes" {
         let base = sample_valid_pickup_hymn();
         let own = VerseMusic {

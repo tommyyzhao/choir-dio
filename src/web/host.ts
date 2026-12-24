@@ -429,6 +429,8 @@ document.addEventListener("click", (event) => {
   const el = near(event, "[data-do]");
   if (!el) return;
   const r = (el.querySelector("svg") ?? el).getBoundingClientRect();
+  // Else the space bar would press it again instead of starting the music.
+  if (event.detail) el.blur();
   const share = [(event.clientX - r.left) / r.width, (event.clientY - r.top) / r.height];
   send(["do", el.dataset.do, event.detail === 0, event.shiftKey, ...share]);
 });

@@ -293,15 +293,9 @@ fn onsets(notes: &[Note]) -> impl Iterator<Item = f64> + '_ {
     notes.iter().filter(|n| n.articulated).map(|n| n.start_beat)
 }
 
-fn verse(s: &Score, v: &Verse, soprano: &[f64], all: &[f64], out: &mut Vec<Issue>) {
-    let (number, count) = (v.verse_number, v.syllables.len());
-    if count == 0 {
-        out.push(error("EMPTY_VERSE_SYLLABLES", format!("Verse {number} has no syllables")));
-        return;
-    }
-    let pool = if s.is_strophic { soprano } else { all };
+fn syllables(s: &Score, number: i64, list: &[Syllable], pool: &[f64], out: &mut Vec<Issue>) {
     let mut prev = -1.0;
-    for syllable in &v.syllables {
+    for syllable in list {
         let (at, text) = (syllable.start_beat, &syllable.text);
         let mut push = |code, message| out.push(error(code, message).beat(at));
         if text.trim().is_empty() {
@@ -316,6 +310,27 @@ fn verse(s: &Score, v: &Verse, soprano: &[f64], all: &[f64], out: &mut Vec<Issue
         prev = at;
         if !pool.iter().any(|&b| near(b, at, ONSET_TOL)) {
             push("ORPHAN_SYLLABLE", format!("Verse {number} syllable \"{text}\" at beat {at:?} does not align with an articulated note onset"));
+        }
+    }
+}
+
+fn verse(s: &Score, v: &Verse, voices: &Voices, soprano: &[f64], all: &[f64], out: &mut Vec<Issue>) {
+    let (number, count) = (v.verse_number, v.syllables.len());
+    if count == 0 {
+        out.push(error("EMPTY_VERSE_SYLLABLES", format!("Verse {number} has no syllables")));
+        return;
+    }
+    syllables(s, number, &v.syllables, if s.is_strophic { soprano } else { all }, out);
+    for own in v.own_words.iter().flatten() {
+        for &part in &own.parts {
+            let pool: Vec<f64> = onsets(voices.of(part)).collect();
+            syllables(s, number, &own.syllables, &pool, out);
+        }
+        let (start, end) = (own.start_beat, own.end_beat);
+        let inside = own.syllables.iter().all(|x| x.start_beat >= start && x.start_beat < end);
+        if start >= end || own.parts.is_empty() || !inside {
+            let message = format!("Verse {number} own words need voices, and beats from {start:?} to {end:?} around every syllable");
+            out.push(error("OWN_WORDS_INVALID", message).beat(start));
         }
     }
     if s.is_strophic && count > soprano.len() {
@@ -345,7 +360,7 @@ fn music(s: &Score, voices: &Voices, verses: &[&Verse], out: &mut Vec<Issue>) ->
         if verses[..i].iter().any(|x| x.verse_number == number) {
             out.push(error("DUPLICATE_VERSE_NUMBER", format!("Duplicate verse_number {number}")));
         }
-        verse(s, v, &soprano, &all, out);
+        verse(s, v, voices, &soprano, &all, out);
     }
     count
 }

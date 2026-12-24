@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "bun:test";
 import { bamlNode } from "../../src/shared/baml-node.js";
-import { type AccompanimentReference, midiToHz } from "../../src/shared/player-contracts.js";
+import { type AccompanimentReference, midiToHz } from "../reference/pitch/contracts.js";
 import { WorkletPitchTracker } from "../reference/pitch/tracker.js";
 import {
   isSpeakerBleedUncertain,

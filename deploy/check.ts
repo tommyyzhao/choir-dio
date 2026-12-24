@@ -129,7 +129,7 @@ export async function runChecks(options: CheckOptions = {}): Promise<CheckResult
         rootDir,
       ),
       runCmd(
-        "rust-vs-ts",
+        "rust-steady",
         ["bun", "test", ...unitTests.filter((f) => f.includes("/app/"))],
         rootDir,
       ),

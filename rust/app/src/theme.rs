@@ -10,15 +10,12 @@ pub struct Tint {
     pub glow: &'static str,
     pub ribbon: &'static str,
     pub ribbon_active: &'static str,
-    pub label: &'static str,
-    /// Degrees on the colour wheel.
-    pub hue: f64,
     /// `main` as shares of 1, for WebGL.
     pub rgb: [f32; 3],
 }
 
 macro_rules! tint {
-    ($main:literal $r:literal $g:literal $b:literal, $label:literal $hue:literal,
+    ($main:literal $r:literal $g:literal $b:literal,
      $soft:literal $border:literal $glow:literal $ribbon:literal $active:literal) => {
         Tint {
             main: $main,
@@ -27,8 +24,6 @@ macro_rules! tint {
             glow: tint!(@ $r $g $b $glow),
             ribbon: tint!(@ $r $g $b $ribbon),
             ribbon_active: tint!(@ $r $g $b $active),
-            label: $label,
-            hue: $hue,
             rgb: [$r as f32 / 255.0, $g as f32 / 255.0, $b as f32 / 255.0],
         }
     };
@@ -38,16 +33,16 @@ macro_rules! tint {
 }
 
 static LIGHT_TINTS: [Tint; 4] = [
-    tint!("#BE4668" 190 70 104, "Rose Coral" 343.0, 0.12 0.42 0.3 0.4 0.8),
-    tint!("#883D7E" 136 61 126, "Mulberry" 308.0, 0.12 0.42 0.3 0.4 0.8),
-    tint!("#0F767B" 15 118 123, "Deep Teal" 183.0, 0.12 0.42 0.3 0.4 0.8),
-    tint!("#494696" 73 70 150, "Royal Indigo" 242.0, 0.12 0.42 0.3 0.4 0.8),
+    tint!("#BE4668" 190 70 104, 0.12 0.42 0.3 0.4 0.8),
+    tint!("#883D7E" 136 61 126, 0.12 0.42 0.3 0.4 0.8),
+    tint!("#0F767B" 15 118 123, 0.12 0.42 0.3 0.4 0.8),
+    tint!("#494696" 73 70 150, 0.12 0.42 0.3 0.4 0.8),
 ];
 static DARK_TINTS: [Tint; 4] = [
-    tint!("#F06E93" 240 110 147, "Rose Coral" 343.0, 0.2 0.56 0.44 0.46 0.85),
-    tint!("#CC78C2" 204 120 194, "Mulberry" 308.0, 0.2 0.56 0.44 0.46 0.85),
-    tint!("#3AD0D6" 58 208 214, "Deep Teal" 183.0, 0.2 0.56 0.44 0.46 0.85),
-    tint!("#8F8CF0" 143 140 240, "Royal Indigo" 242.0, 0.2 0.56 0.44 0.46 0.85),
+    tint!("#F06E93" 240 110 147, 0.2 0.56 0.44 0.46 0.85),
+    tint!("#CC78C2" 204 120 194, 0.2 0.56 0.44 0.46 0.85),
+    tint!("#3AD0D6" 58 208 214, 0.2 0.56 0.44 0.46 0.85),
+    tint!("#8F8CF0" 143 140 240, 0.2 0.56 0.44 0.46 0.85),
 ];
 
 pub fn tint(part: Part, dark: bool) -> &'static Tint {
@@ -74,13 +69,10 @@ pub struct Theme {
     pub grid_fifth: &'static str,
     pub grid_tonic: &'static str,
     pub measure_line: &'static str,
-    pub beat_tick: &'static str,
     pub loop_wash: &'static str,
     pub loop_border: &'static str,
     pub now_line: &'static str,
     pub lyric_highlight: &'static str,
-    pub halo_fill: &'static str,
-    pub halo_border: &'static str,
     /// Between sage and amber: at the edge of what counts as in tune.
     pub near: &'static str,
     /// Notes of a phrase sung well, and the mark above it.
@@ -105,13 +97,10 @@ static LIGHT: Theme = Theme {
     grid_fifth: "rgba(182, 134, 54, 0.22)",
     grid_tonic: "rgba(15, 118, 123, 0.28)",
     measure_line: "rgba(30, 34, 51, 0.14)",
-    beat_tick: "rgba(30, 34, 51, 0.055)",
     loop_wash: "rgba(182, 134, 54, 0.11)",
     loop_border: "rgba(182, 134, 54, 0.45)",
     now_line: "rgba(190, 70, 104, 0.78)",
     lyric_highlight: "rgba(190, 70, 104, 0.15)",
-    halo_fill: "rgba(255, 253, 249, 0.94)",
-    halo_border: "rgba(216, 202, 190, 0.85)",
     near: "#3E7D4A",
     gold: "#D99B26",
     gold_mark: "#B87E14",
@@ -134,13 +123,10 @@ static DARK: Theme = Theme {
     grid_fifth: "rgba(224, 185, 107, 0.24)",
     grid_tonic: "rgba(143, 140, 240, 0.34)",
     measure_line: "rgba(232, 236, 255, 0.16)",
-    beat_tick: "rgba(232, 236, 255, 0.05)",
     loop_wash: "rgba(224, 185, 107, 0.12)",
     loop_border: "rgba(224, 185, 107, 0.52)",
     now_line: "rgba(240, 110, 147, 0.82)",
     lyric_highlight: "rgba(240, 110, 147, 0.22)",
-    halo_fill: "rgba(22, 24, 36, 0.88)",
-    halo_border: "rgba(143, 140, 240, 0.32)",
     near: "#78DE90",
     gold: "#F5C96B",
     gold_mark: "#FFD97D",

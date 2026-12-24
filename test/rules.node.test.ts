@@ -12,7 +12,7 @@ const files: string[] = process.env.RULES_SONGS
       .filter((f) => f.endsWith(".json"))
       .map((f) => `fixtures/${f}`);
 const songs: SongScore[] = files.map((f) => JSON.parse(readFileSync(f, "utf8")));
-// The fixtures have neither per-verse music nor free rhythm, so give one song both.
+// The fixtures lack per-verse music, free rhythm and own words, so give one song all three.
 const plain = songs.find((s) => s.verses.length > 1 && s.is_strophic) as SongScore;
 songs.push({
   ...plain,
@@ -21,6 +21,17 @@ songs.push({
     (_, bar) => plain.pickup_beats + bar * plain.beats_per_measure,
   ),
   verse_music: [{ verses: [2], parts: { ...plain.parts, Alto: plain.parts.Soprano } }],
+  verses: plain.verses.map((v) => ({
+    ...v,
+    own_words: [
+      {
+        parts: [PartName.Alto, PartName.Soprano],
+        start_beat: 0,
+        end_beat: 8,
+        syllables: v.syllables.filter((s) => s.start_beat < 8).slice(1),
+      },
+    ],
+  })),
 });
 // Faults that random damage never produced.
 songs.push(

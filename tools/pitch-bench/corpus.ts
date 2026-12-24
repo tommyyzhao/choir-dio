@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { hzToMidiFloat } from "../../src/shared/player-contracts";
+import { hzToMidiFloat } from "../../test/reference/pitch/contracts";
 import { counts, firstCorrect, latency, type Point, rates, scoreFrame } from "./metrics";
 import { initializeReplayClock, replay } from "./replay";
 

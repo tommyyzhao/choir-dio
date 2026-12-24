@@ -716,7 +716,7 @@ impl App {
         for p in song.phrases.iter().filter(|p| end >= song.total || p.start < end - 1e-4) {
             let name = p.section.as_deref().map(str::trim).filter(|s| !s.is_empty());
             let label = name.map_or(format!("Phrase {}", p.index + 1), str::to_string);
-            if !(song.strophic && out.last().is_some_and(|l| l.1 == label)) {
+            if out.last().is_none_or(|l| l.1 != label) {
                 out.push((p.index, label));
             }
         }

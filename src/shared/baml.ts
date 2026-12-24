@@ -52,9 +52,18 @@ export interface SyllableAnchor {
   hyphen_next: boolean;
 }
 
+/** Words that some voices sing at other beats than the rest, such as an echo. */
+export interface OwnWords {
+  parts: PartName[];
+  start_beat: number;
+  end_beat: number;
+  syllables: SyllableAnchor[];
+}
+
 export interface VerseLyrics {
   verse_number: number;
   syllables: SyllableAnchor[];
+  own_words?: OwnWords[] | null;
 }
 
 export interface VoiceParts {
@@ -429,16 +438,4 @@ export function createBamlRuntime(sdk: BamlGeneratedSdkShape): BamlRuntime {
 
 export function isPartName(value: string): value is PartName {
   return value === "Soprano" || value === "Alto" || value === "Tenor" || value === "Bass";
-}
-
-/** The song with the notes of one verse. */
-export function scoreForVerse(score: SongScore, verseNumber: number | undefined): SongScore {
-  const own = score.verse_music?.find((m) => m.verses.includes(verseNumber ?? -1));
-  return own
-    ? { ...score, parts: own.parts, accompaniment: own.accompaniment, verse_music: null }
-    : score;
-}
-
-export function getPartNotes(score: SongScore, part: PartName): NoteEvent[] {
-  return score.parts[part];
 }

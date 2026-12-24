@@ -23,7 +23,6 @@
     "bench:pitch:pilot": "bun tools/pitch-bench/pilot-server.ts",
     "bench:pitch": "bun tools/pitch-bench/synthetic.ts",
     "bench:pitch:corpus": "bun tools/pitch-bench/corpus.ts",
-    "bench:pitch:browser": "bun tools/pitch-bench/browser.ts",
     "check:budget": "bun scripts/check-bundle-size.ts",
     "check": "bun deploy/check.ts",
     "ship": "bun deploy/ship.ts",

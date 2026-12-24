@@ -18,7 +18,6 @@ import {
   type SongSummary,
   type ValidationReport,
 } from "../shared/baml.js";
-import { MAX_TEMPO_SCALE, MIN_TEMPO_SCALE } from "../shared/player-contracts.js";
 import { createRules } from "../shared/rules.js";
 import {
   type HealthResponse,
@@ -33,6 +32,7 @@ import {
   resolveEffectiveServiceDate,
 } from "./service-schedule.js";
 
+const MAX_TEMPO_SCALE = 100;
 const R2_CACHE_ORIGIN = "https://cache.choir-dio.internal";
 const HOME_CACHE_URL = `${R2_CACHE_ORIGIN}/api/home/v2`;
 const HOME_EFFECTIVE_DATE_HEADER = "X-Effective-Date";
@@ -662,15 +662,8 @@ export class ChoirRepository {
       throw new HttpError(400, "mic_enabled must be a boolean");
     }
     const tempoScale = typeof body.tempo_scale === "number" ? body.tempo_scale : 1;
-    if (
-      !Number.isFinite(tempoScale) ||
-      tempoScale < MIN_TEMPO_SCALE ||
-      tempoScale > MAX_TEMPO_SCALE
-    ) {
-      throw new HttpError(
-        400,
-        `tempo_scale must be between ${MIN_TEMPO_SCALE} and ${MAX_TEMPO_SCALE}`,
-      );
+    if (!Number.isFinite(tempoScale) || tempoScale < 0 || tempoScale > MAX_TEMPO_SCALE) {
+      throw new HttpError(400, `tempo_scale must be between 0 and ${MAX_TEMPO_SCALE}`);
     }
 
     const anonClientId = typeof body.anon_client_id === "string" ? body.anon_client_id.trim() : "";

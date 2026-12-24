@@ -50,10 +50,19 @@ class SyllableAnchor {
     hyphen_next: bool @description("true if connected with a hyphen to the next syllable"),
 }
 
+/// Words that some voices sing at other beats than the rest, such as an echo.
+class OwnWords {
+    parts: PartName[],
+    start_beat: float @description("From this beat they replace the common words"),
+    end_beat: float,
+    syllables: SyllableAnchor[],
+}
+
 /// Lyrics for one verse of a strophic or multi-verse song.
 class VerseLyrics {
     verse_number: int @description("1-based verse number"),
     syllables: SyllableAnchor[],
+    own_words: OwnWords[]?,
 }
 
 /// All four SATB voice lines keyed explicitly by PartName string.

@@ -722,6 +722,57 @@ function has_articulated_onset_near(onsets: float[], beat: float) -> bool {
     onsets.some((b) -> { approx_eq(b, beat, tol = ONSET_MATCH_TOL) })
 }
 
+function check_syllables(
+    score: SongScore,
+    number: int,
+    syllables: SyllableAnchor[],
+    onsets: float[],
+    issues: ValidationIssue[],
+) -> void {
+    let prev_beat = -1.0;
+
+    for (let syl in syllables) {
+        if (!syl.text.trim()) {
+            push_issue(
+                issues,
+                ValidationSeverity.Error,
+                "EMPTY_SYLLABLE_TEXT",
+                `Verse ${number} has an empty syllable at beat ${syl.start_beat}`,
+                beat = syl.start_beat,
+            );
+        }
+        if (syl.start_beat < -BEAT_TOL || syl.start_beat >= score.total_beats + BEAT_TOL) {
+            push_issue(
+                issues,
+                ValidationSeverity.Error,
+                "SYLLABLE_OUT_OF_BOUNDS",
+                `Verse ${number} syllable "${syl.text}" beat ${syl.start_beat} outside [0, ${score.total_beats})`,
+                beat = syl.start_beat,
+            );
+        }
+        if (prev_beat >= 0.0 && syl.start_beat <= prev_beat + 0.01) {
+            push_issue(
+                issues,
+                ValidationSeverity.Error,
+                "SYLLABLE_ORDER_OR_DUPLICATE",
+                `Verse ${number} syllable "${syl.text}" beat ${syl.start_beat} is not strictly after ${prev_beat}`,
+                beat = syl.start_beat,
+            );
+        }
+        prev_beat = syl.start_beat;
+
+        if (!has_articulated_onset_near(onsets, syl.start_beat)) {
+            push_issue(
+                issues,
+                ValidationSeverity.Error,
+                "ORPHAN_SYLLABLE",
+                `Verse ${number} syllable "${syl.text}" at beat ${syl.start_beat} does not align with an articulated note onset`,
+                beat = syl.start_beat,
+            );
+        }
+    }
+}
+
 function check_single_verse(
     score: SongScore,
     verse: VerseLyrics,
@@ -744,45 +795,24 @@ function check_single_verse(
     } else {
         all_onsets
     };
-    let prev_beat = -1.0;
-
-    for (let syl in verse.syllables) {
-        if (!syl.text.trim()) {
-            push_issue(
-                issues,
-                ValidationSeverity.Error,
-                "EMPTY_SYLLABLE_TEXT",
-                `Verse ${verse.verse_number} has an empty syllable at beat ${syl.start_beat}`,
-                beat = syl.start_beat,
-            );
+    check_syllables(score, verse.verse_number, verse.syllables, onset_pool, issues);
+    for (let own in verse.own_words ?? []) {
+        for (let part in own.parts) {
+            let onsets = notes_for_part(score.parts, part)
+                .filter((n) -> { n.articulated })
+                .map((n) -> { n.start_beat });
+            check_syllables(score, verse.verse_number, own.syllables, onsets, issues);
         }
-        if (syl.start_beat < -BEAT_TOL || syl.start_beat >= score.total_beats + BEAT_TOL) {
+        let inside = own.syllables.every((s) -> {
+            s.start_beat >= own.start_beat && s.start_beat < own.end_beat
+        });
+        if (own.start_beat >= own.end_beat || own.parts.length() == 0 || !inside) {
             push_issue(
                 issues,
                 ValidationSeverity.Error,
-                "SYLLABLE_OUT_OF_BOUNDS",
-                `Verse ${verse.verse_number} syllable "${syl.text}" beat ${syl.start_beat} outside [0, ${score.total_beats})`,
-                beat = syl.start_beat,
-            );
-        }
-        if (prev_beat >= 0.0 && syl.start_beat <= prev_beat + 0.01) {
-            push_issue(
-                issues,
-                ValidationSeverity.Error,
-                "SYLLABLE_ORDER_OR_DUPLICATE",
-                `Verse ${verse.verse_number} syllable "${syl.text}" beat ${syl.start_beat} is not strictly after ${prev_beat}`,
-                beat = syl.start_beat,
-            );
-        }
-        prev_beat = syl.start_beat;
-
-        if (!has_articulated_onset_near(onset_pool, syl.start_beat)) {
-            push_issue(
-                issues,
-                ValidationSeverity.Error,
-                "ORPHAN_SYLLABLE",
-                `Verse ${verse.verse_number} syllable "${syl.text}" at beat ${syl.start_beat} does not align with an articulated note onset`,
-                beat = syl.start_beat,
+                "OWN_WORDS_INVALID",
+                `Verse ${verse.verse_number} own words need voices, and beats from ${own.start_beat} to ${own.end_beat} around every syllable`,
+                beat = own.start_beat,
             );
         }
     }

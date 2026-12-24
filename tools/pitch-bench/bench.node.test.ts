@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { referenceAt } from "./corpus";
 import { counts, firstCorrect, latency, rates, scoreFrame } from "./metrics";
-import { replay, visibility } from "./replay";
+import { passes, replay } from "./replay";
 import { tone } from "./synthetic";
 
 test("a wrong octave earns chroma credit only, and misses remain in the denominator", () => {
@@ -37,16 +37,12 @@ test("the first pair has different window centers but shares a single availabili
     [1248, 2304],
   ]);
 });
-test("the production indicator stays hidden in silence and fades after a held note", () => {
+test("silence passes nothing, and a held note passes in one burst", () => {
   for (const sr of [44100, 48000]) {
     const pcm = new Float32Array(sr * 2);
-    expect(visibility(pcm, sr).anySec).toBe(0);
+    expect(passes(pcm, sr)).toEqual({ passed: 0, bursts: 0 });
     pcm.set(tone(sr, 220, 1, 0.085));
-    const visible = visibility(pcm, sr);
-    expect(visible.appearances).toBe(1);
-    expect(visible.fullSec).toBeGreaterThan(0.95);
-    expect(visible.anySec).toBeGreaterThan(visible.fullSec);
-    expect(visible.anySec).toBeLessThan(1.8);
+    expect(passes(pcm, sr).bursts).toBe(1);
   }
 });
 

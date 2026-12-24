@@ -1,6 +1,6 @@
-import { hzToMidiFloat } from "../../src/shared/player-contracts";
+import { hzToMidiFloat } from "../../test/reference/pitch/contracts";
 import { counts, distribution, firstCorrect, type Point, rates, scoreFrame } from "./metrics";
-import { initializeReplayClock, noiseSet, replay, visibility } from "./replay";
+import { initializeReplayClock, noiseSet, passes, replay } from "./replay";
 
 export function tone(sr: number, hz: number, seconds: number, gain: number, vibrato = false) {
   const pcm = new Float32Array(sr * seconds);
@@ -63,7 +63,7 @@ if (import.meta.main) {
       noise: noise.map(({ kind, pcm }) => ({
         kind,
         seconds: pcm.length / sr,
-        ...visibility(pcm, sr),
+        ...passes(pcm, sr),
       })),
       holds: [
         ...[55, 82.41, 130.81, 220, 440, 880].map((hz) => hold(sr, hz, 0.085, false)),

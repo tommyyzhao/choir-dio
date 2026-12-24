@@ -60,9 +60,19 @@ pub struct Syllable {
 
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
+pub struct OwnWords {
+    pub parts: Vec<Part>,
+    pub start_beat: f64,
+    pub end_beat: f64,
+    pub syllables: Vec<Syllable>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Verse {
     pub verse_number: i64,
     pub syllables: Vec<Syllable>,
+    pub own_words: Option<Vec<OwnWords>>,
 }
 
 #[derive(Clone, Debug, Deserialize)]

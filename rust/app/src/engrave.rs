@@ -69,8 +69,8 @@ pub fn resolve_key_signature(tonic: i32, mode: &str) -> KeySignature {
         "minor" | "aeolian" => 3,
         "dorian" => 10,
         "phrygian" => 8,
-        "lydian" => 5,
-        "mixolydian" => 7,
+        "lydian" => 7,
+        "mixolydian" => 5,
         _ => 0,
     };
     // Each sharp moves the major key up a fifth.
@@ -154,6 +154,8 @@ pub struct Measure {
     pub anchors: Vec<[f64; 2]>,
     pub is_final: bool,
     pub repeat_end: bool,
+    /// Goes on in the next line, so no bar line ends it.
+    pub open: bool,
 }
 
 impl Measure {
@@ -461,6 +463,7 @@ struct Window {
     number: usize,
     start: f64,
     end: f64,
+    open: bool,
 }
 
 fn windows(score: &Score, max_beats: Option<f64>) -> Vec<Window> {
@@ -468,26 +471,26 @@ fn windows(score: &Score, max_beats: Option<f64>) -> Vec<Window> {
     let limit = max_beats.map_or(score.total, |m| score.total.min(m));
     let mut list = vec![];
     if pickup > 0.001 && pickup.min(limit) > 0.001 {
-        list.push(Window { number: 0, start: 0.0, end: pickup.min(limit) });
+        list.push(Window { number: 0, start: 0.0, end: pickup.min(limit), open: false });
     }
     let (mut start, mut number) = (pickup, 1);
     while start < limit - 0.001 {
         let end = score.bar_start(number).min(limit);
-        list.push(Window { number, start, end });
+        list.push(Window { number, start, end, open: false });
         (start, number) = (end, number + 1);
     }
     list
 }
 
 /// Smallest gap in beats between sung syllables of a bar (one beat when it has none).
-fn closest_syllables(score: &Score, bar: Window) -> f64 {
-    let pairs = score.verses.iter().flat_map(|v| v.syllables.windows(2));
+fn closest_syllables(verses: &[Verse], bar: Window) -> f64 {
+    let pairs = verses.iter().flat_map(|v| v.syllables.windows(2));
     let here = pairs.filter(|p| p[0].start >= bar.start - 0.001 && p[0].start < bar.end - 0.001);
     here.fold(1.0, |gap: f64, p| gap.min(p[1].start - p[0].start)).max(0.25)
 }
 
 /// Splits the bars into lines of the page.
-fn break_lines(score: &Score, bars: &[Window], options: &Options) -> Vec<Vec<Window>> {
+fn break_lines(score: &Score, verses: &[Verse], bars: &[Window], options: &Options) -> Vec<Vec<Window>> {
     if options.thumbnail || bars.is_empty() {
         return if bars.is_empty() { vec![] } else { vec![bars.to_vec()] };
     }
@@ -497,7 +500,7 @@ fn break_lines(score: &Score, bars: &[Window], options: &Options) -> Vec<Vec<Win
         // Uneven bars: add bars to a line while its closest syllables keep room to be read.
         let mut room = 0.0;
         for &m in bars {
-            let need = (m.end - m.start) / closest_syllables(score, m);
+            let need = (m.end - m.start) / closest_syllables(verses, m);
             match lines.last_mut() {
                 Some(line) if (room + need) * 38.0 <= width => {
                     line.push(m);
@@ -538,6 +541,19 @@ fn break_lines(score: &Score, bars: &[Window], options: &Options) -> Vec<Vec<Win
     lines
 }
 
+/// A chant sings a whole line of a psalm in one bar. Where that is too long for a line of the page,
+/// it breaks between two words, near the middle.
+fn break_bar(score: &Score, verses: &[Verse], bar: Window) -> Option<[Window; 2]> {
+    if score.bar_starts.is_empty() {
+        return None;
+    }
+    let middle = (bar.start + bar.end) * 0.5;
+    let words = verses.first()?.syllables.windows(2).filter(|p| !p[0].hyphen).map(|p| p[1].start);
+    let inside = words.filter(|&b| b > bar.start + 0.5 && b < bar.end - 0.5);
+    let at = inside.min_by(|a, b| (a - middle).abs().total_cmp(&(b - middle).abs()))?;
+    Some([Window { end: at, open: true, ..bar }, Window { start: at, ..bar }])
+}
+
 const PAIRS: [(Part, Part); 2] = [(Part::Soprano, Part::Alto), (Part::Tenor, Part::Bass)];
 
 /// Everything the lines of one sheet have in common.
@@ -550,7 +566,8 @@ struct Press<'a> {
     gap: f64,
     /// Stem length in staff steps.
     stem: f64,
-    /// Every verse, in order; none on a thumbnail.
+    /// Every verse, in order, as the singer's voice sings it; none on a thumbnail.
+    sung: &'a [Verse],
     verses: Vec<&'a Verse>,
     /// The verses whose words are printed.
     printed: Vec<&'a Verse>,
@@ -607,34 +624,83 @@ impl Press<'_> {
         note.stem_y = note.y - side * self.gap * self.stem;
     }
 
-    /// One voice's notes on a placed line, and its rests where it has a staff to itself.
+    /// Where a voice is silent within a bar: `(start, length)`.
+    fn gaps(&self, part: Part, start: f64, end: f64) -> Vec<(f64, f64)> {
+        let (mut out, mut cursor) = (vec![], start);
+        for (from, to) in self.notes_in(part, start, end).map(|n| (n.start, n.end())).chain([(end, end)]) {
+            if from - cursor >= 0.45 {
+                out.push((cursor, from - cursor));
+            }
+            cursor = cursor.max(to);
+        }
+        out
+    }
+
+    /// The gaps of one voice, cut where the other voice of its staff starts or stops: `(start, length, both silent)`.
+    fn silences(&self, part: Part, partner: Option<Part>, start: f64, end: f64) -> Vec<(f64, f64, bool)> {
+        let other = partner.map_or(vec![(start, end - start)], |p| self.gaps(p, start, end));
+        let mut out = vec![];
+        for (from, len) in self.gaps(part, start, end) {
+            let (mut at, stop) = (from, from + len);
+            for &(a, n) in other.iter().filter(|o| o.0 < stop - 0.01 && o.0 + o.1 > from + 0.01) {
+                let (a, b) = (a.max(from), (a + n).min(stop));
+                out.extend([(at, a - at, false), (a, b - a, true)]);
+                at = b;
+            }
+            out.push((at, stop - at, false));
+        }
+        out.retain(|s| s.1 >= 0.45);
+        out
+    }
+
+    /// One voice's notes on a placed line, and its rests.
     fn voice(&self, sys: &mut System, part: Part, shared: bool, outside: f64) {
         let spec = clef_for_part(part, self.grand);
         let staff = sys.staves[spec.staff];
         let y_of = |step: i32| staff.lines[0] - (step - staff.bottom_step) as f64 * self.gap;
-        let rests = !self.grand && !self.options.thumbnail;
+        let partner = PAIRS.iter().find_map(|&(u, l)| if u == part { Some(l) } else { (l == part).then_some(u) });
+        let partner = partner.filter(|_| self.grand && !shared);
         for mi in 0..sys.measures.len() {
             let m = &sys.measures[mi];
-            let (start, end) = (m.start, m.end);
+            let (start, end, m_number) = (m.start, m.end, m.number);
             let middle = (m.content_x0 + m.content_x1) * 0.5;
             let notes: Vec<&Note> = self.notes_in(part, start, end).collect();
-            if rests {
-                let mut cursor = start;
-                let rest = |sys: &mut System, from: f64, len: f64| {
-                    let kind = rhythm(len, self.score.beat_unit).0.min(Rhythm::Eighth);
-                    let x = sys.beat_to_x(from, outside);
-                    sys.rests.push(Rest { rhythm: kind, x, y: staff.lines[2] });
-                };
-                for n in &notes {
-                    if n.start - cursor >= 0.45 {
-                        rest(sys, cursor, n.start - cursor);
+            if !self.options.thumbnail {
+                let upper = matches!(part, Part::Soprano | Part::Tenor);
+                for (from, len, both) in self.silences(part, partner, start, end) {
+                    // Both voices of a staff share a rest in the middle.
+                    if both && partner.is_some() && !upper {
+                        continue;
                     }
-                    cursor = cursor.max(n.end());
-                }
-                if notes.is_empty() {
-                    sys.rests.push(Rest { rhythm: Rhythm::Whole, x: middle, y: staff.lines[3] });
-                } else if end - cursor >= 0.45 {
-                    rest(sys, cursor, end - cursor);
+                    // One alone rests clear of the other's notes.
+                    let theirs = partner.filter(|_| !both).map(|p| self.notes_in(p, start, end)).into_iter().flatten();
+                    let theirs = theirs.filter(|n| n.start < from + len - 0.01 && n.end() > from + 0.01);
+                    let near = theirs.map(|n| y_of(spell(n.midi, &self.key).0 + spec.shift));
+                    let level: f64 = if both {
+                        0.0
+                    } else if upper {
+                        near.fold(-1.0, |l: f64, y| l.min(((y - staff.lines[2]) / self.gap).floor() - 2.0))
+                    } else {
+                        near.fold(1.0, |l: f64, y| l.max(((y - staff.lines[2]) / self.gap).ceil() + 2.0))
+                    };
+                    let y = staff.lines[2] + level * self.gap;
+                    if len >= end - start - 0.01 && m_number > 0 {
+                        sys.rests.push(Rest { rhythm: Rhythm::Whole, x: middle, y: y - self.gap });
+                        continue;
+                    }
+                    let (mut at, stop) = (from, from + len);
+                    while stop - at >= 0.45 {
+                        let mut size = 4.0;
+                        let on_beat = |size: f64| ((at - start) / size).fract().min(1.0 - ((at - start) / size).fract()) < 0.02;
+                        while size > 0.5 && (size > stop - at + 0.05 || !on_beat(size)) {
+                            size *= 0.5;
+                        }
+                        let kind = rhythm(size, self.score.beat_unit).0.min(Rhythm::Eighth);
+                        // The tall ones need more room.
+                        let y = y + if kind > Rhythm::Half { level.clamp(-1.0, 1.0) * self.gap } else { 0.0 };
+                        sys.rests.push(Rest { rhythm: kind, x: sys.beat_to_x(at, outside), y });
+                        at += size;
+                    }
                 }
             }
             // An accidental holds for the rest of its bar.
@@ -910,7 +976,7 @@ impl Press<'_> {
                 let x1 = if i + 1 == bars.len() { right_x } else { x0 + weight(m) / total * room };
                 x = x1;
                 let left = if i > 0 { 14.0 } else if words > 1 { 18.0 } else { 12.0 };
-                let last = !thumbnail && m.number == self.last_number;
+                let last = !thumbnail && m.number == self.last_number && !m.open;
                 let right = if !last { 10.0 } else if repeat_end { 18.0 } else { 12.0 };
                 Measure {
                     number: m.number,
@@ -923,13 +989,14 @@ impl Press<'_> {
                     anchors: vec![],
                     is_final: last && !repeat_end,
                     repeat_end: last && repeat_end,
+                    open: m.open,
                 }
             })
             .collect();
 
         // Every verse shapes the spacing, even when one is shown, so the page holds still between verses.
         let mut spacing = space_line(&measures, &self.verses, 1.0);
-        if spacing.is_none() && bars.len() > 1 {
+        if spacing.is_none() && (bars.len() > 1 || break_bar(self.score, self.sung, bars[0]).is_some()) {
             return None;
         }
         let mut squeeze = 0.92;
@@ -1012,11 +1079,12 @@ pub fn engrave(score: &Score, options: &Options) -> Sheet {
     let grand = !thumbnail && options.grand;
     let lines = score.lines_for(options.verse.or(score.verses.first().map(|v| v.number)).unwrap_or(-1));
 
-    let mut verses: Vec<&Verse> = vec![];
+    let mut sung: Vec<Verse> = vec![];
     if !thumbnail && score.lyrics {
-        verses.extend(&score.verses);
-        sort(&mut verses, |v| v.number as f64);
+        sung.extend(score.verses.iter().map(|v| v.sung_by(mine)));
+        sort(&mut sung, |v| v.number as f64);
     }
+    let verses: Vec<&Verse> = sung.iter().collect();
     let wanted = options.verse.unwrap_or(1);
     let active = verses.iter().find(|v| v.number == wanted).or(verses.first()).copied();
     let printed = match active {
@@ -1054,6 +1122,7 @@ pub fn engrave(score: &Score, options: &Options) -> Sheet {
         key: resolve_key_signature(score.key, &score.mode),
         gap: if thumbnail { 3.5 } else { 4.2 },
         stem: if thumbnail { 5.6 } else if grand { 5.2 } else { 6.4 },
+        sung: &sung,
         verses,
         printed,
         active: active.map_or(1, |v| v.number),
@@ -1061,7 +1130,7 @@ pub fn engrave(score: &Score, options: &Options) -> Sheet {
         last_number: bars.last().map_or(0, |b| b.number),
     };
 
-    let mut groups = break_lines(score, &bars, options);
+    let mut groups = break_lines(score, &sung, &bars, options);
     let mut systems: Vec<System> = vec![];
     let mut y = if thumbnail { 18.0 } else { 12.0 };
     let spacing = if thumbnail { 10.0 } else { 12.0 };
@@ -1072,8 +1141,14 @@ pub fn engrave(score: &Score, options: &Options) -> Sheet {
                 systems.push(sys);
             }
             None => {
-                let half = group.len().div_ceil(2);
-                let rest = groups[systems.len()].split_off(half);
+                let rest = if let [bar] = group[..] {
+                    let Some([head, tail]) = break_bar(score, &sung, bar) else { break };
+                    groups[systems.len()] = vec![head];
+                    vec![tail]
+                } else {
+                    let half = group.len().div_ceil(2);
+                    groups[systems.len()].split_off(half)
+                };
                 groups.insert(systems.len() + 1, rest);
             }
         }
@@ -1183,7 +1258,7 @@ fn sheet_json(sheet: &Sheet) -> crate::json::Json {
                 "measureNumber": m.number, "isPickup": m.is_pickup(), "startBeat": m.start, "endBeat": m.end,
                 "x0": m.x0, "contentX0": m.content_x0, "contentX1": m.content_x1, "x1": m.x1,
                 "anchors": each(&m.anchors, |a| obj! { "beat": a[0], "x": a[1] }),
-                "isFinal": m.is_final, "isRepeatEnd": m.repeat_end,
+                "isFinal": m.is_final, "isRepeatEnd": m.repeat_end, "open": m.open,
             }),
             "staves": each(&s.staves, |t| obj! {
                 "clef": clef_name(t.clef), "bottomStep": t.bottom_step, "bottomY": t.lines[0],
