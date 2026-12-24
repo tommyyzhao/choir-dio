@@ -47,6 +47,8 @@ pub struct Echo {
     seen: [f32; 3],
     /// Mean square of the echo taken out.
     rest: f32,
+    /// Over the last quarter second: how much of the expected echo the microphone really has, and all of it.
+    found: [f32; 2],
 }
 
 fn dot(a: &[f32; TAPS], b: &[f32; TAPS]) -> f32 {
@@ -83,6 +85,7 @@ impl Echo {
             steady: false,
             seen: [0.0; 3],
             rest: 0.0,
+            found: [0.0; 2],
         }
     }
 
@@ -102,9 +105,10 @@ impl Echo {
         });
     }
 
-    /// With headphones nothing is worth taking out, and the microphone stays as it is.
+    /// With headphones nothing is worth taking out, and the microphone stays as it is. And a tone
+    /// hummed through the count-in passes for the speakers, until a tune plays that nobody hears.
     fn helps(&self) -> bool {
-        self.seen[1] < 0.5 * self.seen[0]
+        self.seen[1] < 0.5 * self.seen[0] && self.found[0] > 0.5 * self.found[1]
     }
 
     /// Level of the echo that is taken out, 0 if the speakers do not reach the microphone, or
@@ -139,6 +143,10 @@ impl Echo {
     fn block(&mut self) {
         let left: [f32; N] = std::array::from_fn(|i| self.mic[i] - self.expect[i]);
         let mean = |a: &[f32]| a.iter().map(|x| x * x).sum::<f32>() / N as f32;
+        let both = self.mic.iter().zip(&self.expect).map(|(m, e)| m * e).sum::<f32>() / N as f32;
+        for (found, now) in self.found.iter_mut().zip([both, mean(&self.expect)]) {
+            *found = *found * 0.98 + now;
+        }
         if mean(&self.played[..N]) > 1e-8 {
             self.learn(&left, if self.quiet || self.steady { FAST } else { SLOW });
             if self.quiet {
@@ -281,6 +289,31 @@ mod tests {
         let db = |a: f32, b: f32| 10.0 * (a / b).log10();
         println!("echo down {:.1} dB, singer kept to {:.1} dB", db(before, after), db(voice, wrong));
         assert!(db(before, after) > 10.0 && db(voice, wrong) > 10.0);
+    }
+
+    /// A pure tone all along: in the count-in it passes for the speakers.
+    #[test]
+    fn a_hummed_note_is_not_the_speakers() {
+        let mut echo = Echo::new();
+        echo.prepare();
+        let mut wrong = 0f32;
+        for b in 0..3000 {
+            let at = b * 128;
+            let tone = |hz: f64, i: usize| (i as f64 * std::f64::consts::TAU * hz / 48000.0).sin() as f32;
+            // The cue is the very note. Then comes a tune, which the microphone does not hear.
+            let played: [f32; 128] =
+                std::array::from_fn(|i| if b < 500 { 0.05 * tone(220.0, at + i) } else { world(at + i) });
+            let mut mic: [f32; 128] = std::array::from_fn(|i| 0.12 * tone(220.0, at + i));
+            (echo.quiet, echo.steady) = (b < 500, b < 500);
+            echo.take_out(&mut mic, &played);
+            if b == 499 {
+                assert!(echo.helps(), "the filter was not fooled");
+            }
+            if b > 700 {
+                wrong = (0..128).map(|i| (mic[i] - 0.12 * tone(220.0, at + i - (TAPS - 1))).abs()).fold(wrong, f32::max);
+            }
+        }
+        assert!(wrong < 1e-6, "{wrong}");
     }
 
     #[test]
