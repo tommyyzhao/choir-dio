@@ -101,6 +101,8 @@ pub struct Song {
     pub composer: Option<String>,
     pub bpm: Option<f64>,
     pub services: Option<String>,
+    /// Goes up with every correction.
+    version: i32,
 }
 
 impl Song {
@@ -113,6 +115,7 @@ impl Song {
             composer: text("composer"),
             bpm: v.get("default_bpm").num(),
             services: text("services"),
+            version: v.get("version").int().unwrap_or(0),
         })
     }
 
@@ -189,9 +192,6 @@ pub struct Tile {
 #[derive(Default)]
 pub struct Home {
     pub query: String,
-    /// The server's answer, and the search it belongs to.
-    found: Option<(String, Vec<Song>)>,
-    pub searching: bool,
     /// The choir's week is shown, and stays without the mouse on it.
     pub open: bool,
     pinned: bool,
@@ -233,6 +233,13 @@ pub struct Capture {
     peak: f64,
     hz: Option<f64>,
     readings: i32,
+}
+
+/// A song's notes, none while they are on their way.
+struct Kept {
+    slug: String,
+    version: i32,
+    score: Option<Rc<Score>>,
 }
 
 pub struct Recap {
@@ -301,8 +308,7 @@ pub struct App {
     pub player: Player,
     pub roll: Roll,
     pub words: Words,
-    /// Songs by name; none while one is on its way.
-    scores: Vec<(String, Option<Rc<Score>>)>,
+    scores: Vec<Kept>,
     failed: Vec<String>,
     /// Pictures on the page now, and those of the page being written.
     shown: Vec<String>,
@@ -455,16 +461,24 @@ impl App {
                 }
                 None => {}
             }
-        } else if let Some(slug) = url.strip_prefix("/api/songs/") {
+        } else if let Some(song) = url.strip_prefix("/api/songs/") {
+            let (slug, version) = song.split_once("?v=").unwrap_or((song, "0"));
             match json {
                 Some(v) => {
                     let score = Rc::new(Score::read(v.get("score")));
-                    self.scores.retain(|s| s.0 != slug);
-                    self.scores.push((slug.into(), Some(score)));
+                    self.scores.retain(|s| s.slug != slug);
+                    let version = version.parse().unwrap_or(0);
+                    self.scores.push(Kept { slug: slug.into(), version, score: Some(score) });
+                    // A saved copy may have opened first.
+                    let still = self.player.at(self.now.audio).status == Status::Stopped;
+                    if let Some(st) = self.stage.as_mut().filter(|s| still && s.slug == slug) {
+                        st.score = None;
+                        st.sheet_id.clear();
+                    }
                     self.open_song();
                 }
                 None => {
-                    self.scores.retain(|s| s.0 != slug);
+                    self.scores.retain(|s| s.slug != slug);
                     self.failed.push(slug.into());
                     if let Some(st) = self.stage.as_mut().filter(|s| s.slug == slug && s.score.is_none()) {
                         st.error = Some(answer.err().unwrap_or("Could not load score.").into());
@@ -472,21 +486,19 @@ impl App {
                 }
             }
         } else {
-            let read = |v: &Json| v.get("songs").arr().iter().filter_map(Song::read).collect::<Vec<_>>();
-            match url.strip_prefix("/api/songs?q=") {
-                None => {
-                    if let Some(v) = json {
-                        self.songs = read(&v);
-                    }
-                }
-                Some(q) if q == encode(self.home.query.trim()) => {
-                    self.home.searching = false;
-                    // Without an answer the search goes on over the songs already here.
-                    self.home.found = json.map(|v| (self.home.query.trim().to_string(), read(&v)));
-                }
-                Some(_) => {}
-            }
+            let Some(v) = json else { return };
+            self.songs = v.get("songs").arr().iter().filter_map(Song::read).collect();
         }
+        // Corrected since: read again when next needed. Without a version it was the newest.
+        let mut scores = std::mem::take(&mut self.scores);
+        scores.retain(|s| s.score.is_none() || s.version == 0 || s.version >= self.version(&s.slug));
+        self.scores = scores;
+    }
+
+    /// The newest version either list knows, 0 if none does.
+    fn version(&self, slug: &str) -> i32 {
+        let listed = self.sunday().iter().filter_map(|e| e.song.as_ref()).chain(&self.songs);
+        listed.filter(|s| s.slug == slug).map(|s| s.version).max().unwrap_or(0)
     }
 
     fn pulse(&mut self, v: &Json) {
@@ -514,22 +526,21 @@ impl App {
     }
 
     pub fn score(&self, slug: &str) -> Option<Rc<Score>> {
-        self.scores.iter().find(|s| s.0 == slug)?.1.clone()
+        self.scores.iter().find(|s| s.slug == slug)?.score.clone()
     }
 
     fn sunday(&self) -> &[Entry] {
         self.service.as_ref().map_or(&[], |s| &s.songs)
     }
 
-    /// Everything but this Sunday's songs, or what the search finds.
+    /// Everything but this Sunday's songs, or what the search finds, titles first.
     pub fn found(&self) -> Vec<Song> {
         let query = self.home.query.trim();
-        if let Some((_, songs)) = self.home.found.as_ref().filter(|f| f.0 == query && !query.is_empty()) {
-            return songs.clone();
-        }
         let words = split(query);
         let listed = |s: &&Song| !query.is_empty() || !self.sunday().iter().any(|e| e.slug == s.slug);
-        self.songs.iter().filter(listed).filter(|s| s.matches(&words)).cloned().collect()
+        let mut found: Vec<Song> = self.songs.iter().filter(listed).filter(|s| s.matches(&words)).cloned().collect();
+        found.sort_by_key(|s| !has(&s.title, &words)); // stable: by title within each half
+        found
     }
 
     /// The picker's songs: this Sunday's, and the rest.
@@ -568,12 +579,12 @@ impl App {
             }
             _ => return,
         };
-        let mut coming = self.scores.iter().filter(|s| s.1.is_none()).count();
+        let mut coming = self.scores.iter().filter(|s| s.score.is_none()).count();
         for slug in wanted {
             if coming >= FETCHES {
                 break;
             }
-            if !self.scores.iter().any(|s| s.0 == slug) && !self.failed.contains(&slug) {
+            if !self.scores.iter().any(|s| s.slug == slug) && !self.failed.contains(&slug) {
                 self.ask(&slug);
                 coming += 1;
             }
@@ -581,8 +592,10 @@ impl App {
     }
 
     fn ask(&mut self, slug: &str) {
-        self.scores.push((slug.into(), None));
-        order!(self, "get", format!("/api/songs/{}", encode(slug)));
+        let version = self.version(slug);
+        self.scores.push(Kept { slug: slug.into(), version, score: None });
+        let version = if version > 0 { format!("?v={version}") } else { String::new() };
+        order!(self, "get", format!("/api/songs/{}{version}", encode(slug)));
     }
 
     // Moving between the pages.
@@ -644,7 +657,7 @@ impl App {
         if self.mic.state == Mic::Off && !self.mic.refused {
             order!(self, "mic-allowed");
         }
-        if self.scores.iter().any(|s| s.0 == slug) {
+        if self.scores.iter().any(|s| s.slug == slug) {
             self.open_song();
         } else {
             self.ask(&slug);
@@ -654,7 +667,7 @@ impl App {
     /// Puts the song on stage once it is here.
     fn open_song(&mut self) {
         let Some(st) = self.stage.as_mut().filter(|s| s.score.is_none()) else { return };
-        let Some((_, Some(score))) = self.scores.iter().find(|s| s.0 == st.slug) else { return };
+        let Some(score) = self.scores.iter().find(|s| s.slug == st.slug).and_then(|s| s.score.clone()) else { return };
         st.score = Some(score.clone());
         st.error = None;
         let config = &mut self.player.config;
@@ -663,8 +676,8 @@ impl App {
         config.count_in = self.session.count_in();
         config.part = self.session.part;
         config.mode = self.session.mode();
-        self.player.open((**score).clone());
-        self.roll.open((**score).clone());
+        self.player.open((*score).clone());
+        self.roll.open((*score).clone());
         let bpm = self.bpm();
         if let Some(st) = &mut self.stage {
             st.dial = Dial::at(bpm);
@@ -1561,12 +1574,7 @@ impl App {
 
     fn typed(&mut self, field: &str, text: &str, on: bool) {
         match field {
-            "search" => {
-                self.home.query = text.into();
-                self.home.searching = false;
-                let wait = if text.trim().is_empty() { -1 } else { 160 };
-                order!(self, "timer", "search", wait);
-            }
+            "search" => self.home.query = text.into(),
             "filter" => {
                 if let Some(st) = &mut self.stage {
                     st.picker = Some(text.into());
@@ -1590,10 +1598,6 @@ impl App {
 
     fn rang(&mut self, timer: &str) {
         match timer {
-            "search" => {
-                self.home.searching = true;
-                order!(self, "get", format!("/api/songs?q={}", encode(self.home.query.trim())));
-            }
             "pulse" => self.home.open = !self.home.open,
             _ => {
                 if let Some(st) = &mut self.stage {

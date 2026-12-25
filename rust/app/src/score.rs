@@ -1,4 +1,4 @@
-//! The song as the page uses it. The server has already checked it against `baml_src/schema.baml`.
+//! The song as the page uses it. It was checked before it was published (`rust/src`).
 use crate::json::Json;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]

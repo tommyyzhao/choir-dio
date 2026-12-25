@@ -1,4 +1,4 @@
-//! Port of `baml_src/validation.baml`; `test/rules.node.test.ts` holds the two together.
+//! What a song must keep to: full bars, voices in range, words on notes, phrases without gaps.
 use crate::model::*;
 
 const TOL: f64 = 0.02;
@@ -385,24 +385,4 @@ pub fn validate(s: &Score) -> Report {
     let measure_count = music(s, &s.parts, &sung, &mut issues);
     let error_count = issues.iter().filter(|i| i.severity == Severity::Error).count();
     Report { is_valid: error_count == 0, error_count, warning_count: issues.len() - error_count, measure_count, issues }
-}
-
-pub fn summarize(s: Score, r2_key: Option<String>, version: i64) -> SongSummary {
-    let captions = s.phrases.iter().any(|p| p.caption.as_deref().is_some_and(|c| !c.trim().is_empty()));
-    SongSummary {
-        has_lyrics: s.lyrics_enabled && (!s.verses.is_empty() || captions),
-        verse_count: s.verses.len() as i64,
-        phrase_count: s.phrases.len() as i64,
-        slug: s.slug,
-        title: s.title,
-        tune_name: s.tune_name,
-        composer: s.composer,
-        key_tonic_pc: s.key_tonic_pc,
-        mode: s.mode,
-        default_bpm: s.default_bpm,
-        is_strophic: s.is_strophic,
-        r2_key,
-        version,
-        services: None,
-    }
 }

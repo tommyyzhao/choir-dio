@@ -3,7 +3,6 @@
   "name": "choir-dio",
   "main": "src/worker/index.ts",
   "compatibility_date": "2026-08-15",
-  "compatibility_flags": ["nodejs_compat"],
   "minify": true,
   "workers_dev": true,
   "preview_urls": true,
@@ -13,15 +12,9 @@
       "custom_domain": true
     }
   ],
-  "vars": {
-    "SERVICE_TIMEZONE": "America/Los_Angeles",
-    "SERVICE_ROLLOVER_HOUR": "18"
-  },
   "assets": {
     "directory": "./dist/client",
-    "binding": "ASSETS",
-    "not_found_handling": "single-page-application",
-    "run_worker_first": ["/api/*", "/samples/*"]
+    "binding": "ASSETS"
   },
   "d1_databases": [
     {

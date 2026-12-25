@@ -185,10 +185,6 @@ fn closest<'a>(
 }
 
 impl Bank {
-    pub fn ready(&self, timbre: Timbre) -> bool {
-        self.packs[timbre as usize].recordings.iter().any(|r| matches!(r.held, Held::Ready(_)))
-    }
-
     fn loading(&self, timbre: Timbre) -> bool {
         let pack = &self.packs[timbre as usize];
         let coming = |r: &Recording| r.wanted && matches!(r.held, Held::Coming(_));

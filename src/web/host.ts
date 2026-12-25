@@ -101,14 +101,8 @@ function paint(layer: number, at: number, size: number): void {
       case 5:
         c.fillRect(n(), n(), n(), n());
         break;
-      case 6:
-        c.strokeRect(n(), n(), n(), n());
-        break;
       case 7:
         c.beginPath();
-        break;
-      case 8:
-        c.closePath();
         break;
       case 9:
         c.moveTo(n(), n());
@@ -118,9 +112,6 @@ function paint(layer: number, at: number, size: number): void {
         break;
       case 11:
         c.quadraticCurveTo(n(), n(), n(), n());
-        break;
-      case 12:
-        c.arc(n(), n(), n(), n(), n());
         break;
       case 13:
         roundRect(c, n(), n(), n(), n(), n());
@@ -143,11 +134,6 @@ function paint(layer: number, at: number, size: number): void {
       case 19:
         c.globalAlpha = n();
         break;
-      case 20: {
-        const dash = [n(), n()];
-        c.setLineDash(dash[0] ? dash : []);
-        break;
-      }
       case 30:
         c.fillStyle = word();
         break;
@@ -232,23 +218,30 @@ function frame(): void {
   });
 }
 
+/** Shows what was kept from last time at once, then the server's answer if it differs. */
 async function ask(url: string): Promise<void> {
+  // A song with its version in the address never changes. Any version will do until the newest is here.
+  const fixed = url.includes("?v=");
+  const kept = await globalThis.caches?.open("choir-dio-answers").catch(() => undefined);
+  const old = await (await kept?.match(url, { ignoreSearch: !fixed }))?.text();
+  if (old) send(["got", url], old);
+  if (old && fixed) return;
+  let said = "This could not be loaded. Please try again.";
   try {
-    const answer = await fetch(url, { credentials: "include" });
+    const answer = await fetch(url);
     const body = await answer.text();
-    if (answer.ok) return void send(["got", url], body);
-    let said = lost();
-    try {
-      const { error, message } = JSON.parse(body);
-      said = error || message || said;
-    } catch {}
-    send(["failed", url], said);
+    if (answer.ok) {
+      if (body !== old) send(["got", url], body);
+      await kept?.delete(url, { ignoreSearch: true });
+      await kept?.put(url, new Response(body));
+      return;
+    }
+    said = JSON.parse(body).error || said;
   } catch {
-    send(["failed", url], lost());
+    if (!navigator.onLine) said = "You are offline.";
   }
+  if (!old) send(["failed", url], said);
 }
-const lost = () =>
-  navigator.onLine ? "This could not be loaded. Please try again." : "You are offline.";
 
 interface Look {
   style: string;
@@ -285,12 +278,7 @@ const orders: Record<string, (...args: any[]) => unknown> = {
       client_run_id: crypto.randomUUID?.() ?? `${Date.now()}-${Math.random()}`,
     };
     const headers = { "content-type": "application/json" };
-    fetch(url, {
-      method: "POST",
-      credentials: "include",
-      headers,
-      body: JSON.stringify(run),
-    }).catch(() => {});
+    fetch(url, { method: "POST", headers, body: JSON.stringify(run) }).catch(() => {});
   },
   go(path: string) {
     if (location.pathname !== path) history.pushState(null, "", path);
@@ -554,4 +542,15 @@ const about = {
   epoch: performance.timeOrigin,
 };
 call(() => app.start(pass(JSON.stringify(about))));
-if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
+const worker = navigator.serviceWorker;
+// A new version took over. Show it at once on the home page; a song in rehearsal is left alone.
+if (worker?.controller) {
+  worker.addEventListener(
+    "controllerchange",
+    () => location.pathname === "/" && location.reload(),
+    {
+      once: true,
+    },
+  );
+}
+worker?.register("/sw.js").catch(() => {});

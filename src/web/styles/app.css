@@ -6,7 +6,6 @@
   --bg-card: rgba(255, 253, 249, 0.84);
   --bg-card-list: rgba(255, 253, 249, 0.91);
   --bg-card-solid: #fffdf9;
-  --bg-glass: rgba(255, 252, 246, 0.8);
   --glass-border: rgba(255, 255, 255, 0.9);
   --border-warm: rgba(164, 146, 134, 0.24);
   --border-strong: rgba(142, 118, 108, 0.4);
@@ -20,7 +19,6 @@
   --sage: #1e7a55;
   --amber: #c2801e;
   --terracotta: #b84448;
-  --neutral: #828b97;
   --sheet-paper: rgba(255, 254, 251, 0.93);
   --sheet-ink: #1b2330;
   --sheet-harmony: #6e7b8c;
@@ -31,9 +29,6 @@
   --radius-md: 16px;
   --radius-lg: 22px;
   --btn-radius: 12px;
-  --card-shadow:
-    0 6px 24px rgba(58, 42, 52, 0.06), inset 0 1px 0 rgba(255, 255, 255, 0.92),
-    inset 0 -1px 0 rgba(190, 70, 104, 0.05);
   --glass-blur: blur(18px) saturate(140%);
   --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
   --font-serif: Georgia, "Iowan Old Style", "Times New Roman", serif;
@@ -45,7 +40,6 @@
   --bg-card: rgba(18, 24, 42, 0.82);
   --bg-card-list: rgba(18, 24, 42, 0.9);
   --bg-card-solid: #171d31;
-  --bg-glass: rgba(20, 26, 46, 0.76);
   --glass-border: rgba(255, 255, 255, 0.14);
   --border-warm: rgba(186, 208, 245, 0.16);
   --border-strong: rgba(186, 208, 245, 0.28);
@@ -59,14 +53,12 @@
   --sage: #4cd49a;
   --amber: #f0ae4a;
   --terracotta: #f06e76;
-  --neutral: #9097b5;
   --sheet-paper: rgba(16, 21, 37, 0.94);
   --sheet-ink: #f0eef9;
   --sheet-harmony: #9ea6c4;
   --sheet-staff: #5b6482;
   --sheet-barline: #7a83a4;
   --sheet-gold: #e0b96b;
-  --card-shadow: 0 12px 32px rgba(0, 0, 0, 0.38), inset 0 1px 0 rgba(186, 208, 245, 0.12);
 }
 
 [data-style="stained-sunlight"] {
@@ -115,7 +107,6 @@ select {
 button,
 [role="button"],
 input[type="text"],
-input[type="email"],
 input[type="search"] {
   min-height: 44px;
   touch-action: manipulation;
@@ -230,15 +221,6 @@ a:focus-visible {
 
 .btn-primary:hover {
   background: var(--cobalt);
-}
-
-.btn-brass {
-  background: var(--brass);
-  color: #ffffff;
-}
-
-.btn-brass:hover {
-  filter: brightness(0.92);
 }
 
 .btn-ghost {
@@ -438,16 +420,6 @@ a:focus-visible {
 }
 
 .liquid-part-name {
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  max-width: 100%;
-}
-
-.liquid-part-nick {
-  font-size: 9.5px;
-  font-weight: 600;
-  opacity: 0.78;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -752,61 +724,6 @@ a:focus-visible {
   filter: drop-shadow(0 0 8px rgba(242, 201, 85, 0.65));
 }
 
-.rose-window-status {
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--ink-muted);
-  text-align: center;
-  line-height: 1.3;
-}
-
-.rose-window-status-complete {
-  color: var(--brass);
-  font-weight: 700;
-}
-
-.rose-window-legend {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 5px;
-  width: 100%;
-}
-
-.rose-window-legend-item {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 4px;
-  padding: 3px 5px;
-  border-radius: 8px;
-  background: color-mix(in srgb, var(--bg-linen) 65%, transparent);
-  font-size: 11.5px;
-  font-weight: 700;
-  font-variant-numeric: tabular-nums;
-  color: var(--ink-muted);
-}
-
-.rose-window-legend-active {
-  color: var(--ink);
-}
-
-.rose-window-legend-mine {
-  border: 1px solid color-mix(in srgb, var(--brass) 38%, transparent);
-  background: color-mix(in srgb, var(--brass-soft) 60%, var(--bg-linen));
-}
-
-.rose-window-legend-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  flex-shrink: 0;
-}
-
-.rose-window-legend-short {
-  font-size: 10.5px;
-  opacity: 0.85;
-}
-
 @media (max-width: 480px) {
   .pulse-popover {
     left: 0;
@@ -972,12 +889,6 @@ a:focus-visible {
   display: block;
 }
 
-.medal-badge-label {
-  font-size: 11px;
-  font-weight: 700;
-  color: var(--ink-muted);
-}
-
 .medal-badge-hero {
   flex-direction: column;
   gap: 4px;
@@ -1001,18 +912,6 @@ a:focus-visible {
     stroke-dashoffset: 201.06;
   }
 }
-
-.medal-hero-label {
-  font-size: 10.5px;
-  font-weight: 700;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  color: var(--brass);
-  background: var(--brass-soft);
-  padding: 2px 8px;
-  border-radius: 999px;
-}
-
 .best-badge {
   font-size: 12px;
   font-weight: 700;
@@ -2485,7 +2384,6 @@ a:focus-visible {
 
 /* Dark-mode high-contrast ink & inverted critter eyes on bright active accent pills */
 [data-tone="dark"] .btn-primary,
-[data-tone="dark"] .btn-brass,
 [data-tone="dark"] .segmented-item-active,
 [data-tone="dark"] .liquid-part-btn-active {
   color: #0e111a;

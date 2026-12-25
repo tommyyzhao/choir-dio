@@ -22,5 +22,5 @@
     "playwright.config.ts",
     "vitest.config.ts"
   ],
-  "exclude": ["node_modules", "dist", ".wrangler", ".local", "src/gen"]
+  "exclude": ["node_modules", "dist", ".wrangler", ".local"]
 }

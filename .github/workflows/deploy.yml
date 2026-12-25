@@ -4,192 +4,26 @@ on:
   push:
     branches: [main]
     paths-ignore: ["**/*.md"]
-  pull_request:
-    paths-ignore: ["**/*.md"]
   workflow_dispatch:
-    inputs:
-      run_migrations:
-        description: Force remote D1 migrations
-        type: boolean
-        default: false
-      sync_samples:
-        description: Force R2 audio sample sync
-        type: boolean
-        default: false
 
 concurrency:
-  group: deploy-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: deploy
 
 permissions:
   contents: read
 
 jobs:
-  preview:
-    name: Cloudflare Preview Upload
-    if: github.event_name == 'pull_request'
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - name: Check Cloudflare credentials
-        id: cf
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-        run: |
-          if [[ -n "${CLOUDFLARE_API_TOKEN}" && -n "${CLOUDFLARE_ACCOUNT_ID}" ]]; then
-            echo "configured=true" >> "${GITHUB_OUTPUT}"
-          else
-            echo "configured=false" >> "${GITHUB_OUTPUT}"
-            echo "Skipping preview upload: CLOUDFLARE_API_TOKEN / CLOUDFLARE_ACCOUNT_ID not configured."
-          fi
-
-      - name: Checkout repository
-        if: steps.cf.outputs.configured == 'true'
-        uses: actions/checkout@v7
-
-      - name: Setup workspace
-        if: steps.cf.outputs.configured == 'true'
-        uses: ./.github/actions/setup-workspace
-
-      - name: Build & verify client bundle budget
-        if: steps.cf.outputs.configured == 'true'
-        run: |
-          bun scripts/build-client.ts
-          bun scripts/check-bundle-size.ts --client-only
-
-      - name: Upload Worker preview version
-        if: steps.cf.outputs.configured == 'true'
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          WRANGLER_SEND_METRICS: "false"
-        run: |
-          bun --bun ./node_modules/.bin/wrangler versions upload \
-            --var "BUILD_SHA:${{ github.sha }}" \
-            --tag "pr-${{ github.event.pull_request.number }}" \
-            --message "PR #${{ github.event.pull_request.number }} (${{ github.sha }})"
-
   production:
-    name: Cloudflare Production Deploy
-    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
     steps:
-      - name: Check if HEAD is already live
-        id: live
-        env:
-          PROD_URL: ${{ vars.PRODUCTION_URL || 'https://spchoir.tz.mt' }}
-        run: |
-          BASE_URL="${PROD_URL%/}"
-          HEALTH="$(curl -fsS --max-time 5 "${BASE_URL}/api/health" 2>/dev/null || true)"
-          LIVE_REV="$(printf '%s' "${HEALTH}" | sed -n 's/.*"rev":"\([^"]*\)".*/\1/p')"
-          echo "live_rev=${LIVE_REV}" >> "${GITHUB_OUTPUT}"
-          if [[ "${GITHUB_EVENT_NAME}" != "workflow_dispatch" && -n "${LIVE_REV}" && "${LIVE_REV}" == "${GITHUB_SHA}" ]]; then
-            echo "skip=true" >> "${GITHUB_OUTPUT}"
-            echo "Skipping deploy: ${BASE_URL} is already serving ${GITHUB_SHA}."
-          else
-            echo "skip=false" >> "${GITHUB_OUTPUT}"
-          fi
-
-      - name: Verify Cloudflare credentials
-        if: steps.live.outputs.skip != 'true'
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-        run: |
-          if [[ -z "${CLOUDFLARE_API_TOKEN}" || -z "${CLOUDFLARE_ACCOUNT_ID}" ]]; then
-            echo "Missing CLOUDFLARE_API_TOKEN or CLOUDFLARE_ACCOUNT_ID secret." >&2
-            exit 1
-          fi
-
-      - name: Checkout repository
-        if: steps.live.outputs.skip != 'true'
-        uses: actions/checkout@v7
+      - uses: actions/checkout@v7
+      - uses: oven-sh/setup-bun@v2
         with:
-          fetch-depth: 0
-
-      - name: Detect changed infrastructure
-        id: changes
-        if: steps.live.outputs.skip != 'true'
-        env:
-          LIVE_REV: ${{ steps.live.outputs.live_rev }}
-          EVENT_BEFORE: ${{ github.event.before }}
-          FORCE_MIGRATIONS: ${{ inputs.run_migrations == true }}
-          FORCE_SAMPLES: ${{ inputs.sync_samples == true }}
-        run: |
-          BASE=""
-          if [[ -n "${LIVE_REV}" ]] && git cat-file -e "${LIVE_REV}^{commit}" 2>/dev/null; then
-            BASE="${LIVE_REV}"
-          elif [[ -n "${EVENT_BEFORE}" && "${EVENT_BEFORE}" != "0000000000000000000000000000000000000000" ]] && git cat-file -e "${EVENT_BEFORE}^{commit}" 2>/dev/null; then
-            BASE="${EVENT_BEFORE}"
-          elif git cat-file -e "HEAD~1^{commit}" 2>/dev/null; then
-            BASE="HEAD~1"
-          fi
-
-          RUN_MIGRATIONS="false"
-          SYNC_SAMPLES="false"
-          if [[ -z "${BASE}" ]]; then
-            RUN_MIGRATIONS="true"
-            SYNC_SAMPLES="true"
-          else
-            if [[ -n "$(git diff --name-only "${BASE}" HEAD -- migrations/)" ]]; then
-              RUN_MIGRATIONS="true"
-            fi
-            if [[ -n "$(git diff --name-only "${BASE}" HEAD -- public/samples/)" ]]; then
-              SYNC_SAMPLES="true"
-            fi
-          fi
-          [[ "${FORCE_MIGRATIONS}" == "true" ]] && RUN_MIGRATIONS="true"
-          [[ "${FORCE_SAMPLES}" == "true" ]] && SYNC_SAMPLES="true"
-
-          echo "run_migrations=${RUN_MIGRATIONS}" >> "${GITHUB_OUTPUT}"
-          echo "sync_samples=${SYNC_SAMPLES}" >> "${GITHUB_OUTPUT}"
-          echo "Diff base: ${BASE:-<none>} -> run_migrations=${RUN_MIGRATIONS}, sync_samples=${SYNC_SAMPLES}"
-
-      - name: Setup workspace
-        if: steps.live.outputs.skip != 'true'
-        uses: ./.github/actions/setup-workspace
-
-      - name: Build & verify client bundle budget
-        if: steps.live.outputs.skip != 'true'
-        run: |
-          bun scripts/build-client.ts
-          bun scripts/check-bundle-size.ts --client-only
-
-      - name: Apply D1 migrations
-        if: steps.live.outputs.skip != 'true' && steps.changes.outputs.run_migrations == 'true'
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          WRANGLER_SEND_METRICS: "false"
-        run: bun --bun ./node_modules/.bin/wrangler d1 migrations apply DB --remote --force
-
-      - name: Sync audio samples to R2
-        if: steps.live.outputs.skip != 'true' && steps.changes.outputs.sync_samples == 'true'
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          WRANGLER_SEND_METRICS: "false"
-        run: bun deploy/sync-samples.ts
-
-      - name: Deploy Worker & Static Assets
-        id: deploy
-        if: steps.live.outputs.skip != 'true'
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          WRANGLER_SEND_METRICS: "false"
-        run: |
-          DEPLOY_OUT="$(bun --bun ./node_modules/.bin/wrangler deploy --var "BUILD_SHA:${GITHUB_SHA}" | tee /dev/stderr)"
-          WORKER_URL="$(printf '%s\n' "${DEPLOY_OUT}" | grep -Eo 'https://[a-zA-Z0-9._-]+workers\.dev' | head -n1 || true)"
-          echo "worker_url=${WORKER_URL}" >> "${GITHUB_OUTPUT}"
-
-      - name: Verify stable go-live
-        if: steps.live.outputs.skip != 'true'
-        env:
-          CONFIGURED_URL: ${{ vars.PRODUCTION_URL }}
-          DEPLOYED_URL: ${{ steps.deploy.outputs.worker_url }}
-        run: |
-          BASE_URL="${CONFIGURED_URL:-${DEPLOYED_URL:-https://spchoir.tz.mt}}"
-          bun deploy/verify-live.ts "${BASE_URL%/}" "${GITHUB_SHA}" dist/client/index.html
+          bun-version: "1.3.11"
+      - run: bun install --frozen-lockfile
+      - run: rustup target add wasm32-unknown-unknown
+      - run: bun run ship --ci

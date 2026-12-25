@@ -5,7 +5,7 @@
  */
 import { afterAll, expect, test } from "bun:test";
 import { readFileSync, writeFileSync } from "node:fs";
-import { PART_NAMES, type SongScore } from "../../src/shared/baml.js";
+import { PART_NAMES, type SongScore } from "../../src/shared/types.js";
 import { loadOracle, loadSongs, random } from "./oracle.js";
 
 const rust = loadOracle();

@@ -205,8 +205,7 @@ fn home(out: &mut String, app: &mut App) {
     let found = app.found();
     out.push_str("</section><section aria-labelledby=\"archive-heading\"><div class=\"section-heading-row\" style=\"margin-bottom:10px\"><h2 id=\"archive-heading\" class=\"section-heading\">Library</h2>");
     if searching || !found.is_empty() {
-        let count = if app.home.searching { "…".into() } else { found.len().to_string() };
-        put!(out, "<span class=\"section-meta\">{count}</span>");
+        put!(out, "<span class=\"section-meta\">{}</span>", found.len());
     }
     put!(
         out,

@@ -1,17 +1,11 @@
-import { describe, expect, it, setDefaultTimeout } from "bun:test";
+import { expect, setDefaultTimeout, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
-import type { PracticeRunInput, SongScore, SongSummary } from "../src/shared/baml.js";
-import { PartName } from "../src/shared/baml.js";
-import { bamlNode } from "../src/shared/baml-node.js";
-import { createRules } from "../src/shared/rules.js";
+import { PartName, type SongScore } from "../src/shared/types.js";
+import { validate } from "../tools/rules.js";
 
-const rules = createRules(new WebAssembly.Module(readFileSync("src/worker/rules.wasm")));
-const files: string[] = process.env.RULES_SONGS
-  ? JSON.parse(readFileSync(process.env.RULES_SONGS, "utf8"))
-  : readdirSync("fixtures")
-      .filter((f) => f.endsWith(".json"))
-      .map((f) => `fixtures/${f}`);
-const songs: SongScore[] = files.map((f) => JSON.parse(readFileSync(f, "utf8")));
+const songs: SongScore[] = readdirSync("fixtures")
+  .filter((f) => f.endsWith(".json"))
+  .map((f) => JSON.parse(readFileSync(`fixtures/${f}`, "utf8")));
 // The fixtures lack per-verse music, free rhythm and own words, so give one song all three.
 const plain = songs.find((s) => s.verses.length > 1 && s.is_strophic) as SongScore;
 songs.push({
@@ -45,11 +39,11 @@ songs.push(
     ],
   },
 );
-setDefaultTimeout(60_000); // thousands of comparisons, sometimes on a busy machine
-const ROUNDS = Number(process.env.RULES_ROUNDS ?? 400);
+setDefaultTimeout(60_000); // hundreds of songs, sometimes on a busy machine
+const ROUNDS = 400;
 
 // Mulberry32, so every run breaks the songs in the same ways.
-let seed = Number(process.env.RULES_SEED ?? 7);
+let seed = 7;
 function random(): number {
   seed = (seed + 0x6d2b79f5) | 0;
   let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
@@ -97,88 +91,23 @@ function answer(run: () => unknown): string {
   }
 }
 
-const summaries = (): SongSummary[] =>
-  songs.map((s, i) => ({
-    ...bamlNode.summarizeSongSync(s),
-    services: pick([null, "Advent 2", "Trinity 17 · All Saints' Day"]),
-    version: i,
-  }));
+test("the example songs have no errors", () => {
+  for (const song of songs.slice(0, 3)) expect(validate(song).error_count).toBe(0);
+});
 
-describe("Rust rules match BAML", () => {
-  it("validates and summarizes songs, whole and broken", () => {
-    const codes = new Set<string>();
-    let rejected = 0;
-    for (let i = 0; i < songs.length + ROUNDS; i++) {
-      const song = structuredClone(songs[i] ?? pick(songs));
-      if (i >= songs.length) for (let n = pick([1, 1, 2, 4]); n > 0; n--) mutate(song);
-      const expected = answer(() => bamlNode.validateSongScoreSync(song));
-      expect(answer(() => rules.validateSongScore(song))).toBe(expected);
-      expect(answer(() => rules.summarizeSong(song, "k", 3))).toBe(
-        answer(() => bamlNode.summarizeSongSync(song, { r2Key: "k", version: 3 })),
-      );
-      if (expected === "rejected") rejected++;
-      else for (const issue of JSON.parse(expected).issues) codes.add(issue.code);
-    }
-    if (process.env.RULES_REPORT) console.log(rejected, "rejected;", [...codes].sort().join(" "));
-    expect(codes.size).toBeGreaterThan(20);
-    expect(rejected).toBeGreaterThan(0);
-  });
-
-  it("scores runs", () => {
-    for (let i = 0; i < ROUNDS; i++) {
-      const song = pick(songs);
-      const run: PracticeRunInput = {
-        song_slug: song.slug,
-        part: pick(Object.values(PartName)),
-        mic_enabled: random() < 0.9,
-        accuracy_pct: pick([null, 0, 49.95, 71.25, 100]),
-        phrase_scores: song.phrases.slice(0, pick([0, 1, 3, 99])).map((p) => {
-          const voiced = pick([0, 1, 7, 40]);
-          return {
-            phrase_index: p.index,
-            section_name: pick([p.section_name ?? null, null, " "]),
-            accuracy_pct: pick([0, 33.3, 50, 87.5]),
-            voiced_frames: voiced,
-            in_pocket_frames: Math.floor(random() * (voiced + 1)),
-            mean_abs_cents: pick([10, 25.5, 60]),
-          };
-        }),
-        weakest_phrase_idx: pick([null, 0, 2, 500]),
-        tempo_scale: 1,
-        completed_at: null,
-      };
-      if (random() < 0.2) mutate(run);
-      const best = pick([null, 0, 50, 71.3, 100]);
-      expect(answer(() => rules.computeRecap(run, song.phrases, best))).toBe(
-        answer(() => bamlNode.computeRecapSync(run, song.phrases, best)),
-      );
-      const hz = pick([0, -1, 27.5, 440, 1800]) * (1 + random());
-      const midi = Math.floor(random() * 128);
-      // log2 of the two maths libraries differs in the last digits.
-      expect(rules.cents(hz, midi)).toBeCloseTo(
-        bamlNode.octaveEquivalentCentsDeltaSync(hz, midi),
-        9,
-      );
-    }
-  });
-
-  it("counts the pulse and ranks searches", () => {
-    for (let i = 0; i < 50; i++) {
-      const counts = Array.from({ length: pick([0, 1, 4, 6]) }, () => ({
-        part: pick(Object.values(PartName)),
-        count: pick([-2, 0, 1, 12]),
-      }));
-      expect(answer(() => rules.homePulse("s", "Señor", counts))).toBe(
-        answer(() => bamlNode.aggregateHomePulseSync("s", "Señor", counts)),
-      );
-    }
-    const list = summaries();
-    const words = list.flatMap((s) => `${s.title} ${s.tune_name} ${s.composer}`.split(" "));
-    for (let i = 0; i < ROUNDS / 4; i++) {
-      const query = pick(["", "  ", "ADVENT", "o", pick(words), `${pick(words)}  ${pick(words)}`]);
-      expect(answer(() => rules.searchSongs(list, query))).toBe(
-        answer(() => bamlNode.searchSongsSync(list, query)),
-      );
-    }
-  });
+test("finds the same faults as before in songs whole and broken", () => {
+  const hash = new Bun.CryptoHasher("sha256");
+  const codes = new Set<string>();
+  for (let i = 0; i < songs.length + ROUNDS; i++) {
+    const song = structuredClone(songs[i] ?? pick(songs));
+    if (i >= songs.length) for (let n = pick([1, 1, 2, 4]); n > 0; n--) mutate(song);
+    const found = answer(() => validate(song));
+    hash.update(found);
+    if (found !== "rejected") for (const { code } of JSON.parse(found).issues) codes.add(code);
+  }
+  expect(codes.size).toBeGreaterThan(20);
+  // Accepted on 2026-12-24 from the BAML rules that these replaced. Change it only with a rule.
+  expect(hash.digest("hex")).toBe(
+    "dbaf6f972b52f4681366051081b46343497d26b4ea92f2e4536695f3a6ecbf11",
+  );
 });

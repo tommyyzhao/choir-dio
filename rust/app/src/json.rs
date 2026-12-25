@@ -81,15 +81,12 @@ impl Json {
         }
     }
 
+    #[cfg(feature = "oracle")]
     pub fn fields(&self) -> &[(String, Json)] {
         match self {
             Json::Obj(fields) => fields,
             _ => &[],
         }
-    }
-
-    pub fn is_null(&self) -> bool {
-        *self == Json::Null
     }
 
     pub fn write(&self, out: &mut String) {

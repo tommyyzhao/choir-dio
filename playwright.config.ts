@@ -1,44 +1,31 @@
 import { existsSync } from "node:fs";
 import { defineConfig, devices } from "@playwright/test";
 
-const baseURL = process.env.CHOIR_DIO_E2E_URL ?? "http://127.0.0.1:8787";
-const useExternalServer = Boolean(process.env.CHOIR_DIO_E2E_URL);
-const useSystemChrome =
-  process.env.PLAYWRIGHT_USE_SYSTEM_CHROME === "1" ||
-  (Boolean(process.env.CI) && existsSync("/usr/bin/google-chrome"));
+const PORT = 8788;
+const url = `http://127.0.0.1:${PORT}`;
+const wrangler = "node_modules/.bin/wrangler";
+const store = "--local --persist-to .wrangler/e2e";
 
+/** `bun run e2e` starts its own server with its own data, and leaves the one for review alone. */
 export default defineConfig({
   testDir: "./test/e2e",
-  fullyParallel: false,
-  workers: 1,
-  forbidOnly: Boolean(process.env.CI),
+  globalSetup: "./test/e2e/seed.ts",
+  fullyParallel: true,
+  workers: process.env.CI ? 2 : 3,
   retries: process.env.CI ? 1 : 0,
-  reporter: process.env.CI ? [["github"], ["html", { open: "never" }]] : [["list"]],
   use: {
-    baseURL,
+    ...devices["Desktop Chrome"],
+    ...(existsSync("/usr/bin/google-chrome") ? { channel: "chrome" } : {}),
+    baseURL: url,
+    viewport: { width: 390, height: 844 },
+    hasTouch: true,
     trace: "retain-on-failure",
-    screenshot: "only-on-failure",
-    video: "off",
     actionTimeout: 10_000,
   },
-  projects: [
-    {
-      name: "chromium",
-      use: {
-        ...devices["Desktop Chrome"],
-        ...(useSystemChrome ? { channel: "chrome" as const } : {}),
-        viewport: { width: 390, height: 844 },
-        hasTouch: true,
-      },
-    },
-  ],
-  webServer: useExternalServer
-    ? undefined
-    : {
-        command:
-          "WRANGLER_SEND_METRICS=false ./node_modules/.bin/wrangler dev --local --port 8787 --ip 127.0.0.1 --local-upstream 127.0.0.1:8787 --show-interactive-dev-session false",
-        url: "http://127.0.0.1:8787/api/health",
-        reuseExistingServer: !process.env.CI,
-        timeout: 120_000,
-      },
+  webServer: {
+    command: `bun scripts/build.ts && CI=1 ${wrangler} d1 migrations apply DB ${store} && ${wrangler} dev ${store} --port ${PORT} --ip 127.0.0.1 --var ADMIN_PUBLISH_TOKEN:local --show-interactive-dev-session false`,
+    url: `${url}/api/health`,
+    env: { WRANGLER_SEND_METRICS: "false" },
+    timeout: 120_000,
+  },
 });

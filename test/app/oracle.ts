@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { readdirSync, readFileSync } from "node:fs";
-import type { PartName, SongScore } from "../../src/shared/baml.js";
+import type { PartName, SongScore } from "../../src/shared/types.js";
 
 const BUILT = "rust/app/target/oracle/wasm32-unknown-unknown/debug/app.wasm";
 

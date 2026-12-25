@@ -7,18 +7,7 @@
   },
   "files": {
     "ignoreUnknown": true,
-    "includes": [
-      "**",
-      "!src/gen",
-      "!.claude",
-      "!.agents",
-      "!.local",
-      "!dist",
-      "!.wrangler",
-      "!public/samples",
-      "!DESIGN.md",
-      "!pnpm-workspace.yaml"
-    ]
+    "includes": ["**", "!.local", "!dist", "!.wrangler", "!public/samples", "!DESIGN.md"]
   },
   "formatter": {
     "enabled": true,

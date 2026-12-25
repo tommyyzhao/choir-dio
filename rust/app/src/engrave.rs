@@ -159,10 +159,6 @@ pub struct Measure {
 }
 
 impl Measure {
-    pub fn is_pickup(&self) -> bool {
-        self.number == 0
-    }
-
     pub fn beat_to_x(&self, beat: f64) -> f64 {
         interpolate(&self.anchors, 0, beat)
     }
@@ -1178,7 +1174,7 @@ pub fn oracle(score: &Score, call: &crate::json::Json) -> crate::json::Json {
         return key_json(&k);
     }
     let part = |v: &Json| Part::from_name(v.str().unwrap()).unwrap();
-    if !o.get("clefOf").is_null() {
+    if *o.get("clefOf") != Json::Null {
         let c = clef_for_part(part(o.get("clefOf")), o.get("layout").str() == Some("grand"));
         return obj! {
             "clef": clef_name(c.clef), "staff": c.staff, "bottomStep": c.bottom_step,
@@ -1255,7 +1251,7 @@ fn sheet_json(sheet: &Sheet) -> crate::json::Json {
             "leftX": s.left_x, "rightX": s.right_x, "clefX": s.clef_x, "keySigX": s.key_x,
             "timeSigX": s.time_x, "showTimeSig": s.show_time,
             "measures": each(&s.measures, |m| obj! {
-                "measureNumber": m.number, "isPickup": m.is_pickup(), "startBeat": m.start, "endBeat": m.end,
+                "measureNumber": m.number, "isPickup": m.number == 0, "startBeat": m.start, "endBeat": m.end,
                 "x0": m.x0, "contentX0": m.content_x0, "contentX1": m.content_x1, "x1": m.x1,
                 "anchors": each(&m.anchors, |a| obj! { "beat": a[0], "x": a[1] }),
                 "isFinal": m.is_final, "isRepeatEnd": m.repeat_end, "open": m.open,

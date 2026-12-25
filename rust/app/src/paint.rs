@@ -75,13 +75,10 @@ ops! {
     3 set_transform(a, b, c, d, e, f);
     4 clear_rect(x, y, w, h);
     5 fill_rect(x, y, w, h);
-    6 stroke_rect(x, y, w, h);
     7 begin_path();
-    8 close_path();
     9 move_to(x, y);
     10 line_to(x, y);
     11 quadratic_curve_to(cx, cy, x, y);
-    12 arc(x, y, r, from, to);
     13 round_rect(x, y, w, h, r);
     14 fill();
     15 stroke();
@@ -89,8 +86,6 @@ ops! {
     17 rect(x, y, w, h);
     18 line_width(w);
     19 global_alpha(a);
-    // Dash and gap; 0, 0 is a solid line.
-    20 line_dash(dash, gap);
 }
 word_ops! {
     30 fill_style;

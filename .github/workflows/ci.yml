@@ -14,82 +14,35 @@ permissions:
 
 jobs:
   check:
-    name: Checks, Tests & Bundle Budgets
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v7
-
-      - name: Setup workspace
-        uses: ./.github/actions/setup-workspace
-
-      - name: Verify the checked-in SIMD detector
+      - uses: actions/checkout@v7
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.3.11"
+      - run: bun install --frozen-lockfile
+      - name: The checked-in pitch detector is what its source builds
         run: |
           rustup toolchain install 1.94.0 --profile minimal --target wasm32-unknown-unknown
-          export RUSTUP_TOOLCHAIN=1.94.0
-          echo "RUSTUP_TOOLCHAIN=${RUSTUP_TOOLCHAIN}" >> "${GITHUB_ENV}"
-          sh dsp/build.sh yin
-          (cd rust/app && cargo test --locked)
+          echo "RUSTUP_TOOLCHAIN=1.94.0" >> "$GITHUB_ENV"
+          RUSTUP_TOOLCHAIN=1.94.0 sh dsp/build.sh yin
           git diff --exit-code -- src/web/pitch
-
-      - name: Run parallel checks, tests & bundle budgets
-        run: bun deploy/check.ts --require-worker
+      - run: bun run check
 
   e2e:
-    name: Playwright E2E Smoke
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v7
-
-      - name: Setup workspace
-        uses: ./.github/actions/setup-workspace
-
-      - name: Check system Chrome
-        id: browser
-        run: |
-          if [[ -x /usr/bin/google-chrome ]]; then
-            echo "system_chrome=true" >> "${GITHUB_OUTPUT}"
-          else
-            echo "system_chrome=false" >> "${GITHUB_OUTPUT}"
-          fi
-
-      - name: Cache Playwright browsers (fallback)
-        id: pw-cache
-        if: steps.browser.outputs.system_chrome != 'true'
-        uses: actions/cache@v6
+      - uses: actions/checkout@v7
+      - uses: oven-sh/setup-bun@v2
         with:
-          path: ~/.cache/ms-playwright
-          key: playwright-${{ runner.os }}-${{ hashFiles('bun.lock') }}
-
-      - name: Install Playwright Chromium (fallback)
-        if: steps.browser.outputs.system_chrome != 'true'
-        run: |
-          if [[ "${{ steps.pw-cache.outputs.cache-hit }}" == "true" ]]; then
-            ./node_modules/.bin/playwright install-deps chromium
-          else
-            ./node_modules/.bin/playwright install --with-deps chromium
-          fi
-
-      - name: Build client & seed local D1/R2
-        env:
-          WRANGLER_SEND_METRICS: "false"
-        run: |
-          bun scripts/build-client.ts
-          ./node_modules/.bin/wrangler d1 migrations apply DB --local --force
-          bun tools/choir-ingest/cli.ts publish fixtures --service "Advent 2" --date 2026-12-06 --current --local
-
-      - name: Run Playwright smoke tests
-        run: ./node_modules/.bin/playwright test
-
-      - name: Upload Playwright traces & screenshots on failure
+          bun-version: "1.3.11"
+      - run: bun install --frozen-lockfile
+      - run: bun run e2e
+      - uses: actions/upload-artifact@v7
         if: failure()
-        uses: actions/upload-artifact@v7
         with:
-          name: playwright-failure-artifacts
-          path: |
-            playwright-report/
-            test-results/
+          name: playwright-failures
+          path: test-results/
           retention-days: 7

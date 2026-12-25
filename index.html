@@ -24,6 +24,13 @@
           root.dataset.style = isDark ? "cathedral-glass" : "stained-sunlight";
           const meta = document.querySelector('meta[name="theme-color"]');
           if (meta) meta.setAttribute("content", isDark ? "#101524" : "#FBF8F3");
+          const song = location.pathname.match(/^\/song\/([\w-]+)$/);
+          if (song) {
+            const link = document.createElement("link");
+            Object.assign(link, { rel: "preload", as: "fetch", crossOrigin: "" });
+            link.href = `/api/songs/${song[1]}`;
+            document.head.append(link);
+          }
         } catch {}
       })();
     </script>

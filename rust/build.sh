@@ -11,7 +11,7 @@ place() {
 cargo build --release --locked --target wasm32-unknown-unknown
 wasm-opt -Oz --enable-bulk-memory --enable-nontrapping-float-to-int --enable-sign-ext --enable-mutable-globals \
   target/wasm32-unknown-unknown/release/choir.wasm -o target/rules.wasm
-place target/rules.wasm ../src/worker/rules.wasm
+place target/rules.wasm ../tools/rules.wasm
 
 # The page. The nightly compiler can leave out what a crash would say, a tenth of the download.
 RUSTFLAGS="-C link-arg=-zstack-size=131072 -Z unstable-options -C panic=immediate-abort \

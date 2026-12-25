@@ -1,7 +1,4 @@
--- Choir-Dio Cloudflare D1 initial schema (DESIGN.md §5)
-PRAGMA foreign_keys = ON;
-
-CREATE TABLE IF NOT EXISTS songs (
+CREATE TABLE songs (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   slug TEXT NOT NULL UNIQUE,
   title TEXT NOT NULL,
@@ -21,10 +18,7 @@ CREATE TABLE IF NOT EXISTS songs (
   updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
 );
 
-CREATE INDEX IF NOT EXISTS idx_songs_title ON songs(title);
-CREATE INDEX IF NOT EXISTS idx_songs_tune_name ON songs(tune_name);
-
-CREATE TABLE IF NOT EXISTS service_sets (
+CREATE TABLE service_sets (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   slug TEXT NOT NULL UNIQUE,
   label TEXT NOT NULL,
@@ -34,9 +28,7 @@ CREATE TABLE IF NOT EXISTS service_sets (
   updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
 );
 
-CREATE INDEX IF NOT EXISTS idx_service_sets_current ON service_sets(is_current, service_date DESC);
-
-CREATE TABLE IF NOT EXISTS service_set_songs (
+CREATE TABLE service_set_songs (
   service_set_id INTEGER NOT NULL REFERENCES service_sets(id) ON DELETE CASCADE,
   song_id INTEGER NOT NULL REFERENCES songs(id) ON DELETE CASCADE,
   sort_order INTEGER NOT NULL,
@@ -44,47 +36,8 @@ CREATE TABLE IF NOT EXISTS service_set_songs (
   PRIMARY KEY (service_set_id, song_id)
 );
 
-CREATE INDEX IF NOT EXISTS idx_service_set_songs_order ON service_set_songs(service_set_id, sort_order ASC);
-
-CREATE TABLE IF NOT EXISTS users (
+CREATE TABLE practice_runs (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
-  email TEXT UNIQUE,
-  google_sub TEXT UNIQUE,
-  display_name TEXT,
-  preferred_part TEXT CHECK (preferred_part IN ('Soprano', 'Alto', 'Tenor', 'Bass')),
-  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
-  updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
-);
-
-CREATE INDEX IF NOT EXISTS idx_users_email ON users(email);
-CREATE INDEX IF NOT EXISTS idx_users_google_sub ON users(google_sub);
-
-CREATE TABLE IF NOT EXISTS sessions (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  token_hash TEXT NOT NULL UNIQUE,
-  expires_at TEXT NOT NULL,
-  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
-);
-
-CREATE INDEX IF NOT EXISTS idx_sessions_user_id ON sessions(user_id);
-CREATE INDEX IF NOT EXISTS idx_sessions_expires_at ON sessions(expires_at);
-
-CREATE TABLE IF NOT EXISTS email_otps (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  email TEXT NOT NULL,
-  code_hash TEXT NOT NULL,
-  expires_at TEXT NOT NULL,
-  attempts INTEGER NOT NULL DEFAULT 0,
-  consumed_at TEXT,
-  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
-);
-
-CREATE INDEX IF NOT EXISTS idx_email_otps_email_created ON email_otps(email, created_at DESC);
-
-CREATE TABLE IF NOT EXISTS practice_runs (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
   anon_client_id TEXT NOT NULL,
   song_id INTEGER NOT NULL REFERENCES songs(id) ON DELETE CASCADE,
   part TEXT NOT NULL CHECK (part IN ('Soprano', 'Alto', 'Tenor', 'Bass')),
@@ -93,17 +46,14 @@ CREATE TABLE IF NOT EXISTS practice_runs (
   phrase_scores_json TEXT NOT NULL DEFAULT '[]',
   weakest_phrase_idx INTEGER,
   tempo_scale REAL NOT NULL DEFAULT 1.0,
-  completed_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+  completed_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+  client_run_id TEXT
 );
+CREATE UNIQUE INDEX idx_practice_runs_dedup
+  ON practice_runs(anon_client_id, client_run_id) WHERE client_run_id IS NOT NULL;
 
-CREATE INDEX IF NOT EXISTS idx_practice_runs_user_song_part
-  ON practice_runs(user_id, song_id, part, completed_at DESC);
-CREATE INDEX IF NOT EXISTS idx_practice_runs_anon_song_part
-  ON practice_runs(anon_client_id, song_id, part, completed_at DESC);
-CREATE INDEX IF NOT EXISTS idx_practice_runs_song_completed
-  ON practice_runs(song_id, completed_at DESC);
-
-CREATE TABLE IF NOT EXISTS service_pulse_cache (
+-- Runs per voice for each service, counted as they come in.
+CREATE TABLE service_pulse_cache (
   service_set_id INTEGER NOT NULL REFERENCES service_sets(id) ON DELETE CASCADE,
   part TEXT NOT NULL CHECK (part IN ('Soprano', 'Alto', 'Tenor', 'Bass')),
   practice_count INTEGER NOT NULL DEFAULT 0,

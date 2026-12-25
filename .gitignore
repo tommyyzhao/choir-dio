@@ -7,6 +7,5 @@ dist/
 playwright-report/
 test-results/
 .DS_Store
-.baml/
 rust/target/
 rust/app/target/
