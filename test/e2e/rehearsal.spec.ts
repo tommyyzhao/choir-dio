@@ -286,6 +286,34 @@ test("opens again without a network, songs seen before too", async ({ page, cont
   await expect(page.locator("svg.sheet-stage-svg")).toBeVisible();
   await page.goto("/");
   await expect(page.getByTestId(`sunday-song-${SONG}`)).toBeVisible();
+  // Corrected since, but only the older one is here.
+  await page.evaluate(async (song) => {
+    const kept = await caches.open("choir-dio-songs-v1");
+    const answer = await kept.match(`/api/songs/${song}`, { ignoreSearch: true });
+    await kept.delete(`/api/songs/${song}`, { ignoreSearch: true });
+    await kept.put(`/api/songs/${song}?v=0`, answer as Response);
+  }, SONG);
+  await page.reload();
+  await page.getByTestId(`sunday-song-${SONG}`).locator("button.song-card-main").click();
+  await expect(page.locator("svg.sheet-stage-svg")).toBeVisible();
+});
+
+test("the list does not move when the previews arrive", async ({ page }) => {
+  let show = () => {};
+  const wait = new Promise<void>((done) => {
+    show = done;
+  });
+  await page.route("**/api/songs/*", (route) => wait.then(() => route.continue()));
+  await page.goto("/");
+  const list = page.getByTestId("sunday-song-list");
+  await expect(list.locator(".sheet-thumb-loading").first()).toBeVisible();
+  // To the pixel: the page may still be fading in.
+  const height = async () => Math.round((await list.boundingBox())?.height ?? 0);
+  const before = await height();
+  show();
+  await expect(list.locator("svg.sheet-thumb-svg").last()).toBeVisible();
+  await expect(list.locator(".sheet-thumb-loading")).toHaveCount(0);
+  expect(await height()).toBe(before);
 });
 
 test("a corrected song reaches a singer who kept the old one", async ({ page, request }) => {

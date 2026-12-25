@@ -141,7 +141,7 @@ fn home(out: &mut String, app: &mut App) {
     match &app.service {
         Some(s) => put!(
             out,
-            "<h2 id=\"this-sunday-heading\" class=\"section-heading\">This Sunday · {}</h2>\
+            "<h2 id=\"this-sunday-heading\" class=\"section-heading\">{}</h2>\
              <time class=\"section-meta\" datetime=\"{}\">{}</time>",
             Esc(&s.label), Esc(&s.date), short_date(&s.date)
         ),
@@ -458,21 +458,17 @@ fn stage(out: &mut String, app: &mut App) {
 }
 
 fn picker(out: &mut String, app: &mut App, query: &str) {
-    let service = app.service.as_ref().map(|s| (s.label.clone(), s.date.clone()));
+    let first = app.service.as_ref().map_or("This Sunday".to_string(), |s| s.label.clone());
     let (sunday, library) = app.tiles(query);
-    let about = service.as_ref().map_or(String::new(), |(label, date)| {
-        format!("<p class=\"hint-text\" style=\"margin:2px 0 0\">{} · {}</p>", Esc(label), Esc(date))
-    });
     put!(
         out,
         "<div data-k=\"picker\" class=\"modal-backdrop modal-backdrop-center\">{}<section class=\"song-picker-panel\" role=\"dialog\" \
          aria-label=\"Choose a song\" data-testid=\"song-picker-modal\"><div class=\"song-picker-header\"><div>\
-         <h2 class=\"sheet-title\">Choose a Song</h2>{about}</div>{}</div><div class=\"search-field\">{}\
+         <h2 class=\"sheet-title\">Choose a Song</h2></div>{}</div><div class=\"search-field\">{}\
          <input type=\"search\" class=\"search-input search-input-with-icon\" placeholder=\"Filter songs, tunes, composers…\" \
          aria-label=\"Filter songs\" data-testid=\"song-picker-search\" data-in=\"filter\" value=\"{}\"></div><div class=\"song-picker-scroll\">",
         dismiss("Close song picker"), close("Close song picker"), icon(SEARCH, 16, "search-field-icon"), Esc(query)
     );
-    let first = service.map_or("This Sunday".to_string(), |(label, _)| format!("This Sunday · {label}"));
     for (name, tiles) in [(first.as_str(), &sunday), ("Library", &library)] {
         if tiles.is_empty() {
             continue;

@@ -3,7 +3,7 @@
  * their order and roles: {"songs": [{"file": "songs/x.json", "sortOrder": 1, "liturgicalRole": "Hymn"}]}.
  *
  *   bun run ingest verify <workspace>
- *   bun run ingest publish <workspace> --service "Advent 2" --date 2026-12-06 [--slug advent-2] [--current]
+ *   bun run ingest publish <workspace> --service "Advent 2" --date 2026-12-06 [--slug advent-2]
  *     [--url https://spchoir.tz.mt] [--token …]      else CHOIR_DIO_URL and ADMIN_PUBLISH_TOKEN
  */
 import { existsSync, readdirSync, readFileSync } from "node:fs";
@@ -85,7 +85,7 @@ async function main(): Promise<void> {
     allowPositionals: true,
     options: {
       ...{ service: { type: "string" }, date: { type: "string" }, slug: { type: "string" } },
-      ...{ url: { type: "string" }, token: { type: "string" }, current: { type: "boolean" } },
+      ...{ url: { type: "string" }, token: { type: "string" } },
     },
   });
   const [command, dir] = positionals;
@@ -117,7 +117,6 @@ async function main(): Promise<void> {
     service_slug: name.replace(/^-|-$/g, ""),
     service_label: values.service,
     service_date: values.date,
-    make_current: values.current,
     songs: songs.map(({ role, score }) => ({ role, score })),
   };
   const answer = await fetch(new URL("/api/admin/publish", url), {

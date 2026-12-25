@@ -30,7 +30,7 @@ async function ship(): Promise<void> {
   // Cloudflare sometimes fails once.
   await deploy().catch(() => Bun.sleep(2000).then(deploy));
   // Only now, so that GitHub finds it live.
-  const push = ci ? undefined : run("git push -q origin HEAD");
+  if (!ci) await run("git push -q origin HEAD");
 
   // For some seconds after a deploy the version before can still answer.
   const page = await Bun.file("dist/client/index.html").text();
@@ -41,7 +41,6 @@ async function ship(): Promise<void> {
     good = now?.page === page && now.rev === sha ? good + 1 : 0;
     await Bun.sleep(400);
   }
-  await push;
   console.log(`ship: ${sha.slice(0, 7)} is live at ${SITE}`);
 }
 

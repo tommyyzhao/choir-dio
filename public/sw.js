@@ -3,7 +3,7 @@ const VERSION = "dev";
 const FILES = ["/"];
 const SHELL = "choir-dio-shell-";
 const SAMPLES = "choir-dio-samples-v2";
-const ANSWERS = "choir-dio-answers"; // kept by the page itself
+const ANSWERS = "choir-dio-songs-v1"; // kept by the page itself
 
 self.addEventListener("install", (event) => {
   // One missing file fails the install, and the version before it, still complete, stays.

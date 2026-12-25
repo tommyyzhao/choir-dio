@@ -110,7 +110,6 @@ export interface PublishPayload {
   service_slug: string;
   service_label: string;
   service_date: string;
-  make_current?: boolean;
   songs: { role: string; score: SongScore }[];
 }
 

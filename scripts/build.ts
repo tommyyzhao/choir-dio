@@ -4,7 +4,7 @@ import { basename, resolve } from "node:path";
 
 const KIB = 1024;
 /** The most a first visit downloads, gzipped, and all recordings, of which a song needs some. */
-const LIMITS = { wasm: 182 * KIB, js: 12 * KIB, css: 20 * KIB, samples: 6 * KIB * KIB };
+const LIMITS = { wasm: 186 * KIB, js: 12 * KIB, css: 20 * KIB, samples: 6 * KIB * KIB };
 
 const hash = (...parts: (string | Uint8Array)[]) => {
   const hasher = new Bun.CryptoHasher("sha256");

@@ -933,17 +933,17 @@ a:focus-visible {
   background: transparent;
   text-align: left;
   cursor: pointer;
-  min-height: 76px;
 }
 
+/* As tall before the preview arrives as after, so that the list never moves under a finger. */
 .sheet-thumb-frame {
   position: relative;
   width: 100%;
-  min-height: 76px;
+  aspect-ratio: 320 / 82;
+  max-height: 92px;
   border-radius: 0;
   border: 0;
   background: transparent;
-  padding: 2px 0;
   overflow: hidden;
   transition: opacity 0.15s ease;
 }
@@ -955,8 +955,7 @@ a:focus-visible {
 .sheet-thumb-svg {
   display: block;
   width: 100%;
-  height: auto;
-  max-height: 92px;
+  height: 100%;
 }
 
 .sheet-thumb-loading {

@@ -14,11 +14,11 @@ const FRESH = "public, max-age=0, s-maxage=60";
 const FOREVER = "public, max-age=31536000, immutable";
 const NOW = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')";
 
-/** The next service; if none is planned, the pinned one, then the last one. */
+/** The next service; if none is planned, the last one. */
 const THIS_SUNDAY = `COALESCE(
   (SELECT id FROM service_sets WHERE service_date >= ?1
-   ORDER BY service_date, is_current DESC, id DESC LIMIT 1),
-  (SELECT id FROM service_sets ORDER BY is_current DESC, service_date DESC, id DESC LIMIT 1))`;
+   ORDER BY service_date, id DESC LIMIT 1),
+  (SELECT id FROM service_sets ORDER BY service_date DESC, id DESC LIMIT 1))`;
 
 const SONG = `json_object('slug', s.slug, 'title', s.title, 'tune_name', s.tune_name,
   'composer', s.composer, 'default_bpm', s.default_bpm, 'version', s.version`;
@@ -236,19 +236,15 @@ async function publish(env: Env, set: PublishPayload) {
   );
 
   const list = JSON.stringify(songs);
-  const current = Number(Boolean(set.make_current));
   const columns =
     "title tune_name composer key_tonic_pc mode default_bpm is_strophic lyrics_enabled".split(" ");
   const counted = "version has_lyrics verse_count phrase_count r2_key updated_at".split(" ");
   await env.DB.batch([
-    env.DB.prepare("UPDATE service_sets SET is_current = 0 WHERE is_current = 1 AND ?").bind(
-      current,
-    ),
     env.DB.prepare(
-      `INSERT INTO service_sets (slug, label, service_date, is_current) VALUES (?, ?, ?, ?)
+      `INSERT INTO service_sets (slug, label, service_date) VALUES (?, ?, ?)
        ON CONFLICT(slug) DO UPDATE SET label = excluded.label, service_date = excluded.service_date,
-         is_current = excluded.is_current, updated_at = ${NOW}`,
-    ).bind(set.service_slug, set.service_label.trim(), set.service_date, current),
+         updated_at = ${NOW}`,
+    ).bind(set.service_slug, set.service_label.trim(), set.service_date),
     env.DB.prepare(
       `INSERT INTO songs (slug, ${[...columns, ...counted].join()})
        SELECT value->>'slug', ${columns.map((c) => `value->>'${c}'`).join()}, value->>'version',

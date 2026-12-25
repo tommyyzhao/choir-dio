@@ -138,16 +138,9 @@ it("shows a published service, and a correction at once under a new version", as
   expect((await ask("/api/home")).service_set.songs).toHaveLength(1);
 });
 
-it("chooses the next service, then the pinned one, then the last", async () => {
+it("chooses the next service, or the last if none is planned", async () => {
   const label = async () => (await ask("/api/home")).service_set.label;
-  await publish({
-    service_slug: "old",
-    service_label: "Old",
-    service_date: day(-20),
-    make_current: true,
-  });
   await publish({ service_slug: "last", service_label: "Last", service_date: day(-2) });
-  expect(await label()).toBe("Old");
   await publish({ service_slug: "old", service_label: "Old", service_date: day(-20) });
   expect(await label()).toBe("Last");
   await publish({ service_slug: "far", service_label: "Far", service_date: day(9) });

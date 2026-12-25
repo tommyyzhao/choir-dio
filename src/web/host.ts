@@ -222,7 +222,7 @@ function frame(): void {
 async function ask(url: string): Promise<void> {
   // A song with its version in the address never changes. Any version will do until the newest is here.
   const fixed = url.includes("?v=");
-  const kept = await globalThis.caches?.open("choir-dio-answers").catch(() => undefined);
+  const kept = await globalThis.caches?.open("choir-dio-songs-v1").catch(() => undefined);
   const old = await (await kept?.match(url, { ignoreSearch: !fixed }))?.text();
   if (old) send(["got", url], old);
   if (old && fixed) return;
@@ -232,12 +232,17 @@ async function ask(url: string): Promise<void> {
     const body = await answer.text();
     if (answer.ok) {
       if (body !== old) send(["got", url], body);
-      await kept?.delete(url, { ignoreSearch: true });
-      await kept?.put(url, new Response(body));
-      return;
+      const keep = async () => {
+        await kept?.delete(url, { ignoreSearch: true });
+        await kept?.put(url, new Response(body));
+      };
+      return await keep().catch(() => {}); // full
     }
     said = JSON.parse(body).error || said;
   } catch {
+    // Without a network an older version of a song beats none.
+    const older = old ? "" : await (await kept?.match(url, { ignoreSearch: true }))?.text();
+    if (older) return void send(["got", url], older);
     if (!navigator.onLine) said = "You are offline.";
   }
   if (!old) send(["failed", url], said);
@@ -492,8 +497,13 @@ const path = () => {
   }
 };
 addEventListener("popstate", () => send(["path", path()]));
+let left = Date.now();
 document.addEventListener("visibilitychange", () => {
-  if (document.visibilityState === "hidden") send(["hidden"]);
+  if (document.visibilityState === "hidden") {
+    left = Date.now();
+    send(["hidden"]);
+  } else if (path() === "/" && Date.now() - left > 3_600_000)
+    location.reload(); // maybe the next service by now
   else void stayAwake();
 });
 const night = matchMedia("(prefers-color-scheme: dark)");
