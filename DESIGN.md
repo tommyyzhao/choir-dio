@@ -36,14 +36,14 @@ After a run with the microphone: how much was in tune, against the best before, 
 - The browser's audio clock is the only clock; notes, drawing and grading all follow it.
 - Both instruments are real recordings, tuned to A440: a Yamaha C5 grand (two hammer strengths every three semitones) and the organ of Bureå Church (five ranks, every semitone, with the church's own echo). A song downloads the notes it uses once, about 2.5 MB for the piano and 0.9 MB for the organ. They are held in memory at an eighth of their size.
 - The mixer plays everything on an audio thread. The page sends notes about 0.2 s ahead.
-- **Playback must never get quieter while someone sings.** So the browser's echo cancellation, noise suppression and gain control are all off, and the detector removes what the speakers play by itself (`dsp/echo.rs`). When the speakers still win, a reading is doubtful, and one hint suggests headphones.
+- **Playback must never get quieter while someone sings.** So the browser's echo cancellation, noise suppression and gain control are all off, and the detector removes what the speakers play by itself (`rust/yin/echo.rs`). When the speakers still win, a reading is doubtful, and one hint suggests headphones.
 - The detector (YIN) looks at 2048 samples. The first 100 ms of a note are not graded, and vibrato is judged by its centre.
 
 ## Speed
 
 - After the first visit the page opens from the device without waiting for the network, and shows the answers it kept while it asks for new ones.
 - A song's address holds its version, so it is downloaded once and is never out of date.
-- The first download has limits, see `scripts/build.ts`.
+- The build packs every file as small as it can, and stops if the first download grows past its limits (`scripts/build.ts`).
 - The score and what was sung are drawn once and moved by the graphics chip.
 
 ## Server

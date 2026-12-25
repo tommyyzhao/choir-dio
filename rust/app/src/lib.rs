@@ -56,32 +56,37 @@ mod door {
             let Some(app) = &mut d.app else { return T::default() };
             app.now = d.now;
             let answer = act(app);
-            // The page first: orders may be about what is new on it.
-            if app.dirty {
-                let html = app.draw();
-                if html != d.page {
-                    unsafe { page(html.as_ptr(), html.len()) };
-                    d.page = html;
-                }
-            }
-            if app.orders.pop().is_some() {
-                app.orders.push(']');
-                app.orders.insert(0, '[');
-                unsafe { orders(app.orders.as_ptr(), app.orders.len()) };
-                app.orders.clear();
-            }
-            for w in app.words.fresh.drain(..) {
-                unsafe { word(w.as_ptr(), w.len()) };
-            }
-            let roll = &mut app.roll;
-            for (i, list) in [&mut roll.stage, &mut roll.strip, &mut roll.ink].into_iter().enumerate() {
-                if !list.is_empty() {
-                    unsafe { paint(i as u32, list.as_ptr(), list.len()) };
-                    list.clear();
-                }
-            }
+            hand_over(app, &mut d.page);
             answer
         })
+    }
+
+    /// Gives the host all that changed.
+    fn hand_over(app: &mut App, shown: &mut String) {
+        // The page first: orders may be about what is new on it.
+        if app.dirty {
+            let html = app.draw();
+            if html != *shown {
+                unsafe { page(html.as_ptr(), html.len()) };
+                *shown = html;
+            }
+        }
+        if app.orders.pop().is_some() {
+            app.orders.push(']');
+            app.orders.insert(0, '[');
+            unsafe { orders(app.orders.as_ptr(), app.orders.len()) };
+            app.orders.clear();
+        }
+        for w in app.words.fresh.drain(..) {
+            unsafe { word(w.as_ptr(), w.len()) };
+        }
+        let roll = &mut app.roll;
+        for (i, list) in [&mut roll.stage, &mut roll.strip, &mut roll.ink].into_iter().enumerate() {
+            if !list.is_empty() {
+                unsafe { paint(i as u32, list.as_ptr(), list.len()) };
+                list.clear();
+            }
+        }
     }
 
     fn texts(first: usize) -> (String, String) {

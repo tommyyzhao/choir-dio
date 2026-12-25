@@ -6,21 +6,19 @@
   "scripts": {
     "dev": "bun scripts/build.ts && wrangler d1 migrations apply DB --local && wrangler dev --local --port 8787 --var ADMIN_PUBLISH_TOKEN:local",
     "build": "bun scripts/build.ts",
-    "wasm": "sh dsp/build.sh && sh rust/build.sh",
+    "wasm": "sh rust/build.sh",
     "check": "bun deploy/check.ts",
-    "e2e": "playwright test",
+    "e2e": "bun scripts/build.ts && playwright test --project=page",
     "ship": "bun deploy/ship.ts",
     "ingest": "bun tools/ingest.ts"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.6.10",
-    "@cloudflare/vitest-pool-workers": "^0.23.0",
     "@cloudflare/workers-types": "^5.20261202.1",
     "@playwright/test": "^1.65.2",
     "@types/bun": "^1.3.11",
     "@types/node": "^24.0.0",
     "typescript": "^7.0.2",
-    "vitest": "^4.1.12",
     "wrangler": "^4.171.0"
   }
 }

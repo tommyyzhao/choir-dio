@@ -13,7 +13,7 @@ const SILENCE = new Float32Array(128);
 /** Two readings a message halve the work of the page. */
 const BATCH = 10;
 
-/** Gives the microphone and what the speakers play to the pitch detector in dsp/yin.rs. */
+/** Gives the microphone and what the speakers play to the pitch detector in rust/yin/lib.rs. */
 class PitchProcessor extends AudioWorkletProcessor {
   private readonly kernel: Kernel;
   private readonly rate: number;

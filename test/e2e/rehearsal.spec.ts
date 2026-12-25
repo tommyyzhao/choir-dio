@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
+import { test } from "../server.js";
 
 const SONG = "o-come-o-come-emmanuel";
 
@@ -107,7 +108,7 @@ test("the home page: tone, the choir's week, pictures, search", async ({ page })
   await expect(found("if-ye-love-me")).toHaveCount(0);
 });
 
-test("a rehearsal: voices, views, verses, tempo, playing", async ({ page }) => {
+test("a rehearsal: voices, views, verses, another song", async ({ page }) => {
   await page.goto("/");
   await page.getByTestId(`sunday-song-${SONG}`).locator("button.song-card-main").click();
   await expect(page).toHaveURL(`/song/${SONG}`);
@@ -168,7 +169,12 @@ test("a rehearsal: voices, views, verses, tempo, playing", async ({ page }) => {
     await expect(page).toHaveURL(`/song/${slug}`);
     await expect(page.getByTestId("song-picker-modal")).toHaveCount(0);
   }
+});
 
+test("settings, and playing by keyboard", async ({ page }) => {
+  await page.goto(`/song/${SONG}`);
+  const play = page.getByTestId("play-pause-btn");
+  const verse2 = page.getByTestId("sheet-music-stage").locator('[data-verse="2"] text');
   await page.getByTestId("settings-trigger").click();
   const settings = page.getByTestId("settings-popover");
   const dial = settings.getByTestId("bpm-dial");
@@ -205,7 +211,7 @@ test("a rehearsal: voices, views, verses, tempo, playing", async ({ page }) => {
   await settings.getByRole("button", { name: "Close settings" }).click();
   await expect(settings).toHaveCount(0);
   await expect(page.getByTestId("bpm-display")).toContainText("78 BPM");
-  expect(await words(2).count()).toBeGreaterThan(0);
+  expect(await verse2.count()).toBeGreaterThan(0);
   expect(await state(page)).toMatchObject({
     ...{ timbre: "organ", effectiveBpm: 78, activeVerseNumber: 2 },
     ...{ countInEnabled: false, zoomMode: "full-satb", loop: null },

@@ -2,7 +2,7 @@ import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import type { PartName, SongScore } from "../../src/shared/types.js";
 
-const BUILT = "rust/app/target/oracle/wasm32-unknown-unknown/debug/app.wasm";
+const BUILT = "rust/target/oracle/wasm32-unknown-unknown/debug/app.wasm";
 
 /** The app crate, built with its JSON test calls. */
 export function loadOracle() {
@@ -37,10 +37,14 @@ export function loadOracle() {
 function build() {
   // Debug checks stay on: arithmetic overflow must fail a test.
   const target = ["--target", "wasm32-unknown-unknown", "--target-dir", "target/oracle"];
-  const run = spawnSync("cargo", ["build", "--features", "oracle", ...target, "--quiet"], {
-    cwd: "rust/app",
-    encoding: "utf8",
-  });
+  const run = spawnSync(
+    "cargo",
+    ["build", "--locked", "-p", "app", "--features", "oracle", ...target, "--quiet"],
+    {
+      cwd: "rust",
+      encoding: "utf8",
+    },
+  );
   if (run.status !== 0) throw new Error(run.stderr);
 }
 

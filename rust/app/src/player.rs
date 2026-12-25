@@ -378,9 +378,13 @@ impl Player {
 
     /// Changes settings while playing without moving the present beat.
     pub fn configure(&mut self, now: f64, change: impl FnOnce(&mut Config)) {
+        let mut config = self.config.clone();
+        change(&mut config);
+        self.adopt(config, now);
+    }
+    fn adopt(&mut self, config: Config, now: f64) {
         let before = self.at(now);
-        let old = self.config.clone();
-        change(&mut self.config);
+        let old = std::mem::replace(&mut self.config, config);
         self.config.tempo = clamp_tempo(self.config.tempo);
         self.config.range = self.song.clip_loop(self.config.range);
         let new = &self.config;

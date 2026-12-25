@@ -8,7 +8,7 @@ declare const __CHOIR_DIO_MIXER_WORKLET_URL__: string;
 const RECORDINGS = "/samples/v2/";
 /** Recordings decoded at once. Each is briefly held at full size. */
 const DECODERS = 4;
-const CHUNK = 4096; // as in dsp/mixer.rs
+const CHUNK = 4096; // as in rust/mixer/lib.rs
 const BLOCK = 256;
 const BLOCK_BYTES = 262;
 /** The smallest module that uses a SIMD instruction: `() => v128.const 0`, dropped. */
@@ -33,7 +33,7 @@ async function download(url: string): Promise<ArrayBuffer> {
   return answer.arrayBuffer();
 }
 
-/** Packs a decoded recording to an eighth of its size; see dsp/mixer.rs. */
+/** Packs a decoded recording to an eighth of its size; see rust/mixer/lib.rs. */
 function pack(api: Packer, pcm: AudioBuffer): Uint8Array<ArrayBuffer> {
   const bytes = new Uint8Array(Math.ceil(pcm.length / BLOCK) * BLOCK_BYTES);
   for (let at = 0, to = 0; at < pcm.length; at += CHUNK) {

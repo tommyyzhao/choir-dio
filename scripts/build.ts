@@ -1,10 +1,20 @@
 /** Builds the page into `dist/client`, or the folder given. Every file name holds a hash of its content. */
-import { cpSync, globSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  cpSync,
+  globSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { basename, resolve } from "node:path";
+import { promisify } from "node:util";
+import { brotliCompress } from "node:zlib";
 
 const KIB = 1024;
-/** The most a first visit downloads, gzipped, and all recordings, of which a song needs some. */
-const LIMITS = { wasm: 186 * KIB, js: 12 * KIB, css: 20 * KIB, samples: 6 * KIB * KIB };
+/** The most a first visit downloads, packed, and all recordings, of which a song needs some. */
+const LIMITS = { wasm: 150 * KIB, js: 10 * KIB, css: 8 * KIB, samples: 6 * KIB * KIB };
 
 const hash = (...parts: (string | Uint8Array)[]) => {
   const hasher = new Bun.CryptoHasher("sha256");
@@ -74,16 +84,20 @@ export async function build(folder = "dist/client"): Promise<void> {
     .replace('FILES = ["/"]', () => `FILES = ${list}`);
   writeFileSync(`${out}/sw.js`, worker);
 
-  const size = (pattern: string, packed = true) =>
+  // Packed as small as can be; the server sends these to every browser that takes them.
+  const pack = async (file: string) =>
+    writeFileSync(`${file}.br`, await promisify(brotliCompress)(readFileSync(file)));
+  await Promise.all(globSync(`${assets}/*`).map(pack));
+
+  const size = (pattern: string) =>
     globSync(pattern, { cwd: out })
       .filter((file) => !file.includes("-plain-"))
-      .map((file) => readFileSync(`${out}/${file}`))
-      .reduce((sum, bytes) => sum + (packed ? Bun.gzipSync(bytes) : bytes).length, 0);
+      .reduce((sum, file) => sum + statSync(`${out}/${file}`).size, 0);
   const sizes = {
-    wasm: size("assets/*.wasm"),
-    js: size("assets/*.js"),
-    css: size("assets/*.css"),
-    samples: size("samples/**/*.*", false),
+    wasm: size("assets/*.wasm.br"),
+    js: size("assets/*.js.br"),
+    css: size("assets/*.css.br"),
+    samples: size("samples/**/*.*"),
   };
   const kib = (n: number) => (n / KIB).toFixed(1);
   const names = Object.keys(LIMITS) as (keyof typeof LIMITS)[];

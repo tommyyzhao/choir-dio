@@ -10,7 +10,7 @@ const wasm = new WebAssembly.Instance(new WebAssembly.Module(readFileSync(file))
   output(): number;
 };
 
-/** Checks a song against the rules in `rust/src/validate.rs`. Throws if it is not a song at all. */
+/** Checks a song against the rules in `rust/rules/src/validate.rs`. Throws if it is not a song at all. */
 export function validate(song: SongScore): ValidationReport {
   const input = new TextEncoder().encode(JSON.stringify(song));
   const at = wasm.reserve(input.length); // can grow the memory, so before looking at it

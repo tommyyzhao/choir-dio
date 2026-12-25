@@ -3,6 +3,7 @@
 use std::cell::UnsafeCell;
 use std::f64::consts::PI;
 use std::rc::Rc;
+use std::sync::Once;
 
 const Q: usize = 128;
 
@@ -18,20 +19,24 @@ const STEP: [i32; 89] = [
     10442, 11487, 12635, 13899, 15289, 16818, 18500, 20350, 22385, 24623, 27086, 29794, 32767,
 ];
 
+type Moves = [(i32, u32); 89 * 16];
 /// For each step size and nibble: how far to move, and the row of the next step size.
-static MOVE: [(i32, u32); 89 * 16] = {
-    let mut t = [(0, 0); 89 * 16];
-    let mut k = 0;
-    while k < t.len() {
-        let (s, n) = (STEP[k / 16], k % 16);
-        let d = (s >> 3) + (n as i32 >> 2 & 1) * s + (n as i32 >> 1 & 1) * (s >> 1) + (n as i32 & 1) * (s >> 2);
-        let i = (k / 16) as i32 + INDEX[n & 7];
-        let i = if i < 0 { 0 } else if i > 88 { 88 } else { i };
-        t[k] = (if n & 8 != 0 { -d } else { d }, i as u32 * 16);
-        k += 1;
-    }
-    t
-};
+/// Worked out at the start: in the file it would be a quarter of the download.
+static MOVE: Global<Moves> = Global(UnsafeCell::new([(0, 0); 89 * 16]));
+
+/// Fills `MOVE`. Before the first `Adpcm`.
+fn moves() {
+    static ONCE: Once = Once::new();
+    ONCE.call_once(|| {
+        for (k, to) in unsafe { &mut *MOVE.0.get() }.iter_mut().enumerate() {
+            let (s, n) = (STEP[k / 16], k % 16);
+            let part = |bit: usize, size: i32| if n & bit != 0 { size } else { 0 };
+            let d = (s >> 3) + part(4, s) + part(2, s >> 1) + part(1, s >> 2);
+            let i = ((k / 16) as i32 + INDEX[n & 7]).clamp(0, 88);
+            *to = (if n & 8 != 0 { -d } else { d }, i as u32 * 16);
+        }
+    });
+}
 
 #[derive(Clone, Copy, Default)]
 struct Adpcm {
@@ -42,7 +47,7 @@ struct Adpcm {
 impl Adpcm {
     #[inline(always)]
     fn decode(&mut self, n: u8) -> f32 {
-        let (by, next) = MOVE[(self.i + n as u32) as usize];
+        let (by, next) = unsafe { &*MOVE.0.get() }[(self.i + n as u32) as usize];
         self.p = (self.p + by).clamp(-32768, 32767);
         self.i = next;
         self.p as f32
@@ -76,6 +81,7 @@ fn pack(l: &[f32], r: &[f32], state: &mut [Adpcm; 2], out: &mut Vec<u8>) {
 }
 /// Learns the opening step size, so the first milliseconds of a hammer blow are not smeared.
 fn warm(l: &[f32], r: &[f32]) -> [Adpcm; 2] {
+    moves();
     let mut s = [Adpcm::default(); 2];
     for (s, x) in s.iter_mut().zip([l, r]) {
         for &x in &x[..x.len().min(64)] {

@@ -10,12 +10,3 @@ crate-type = ["cdylib", "rlib"]
 [features]
 # JSON calls for the tests that hold this crate to its reference.
 oracle = []
-
-[profile.release]
-opt-level = "z"
-lto = "fat"
-codegen-units = 1
-panic = "abort"
-strip = "symbols"
-
-[workspace]

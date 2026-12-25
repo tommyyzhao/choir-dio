@@ -1,10 +1,7 @@
+# Releases are made on the Mac: `bun run ship`. This button does the same if it is not at hand.
 name: Deploy
 
-on:
-  push:
-    branches: [main]
-    paths-ignore: ["**/*.md"]
-  workflow_dispatch:
+on: workflow_dispatch
 
 concurrency:
   group: deploy

@@ -8,4 +8,3 @@ playwright-report/
 test-results/
 .DS_Store
 rust/target/
-rust/app/target/

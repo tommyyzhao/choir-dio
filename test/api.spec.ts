@@ -1,27 +1,24 @@
-/// <reference types="@cloudflare/vitest-pool-workers/types" />
-import { applyD1Migrations, env, reset, SELF } from "cloudflare:test";
-import { beforeEach, expect, it } from "vitest";
-import ifYeLoveMe from "../fixtures/if-ye-love-me.json";
-import oCome from "../fixtures/o-come-o-come-emmanuel.json";
-import oldHundredth from "../fixtures/old-hundredth.json";
+import { readdirSync, readFileSync } from "node:fs";
+import { expect, test } from "@playwright/test";
+import ifYeLoveMe from "../fixtures/if-ye-love-me.json" with { type: "json" };
+import oCome from "../fixtures/o-come-o-come-emmanuel.json" with { type: "json" };
+import oldHundredth from "../fixtures/old-hundredth.json" with { type: "json" };
 import { serviceDay } from "../src/worker/index.js";
+import { newServer } from "./server.js";
 
-const { DB, BUCKET, MIGRATIONS } = env as unknown as {
-  DB: D1Database;
-  BUCKET: R2Bucket;
-  MIGRATIONS: Parameters<typeof applyD1Migrations>[1];
-};
+let server: Awaited<ReturnType<typeof newServer>>;
+let env: { DB: D1Database; BUCKET: R2Bucket };
 const day = (from: number) => serviceDay(new Date(Date.now() + from * 864e5));
 
 // biome-ignore lint/suspicious/noExplicitAny: answers have many shapes
-async function ask(path: string, body?: unknown, token = "secret"): Promise<any> {
+async function ask(path: string, body?: unknown, token = "local"): Promise<any> {
   const headers = { authorization: `Bearer ${token}` };
   const sent = body === undefined ? {} : { method: "POST", headers, body: JSON.stringify(body) };
-  const answer = await SELF.fetch(`https://choir.test${path}`, sent);
+  const answer = await server.fetch(path, sent);
   return {
     status: answer.status,
     cache: answer.headers.get("cache-control"),
-    ...(await answer.json<object>()),
+    ...((await answer.json()) as object),
   };
 }
 const set = (more = {}) => ({
@@ -64,12 +61,21 @@ const run = (more = {}) => ({
   ...more,
 });
 
-beforeEach(async () => {
-  await reset();
-  await applyD1Migrations(DB, MIGRATIONS);
+test.beforeAll(async () => {
+  server = await newServer();
+  await server.listen();
 });
+/** Nothing published yet. */
+async function empty() {
+  await server.reset();
+  const worker = server.getWorker<typeof env>();
+  await worker.applyD1Migrations("DB");
+  env = await worker.getEnv();
+}
+test.afterAll(() => server.close());
 
-it("answers before anything is published", async () => {
+test("answers before anything is published", async () => {
+  await empty();
   expect(await ask("/api/health")).toMatchObject({ status: 200, ok: true });
   const home = await ask("/api/home");
   expect(home).toMatchObject({ service_set: null, pulse: { total_parts_rehearsed: 0 } });
@@ -85,7 +91,8 @@ it("answers before anything is published", async () => {
   }
 });
 
-it("publishes only for the holder of the token, and only whole songs", async () => {
+test("publishes only for the holder of the token, and only whole songs", async () => {
+  await empty();
   expect((await publish({}, "wrong")).status).toBe(401);
   expect((await publish({}, "")).status).toBe(401);
   for (const bad of [
@@ -100,10 +107,11 @@ it("publishes only for the holder of the token, and only whole songs", async () 
     expect((await publish(bad)).status).toBe(400);
   }
   expect((await ask("/api/songs")).songs).toEqual([]);
-  expect((await BUCKET.list()).objects).toEqual([]);
+  expect((await env.BUCKET.list()).objects).toEqual([]);
 });
 
-it("shows a published service, and a correction at once under a new version", async () => {
+test("shows a published service, and a correction at once under a new version", async () => {
+  await empty();
   const first = await publish();
   expect(first).toMatchObject({ status: 200, ok: true });
   expect(first.songs[0]).toEqual({ slug: oCome.slug, version: 1 });
@@ -138,7 +146,8 @@ it("shows a published service, and a correction at once under a new version", as
   expect((await ask("/api/home")).service_set.songs).toHaveLength(1);
 });
 
-it("chooses the next service, or the last if none is planned", async () => {
+test("chooses the next service, or the last if none is planned", async () => {
+  await empty();
   const label = async () => (await ask("/api/home")).service_set.label;
   await publish({ service_slug: "last", service_label: "Last", service_date: day(-2) });
   await publish({ service_slug: "old", service_label: "Old", service_date: day(-20) });
@@ -148,7 +157,8 @@ it("chooses the next service, or the last if none is planned", async () => {
   expect(await label()).toBe("Next");
 });
 
-it("keeps runs and counts them for the week", async () => {
+test("keeps runs and counts them for the week", async () => {
+  await empty();
   await publish();
   expect((await ask("/api/runs", run())).status).toBe(201);
   expect((await ask("/api/runs", run())).status).toBe(404); // the same run again
@@ -157,7 +167,7 @@ it("keeps runs and counts them for the week", async () => {
   ).toBe(201);
   const quiet = { client_run_id: "run-3", mic_enabled: false, part: "Bass" };
   expect((await ask("/api/runs", run(quiet))).status).toBe(201);
-  const { results } = await DB.prepare("SELECT * FROM practice_runs ORDER BY id").all();
+  const { results } = await env.DB.prepare("SELECT * FROM practice_runs ORDER BY id").all();
   expect(results).toHaveLength(3);
   expect(results[0]).toMatchObject({ accuracy_pct: 70, weakest_phrase_idx: 1, tempo_scale: 0.9 });
   expect(results[2]).toMatchObject({
@@ -181,11 +191,31 @@ it("keeps runs and counts them for the week", async () => {
   expect((await ask("/api/runs", run({ song_slug: "none", client_run_id: "" }))).status).toBe(404);
 });
 
-it("turns to the next service on Sunday evening in California", () => {
+test("turns to the next service on Sunday evening in California", () => {
   expect(serviceDay(new Date("2026-12-07T01:59:00Z"))).toBe("2026-12-06");
   expect(serviceDay(new Date("2026-12-07T02:00:00Z"))).toBe("2026-12-07");
   expect(serviceDay(new Date("2026-12-08T07:59:00Z"))).toBe("2026-12-07");
   expect(serviceDay(new Date("2026-07-06T00:59:00Z"))).toBe("2026-07-05");
   expect(serviceDay(new Date("2026-07-06T01:00:00Z"))).toBe("2026-07-06");
   expect(serviceDay(new Date("2027-01-01T07:00:00Z"))).toBe("2026-12-31");
+});
+
+test("sends the page's files packed, and not again to those who have them", async () => {
+  const [name = ""] = readdirSync("dist/client/assets").filter((f) => /^app-.*wasm$/.test(f));
+  const plain = readFileSync(`dist/client/assets/${name}`);
+  const get = (path: string, headers: Record<string, string>) => server.fetch(path, { headers });
+  // The local server packs anew on the way out; `ship` looks at what Cloudflare sends.
+  const zipped = await get(`/assets/${name}`, { "accept-encoding": "gzip, br" });
+  expect(Object.fromEntries(zipped.headers)).toMatchObject({
+    "content-type": "application/wasm",
+    "cache-control": "public, max-age=31536000, immutable",
+  });
+  expect(Buffer.from(await zipped.arrayBuffer()).equals(plain)).toBe(true);
+  const etag = zipped.headers.get("etag") ?? "";
+  const again = { "accept-encoding": "br", "if-none-match": etag };
+  expect((await get(`/assets/${name}`, again)).status).toBe(304);
+  const old = await get(`/assets/${name}`, { "accept-encoding": "identity" });
+  expect(old.headers.get("etag")).not.toBe(etag);
+  expect(Buffer.from(await old.arrayBuffer()).equals(plain)).toBe(true);
+  expect((await get("/assets/none.js", { "accept-encoding": "br" })).status).toBe(404);
 });

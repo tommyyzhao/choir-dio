@@ -264,6 +264,27 @@ async function publish(env: Env, set: PublishPayload) {
   return { ok: true, songs: songs.map(({ slug, version }) => ({ slug, version })) };
 }
 
+const TYPES: Record<string, string> = {
+  wasm: "application/wasm",
+  js: "text/javascript; charset=utf-8",
+  css: "text/css; charset=utf-8",
+};
+
+/** A file of the page as the build packed it, a sixth smaller than Cloudflare would on the way. */
+async function packed(request: Request, env: Env, path: string): Promise<Response> {
+  const type = TYPES[path.slice(path.lastIndexOf(".") + 1)];
+  // Cloudflare rewrites the header, and keeps what the browser said apart.
+  const takes = request.cf?.clientAcceptEncoding ?? request.headers.get("accept-encoding");
+  if (!type || !/\bbr\b/.test(String(takes))) return env.ASSETS.fetch(request);
+  const file = await env.ASSETS.fetch(new Request(new URL(`${path}.br`, request.url), request));
+  const headers = new Headers(file.headers); // with the ETag, so a file it has is not sent again
+  if (file.status !== 200 && file.status !== 304) return env.ASSETS.fetch(request);
+  headers.set("content-encoding", "br");
+  headers.set("content-type", type);
+  headers.set("vary", "accept-encoding");
+  return new Response(file.body, { status: file.status, headers, encodeBody: "manual" });
+}
+
 async function answer(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
   const { pathname: path, searchParams } = new URL(request.url);
   const today = serviceDay(new Date());
@@ -301,8 +322,9 @@ async function answer(request: Request, env: Env, ctx: ExecutionContext): Promis
     const v = searchParams.get("v");
     return cached(ctx, `song/${slug}/${v}`, v ? FOREVER : FRESH, () => song(env, slug, v));
   }
-  // Files were served before this program ran. Every other address without a dot is the page.
-  need(!/^\/(api|assets|samples)\/|\./.test(path), "Not found", 404);
+  if (path.startsWith("/assets/")) return packed(request, env, path);
+  // Other files were served before this program ran. Every other address without a dot is the page.
+  need(!/^\/(api|samples)\/|\./.test(path), "Not found", 404);
   return env.ASSETS.fetch(new URL("/", request.url));
 }
 

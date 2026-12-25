@@ -6,19 +6,19 @@ Practise your voice of Sunday's hymns: open the page, pick a voice, sing against
 
 ## Parts
 
-| Where        | What                                                                                                                                                                       |
-| ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `rust/app`   | The page: one Rust program, compiled to WASM. It holds the state, writes the HTML, engraves the music, draws the pitch view, plans what is played and grades what is sung. |
-| `src/web`    | The little TypeScript around it: `host.ts` tells it what the singer does and carries out its orders, `sound.ts` runs the audio.                                            |
-| `dsp`        | Two more WASM modules, each on an audio thread: the instruments (`mixer.rs`) and the pitch detector (`yin.rs`, `echo.rs`).                                                 |
-| `src/worker` | The server, a Cloudflare Worker. Songs are JSON files in R2; services and practice counts are in D1.                                                                       |
-| `rust/src`   | The rules a song must keep to, used by `tools/ingest.ts` before anything is published.                                                                                     |
+| Where                    | What                                                                                                                                                                       |
+| ------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `rust/app`               | The page: one Rust program, compiled to WASM. It holds the state, writes the HTML, engraves the music, draws the pitch view, plans what is played and grades what is sung. |
+| `rust/mixer`, `rust/yin` | Two more WASM modules, each on an audio thread: the instruments, and the pitch detector.                                                                                   |
+| `rust/rules`             | The rules a song must keep to, used by `tools/ingest.ts` before anything is published.                                                                                     |
+| `src/web`                | The little TypeScript around it: `host.ts` tells it what the singer does and carries out its orders, `sound.ts` runs the audio.                                            |
+| `src/worker`             | The server, a Cloudflare Worker. Songs are JSON files in R2; services and practice counts are in D1.                                                                       |
 
-The compiled `.wasm` files are checked in, so only changes to Rust need its tools: `bun run wasm` (Rust 1.94.0 and `nightly-2026-08-15` with `rust-src`, both with the target `wasm32-unknown-unknown`, and `wasm-opt`).
+The compiled `.wasm` files are checked in, so only changes to Rust need its tools: `bun run wasm` (Rust `nightly-2026-08-15` with `rust-src`, and `wasm-opt`). `bun run check` says when that was forgotten.
 
 ## Working on it
 
-Needs [Bun](https://bun.sh) 1.3 and Rust.
+Needs [Bun](https://bun.sh) 1.3, Node and Rust 1.94 with the target `wasm32-unknown-unknown`.
 
 ```sh
 bun install
@@ -26,10 +26,12 @@ bun run dev      # http://127.0.0.1:8787
 bun run ingest publish fixtures --service "Advent 2" --date 2026-12-06 --url http://127.0.0.1:8787 --token local
 bun run check    # everything but the browser tests
 bun run e2e      # browser tests, with a server and data of their own
-bun run ship     # from the committed main: check, migrate, deploy, push, wait until it is live
+bun run ship     # from the committed main: both of these, migrate, deploy, push, wait until it is live
 ```
 
-`test/app` rehearses the example songs at random and compares every answer with the last accepted run. After a change on purpose, look at it on the screen, then run `STEADY=accept bun test ./test/app`. GitHub runs the same checks, and deploys a push that is not live yet.
+`test/app` rehearses the example songs at random and compares every answer with the last accepted run. After a change on purpose, look at it on the screen, then run `STEADY=accept bun test ./test/app`. Nothing runs on GitHub by itself; its Deploy button does the same as `bun run ship`.
+
+Each check adds its times to `.local/check/times.jsonl` and leaves a picture of the last run, `trace.json`, for [Perfetto](https://ui.perfetto.dev). It says so when one uses more of the processor than planned in `deploy/check.ts`.
 
 ## Adding a service
 
