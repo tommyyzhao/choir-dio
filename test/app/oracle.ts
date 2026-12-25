@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { readdirSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import type { PartName, SongScore } from "../../src/shared/types.js";
 
 const BUILT = "rust/app/target/oracle/wasm32-unknown-unknown/debug/app.wasm";
@@ -44,14 +44,19 @@ function build() {
   if (run.status !== 0) throw new Error(run.stderr);
 }
 
+/** In this order, which `steady.json` numbers them by. */
+const FIXTURES = [
+  "old-hundredth",
+  "if-ye-love-me",
+  "o-come-o-come-emmanuel",
+  "carols/joy-to-the-world-antioch",
+  "carols/god-rest-you-merry-gentlemen",
+].map((name) => `fixtures/${name}.json`);
+
 /** The fixtures, or every song listed in the file `RULES_SONGS`. */
 export function loadSongs(): SongScore[] {
   const list = process.env.RULES_SONGS;
-  const files: string[] = list
-    ? JSON.parse(readFileSync(list, "utf8"))
-    : ["fixtures", "fixtures/carols"].flatMap((dir) =>
-        readdirSync(dir).flatMap((f) => (f.endsWith(".json") ? [`${dir}/${f}`] : [])),
-      );
+  const files: string[] = list ? JSON.parse(readFileSync(list, "utf8")) : FIXTURES;
   const songs: SongScore[] = files.map((f) => JSON.parse(readFileSync(f, "utf8")));
   // The fixtures lack per-verse music, free rhythm and own words, so give one song all three.
   const plain = songs.find((s) => s.verses.length > 1 && s.is_strophic) as SongScore;

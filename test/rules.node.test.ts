@@ -1,11 +1,12 @@
 import { expect, setDefaultTimeout, test } from "bun:test";
-import { readdirSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { PartName, type SongScore } from "../src/shared/types.js";
 import { validate } from "../tools/rules.js";
 
-const songs: SongScore[] = readdirSync("fixtures")
-  .filter((f) => f.endsWith(".json"))
-  .map((f) => JSON.parse(readFileSync(`fixtures/${f}`, "utf8")));
+// In the order of the accepted result below.
+const songs: SongScore[] = ["old-hundredth", "if-ye-love-me", "o-come-o-come-emmanuel"].map(
+  (name) => JSON.parse(readFileSync(`fixtures/${name}.json`, "utf8")),
+);
 // The fixtures lack per-verse music, free rhythm and own words, so give one song all three.
 const plain = songs.find((s) => s.verses.length > 1 && s.is_strophic) as SongScore;
 songs.push({
