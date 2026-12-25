@@ -22,12 +22,13 @@ async function measured(command: string, env = {}) {
 
 const BIN = "node_modules/.bin";
 /** What each check runs, and the most seconds of processor it should take on the Mac. */
+// The tests only calculate, so a slow one means a busy Mac: the limit is that of all checks, below.
 const CHECKS: Record<string, [command: string, budget: number]> = {
   wasm: ["sh rust/build.sh check", 1],
   biome: [`${BIN}/biome check .`, 2],
   types: [`${BIN}/tsc --noEmit`, 3],
-  tools: ["bun test ./test/*.node.test.ts", 4],
-  app: ["bun test ./test/app", 6],
+  tools: ["bun test --timeout 60000 ./test/*.node.test.ts", 4],
+  app: ["bun test --timeout 60000 ./test/app", 6],
   rust: ["cargo test --quiet --locked --manifest-path rust/Cargo.toml", 3],
   server: [`${BIN}/playwright test --project=api`, 8],
 };
