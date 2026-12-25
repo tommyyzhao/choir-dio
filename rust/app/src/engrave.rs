@@ -109,16 +109,18 @@ pub fn clef_for_part(part: Part, grand: bool) -> ClefSpec {
     }
 }
 
-/// The diatonic step and alteration a pitch is written with, keeping to the key where it can.
-fn spell(midi: i32, key: &KeySignature) -> (i32, i32) {
+/// The diatonic step and alteration a pitch is written with. Out of the key, hymnals raise the first, fourth
+/// and fifth of the scale and lower the others, except the second when it `rises` to the third.
+fn spell(midi: i32, key: &KeySignature, rises: bool) -> (i32, i32) {
     const NATURAL: [i32; 7] = [0, 2, 4, 5, 7, 9, 11];
-    let chromatic = if key.fifths < 0 { -1 } else { 1 };
-    let pc = midi.rem_euclid(12);
+    let above_tonic = (midi - key.fifths * 7).rem_euclid(12);
+    let way = if matches!(above_tonic, 1 | 6 | 8) || (above_tonic == 3 && rises) { 1 } else { -1 };
     (0..3)
         .find_map(|pass| {
             (0..7).find_map(|letter| {
-                let alter = [key.alterations[letter], 0, chromatic][pass];
-                ((NATURAL[letter] + alter + 12) % 12 == pc)
+                let own = key.alterations[letter];
+                let alter = [own, own + way, 0][pass];
+                (alter.abs() < 2 && (NATURAL[letter] + alter - midi).rem_euclid(12) == 0)
                     .then(|| ((midi - alter).div_euclid(12) * 7 + letter as i32, alter))
             })
         })
@@ -229,7 +231,9 @@ pub struct Beam {
     pub y1: f64,
     pub x2: f64,
     pub y2: f64,
-    pub count: u8,
+    /// The second beam, which joins only sixteenths.
+    pub second: bool,
+    pub stem_up: bool,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -578,6 +582,14 @@ impl Press<'_> {
         self.lines[part as usize].iter().filter(move |n| n.start >= start - 0.001 && n.start < end - 0.001)
     }
 
+    /// How a note is written, looking at where its voice goes next.
+    fn spelled(&self, part: Part, n: &Note) -> (i32, i32) {
+        let line = &self.lines[part as usize];
+        let later = &line[line.partition_point(|x| x.start <= n.start)..];
+        let next = later.iter().find(|x| x.midi != n.midi);
+        spell(n.midi, &self.key, next.is_some_and(|x| x.midi == n.midi + 1))
+    }
+
     /// How far apart the two staves must be for this line's notes, and how far the bass hangs below.
     fn clearance(&self, start: f64, end: f64) -> (f64, f64) {
         let gap = self.gap;
@@ -586,7 +598,7 @@ impl Press<'_> {
             self.notes_in(part, start, end).map(move |n| {
                 let stemmed = stems && rhythm(n.len, self.score.beat_unit).0 != Rhythm::Whole;
                 let extent = if stemmed { self.stem } else { 1.1 };
-                (n.start, spell(n.midi, &self.key).0 as f64 + sign * extent)
+                (n.start, self.spelled(part, n).0 as f64 + sign * extent)
             })
         };
         let drop = |step: f64| ((37.0 - step) * gap).max(0.0);
@@ -604,7 +616,7 @@ impl Press<'_> {
         }
         let lowest = self.notes_in(Part::Bass, start, end).fold(25.0, |low: f64, n| {
             let whole = rhythm(n.len, self.score.beat_unit).0 == Rhythm::Whole;
-            low.min(spell(n.midi, &self.key).0 as f64 - if whole { 1.2 } else { self.stem })
+            low.min(self.spelled(Part::Bass, n).0 as f64 - if whole { 1.2 } else { self.stem })
         });
         (needed.min(gap * 13.8).max(gap * 9.0), ((25.0 - lowest) * gap).max(0.0))
     }
@@ -671,7 +683,7 @@ impl Press<'_> {
                     // One alone rests clear of the other's notes.
                     let theirs = partner.filter(|_| !both).map(|p| self.notes_in(p, start, end)).into_iter().flatten();
                     let theirs = theirs.filter(|n| n.start < from + len - 0.01 && n.end() > from + 0.01);
-                    let near = theirs.map(|n| y_of(spell(n.midi, &self.key).0 + spec.shift));
+                    let near = theirs.map(|n| y_of(self.spelled(partner.unwrap_or(part), n).0 + spec.shift));
                     let level: f64 = if both {
                         0.0
                     } else if upper {
@@ -699,20 +711,23 @@ impl Press<'_> {
                     }
                 }
             }
-            // An accidental holds for the rest of its bar.
-            let mut altered: Vec<(i32, i32)> = vec![];
             for n in notes {
-                let (natural, alter) = spell(n.midi, &self.key);
+                let (natural, alter) = self.spelled(part, n);
                 let step = natural + spec.shift;
-                let held = altered.iter().rev().find(|a| a.0 == step);
-                let current = held.map_or(self.key.alterations[step.rem_euclid(7) as usize], |a| a.1);
-                let accidental = (alter != current).then(|| {
-                    altered.push((step, alter));
-                    match alter {
-                        1 => Accidental::Sharp,
-                        -1 => Accidental::Flat,
-                        _ => Accidental::Natural,
+                // An accidental holds for the rest of its bar, for both voices of the staff.
+                let (mut since, mut current) = (-1.0, self.key.alterations[step.rem_euclid(7) as usize]);
+                for voice in [Some(part), partner].into_iter().flatten() {
+                    for x in self.notes_in(voice, start, n.start) {
+                        let (at, held) = self.spelled(voice, x);
+                        if at == natural && x.start >= since {
+                            (since, current) = (x.start, held);
+                        }
                     }
+                }
+                let accidental = (alter != current).then(|| match alter {
+                    1 => Accidental::Sharp,
+                    -1 => Accidental::Flat,
+                    _ => Accidental::Natural,
                 });
                 let (kind, dotted) = rhythm(n.len, self.score.beat_unit);
                 let (x, y) = (sys.beat_to_x(n.start, outside), y_of(step));
@@ -843,15 +858,25 @@ impl Press<'_> {
                     n.stem_y = y1 + (n.stem_x - x1) / span * (y2 - y1);
                     n.beamed = true;
                 }
-                sys.beams.push(Beam {
-                    part,
-                    mine: part == self.options.part,
-                    x1,
-                    y1,
-                    x2,
-                    y2,
-                    count: if run.iter().any(|n| n.rhythm.flags() == 2) { 2 } else { 1 },
-                });
+                let on = |x: f64| y1 + (x - x1) / span * (y2 - y1);
+                let mut push = |x1: f64, x2: f64, second| {
+                    let (mine, stem_up) = (part == self.options.part, run[0].stem_up);
+                    sys.beams.push(Beam { part, mine, x1, y1: on(x1), x2, y2: on(x2), second, stem_up });
+                };
+                push(x1, x2, false);
+                let mut k = 0;
+                while k < run.len() {
+                    let short = run[k..].iter().take_while(|n| n.rhythm.flags() == 2).count();
+                    let x = run[k].stem_x;
+                    match short {
+                        0 => {}
+                        // Alone it gets a stub towards the note it completes.
+                        1 if k > 0 => push(x - ((x - run[k - 1].stem_x) * 0.5).min(self.gap * 1.3), x, true),
+                        1 => push(x, x + ((run[k + 1].stem_x - x) * 0.5).min(self.gap * 1.3), true),
+                        _ => push(x, run[k + short - 1].stem_x, true),
+                    }
+                    k += short.max(1);
+                }
             }
         }
     }
@@ -1271,7 +1296,7 @@ fn sheet_json(sheet: &Sheet) -> crate::json::Json {
             "rests": each(&s.rests, |r| obj! { "rhythm": name(r.rhythm), "x": r.x, "y": r.y }),
             "beams": each(&s.beams, |b| obj! {
                 "part": b.part.name(), "isMyPart": b.mine, "x1": b.x1, "y1": b.y1, "x2": b.x2, "y2": b.y2,
-                "beamCount": b.count as usize,
+                "second": b.second,
             }),
             "ties": each(&s.ties, |t| obj! {
                 "part": t.part.name(), "isMyPart": t.mine, "x1": t.x1, "y1": t.y1, "x2": t.x2, "y2": t.y2,
@@ -1288,5 +1313,21 @@ fn sheet_json(sheet: &Sheet) -> crate::json::Json {
         "width": sheet.width, "height": sheet.height, "layout": if sheet.grand { "grand" } else { "part" },
         "keySig": key_json(&sheet.key), "beatsPerMeasure": sheet.bar, "beatUnit": sheet.beat_unit,
         "stepGap": sheet.gap, "systems": each(&sheet.systems, system),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn notes_out_of_the_key_are_written_as_hymnals_print_them() {
+        let f_major = resolve_key_signature(5, "major");
+        assert_eq!(spell(61, &f_major, true), (35, 1)); // C sharp
+        assert_eq!(spell(63, &f_major, false), (37, -1)); // E flat
+        assert_eq!(spell(68, &f_major, true), (39, 1)); // G sharp, on its way to A
+        assert_eq!(spell(68, &f_major, false), (40, -1)); // A flat
+        assert_eq!(spell(58, &resolve_key_signature(7, "major"), false), (34, -1)); // B flat in G
+        assert_eq!(spell(66, &resolve_key_signature(10, "major"), true), (38, 1)); // F sharp in B flat
     }
 }

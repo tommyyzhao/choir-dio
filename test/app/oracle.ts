@@ -49,7 +49,9 @@ export function loadSongs(): SongScore[] {
   const list = process.env.RULES_SONGS;
   const files: string[] = list
     ? JSON.parse(readFileSync(list, "utf8"))
-    : readdirSync("fixtures").flatMap((f) => (f.endsWith(".json") ? [`fixtures/${f}`] : []));
+    : ["fixtures", "fixtures/carols"].flatMap((dir) =>
+        readdirSync(dir).flatMap((f) => (f.endsWith(".json") ? [`${dir}/${f}`] : [])),
+      );
   const songs: SongScore[] = files.map((f) => JSON.parse(readFileSync(f, "utf8")));
   // The fixtures lack per-verse music, free rhythm and own words, so give one song all three.
   const plain = songs.find((s) => s.verses.length > 1 && s.is_strophic) as SongScore;

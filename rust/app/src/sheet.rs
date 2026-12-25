@@ -185,10 +185,11 @@ fn voice(out: &mut String, sys: &System, part: Part, mine: bool, s: f64, color: 
     let thick = (s * 0.72).max(2.6);
     let (mut beams, mut inner, mut ties) = (String::new(), String::new(), String::new());
     for b in sys.beams.iter().filter(|b| of(b.part)) {
-        d!(beams, "ML", b.x1, b.y1, b.x2, b.y2);
-        if b.count == 2 {
-            let below = if b.y1 > sys.y + sys.height * 0.45 { -1.0 } else { 1.0 } * (thick + 1.5);
+        if b.second {
+            let below = if b.stem_up { 1.0 } else { -1.0 } * (thick + 1.5);
             d!(inner, "ML", b.x1, b.y1 + below, b.x2, b.y2 + below);
+        } else {
+            d!(beams, "ML", b.x1, b.y1, b.x2, b.y2);
         }
     }
     for t in sys.ties.iter().filter(|t| of(t.part)) {

@@ -1,0 +1,2603 @@
+{
+  "slug": "joy-to-the-world-antioch",
+  "title": "Joy to the world! the Lord is come",
+  "tune_name": "ANTIOCH",
+  "composer": "from George Frederic Handel, 1741; arr. Lowell Mason, 1848",
+  "key_tonic_pc": 2,
+  "mode": "major",
+  "beats_per_measure": 2,
+  "beat_unit": 4,
+  "pickup_beats": 0.0,
+  "default_bpm": 80,
+  "total_beats": 40.0,
+  "is_strophic": true,
+  "lyrics_enabled": true,
+  "phrases": [
+    {
+      "index": 0,
+      "start_beat": 0.0,
+      "end_beat": 7.5,
+      "caption": "Joy to the world! the Lord is come;"
+    },
+    {
+      "index": 1,
+      "start_beat": 7.5,
+      "end_beat": 15.5,
+      "caption": "Let earth receive her King;"
+    },
+    {
+      "index": 2,
+      "start_beat": 15.5,
+      "end_beat": 23.5,
+      "caption": "Let ev’ry heart prepare him room,"
+    },
+    {
+      "index": 3,
+      "start_beat": 23.5,
+      "end_beat": 40.0,
+      "caption": "And heav’n and nature sing, And heav’n and nature sing, And heav’n, and heav’n and nature sing."
+    }
+  ],
+  "parts": {
+    "Soprano": [
+      {
+        "start_beat": 0.0,
+        "duration_beat": 1.0,
+        "midi": 74,
+        "articulated": true,
+        "phrase_index": 0
+      },
+      {
+        "start_beat": 1.0,
+        "duration_beat": 0.75,
+        "midi": 73,
+        "articulated": true,
+        "phrase_index": 0
+      },
+      {
+        "start_beat": 1.75,
+        "duration_beat": 0.25,
+        "midi": 71,
+        "articulated": true,
+        "phrase_index": 0
+      },
+      {
+        "start_beat": 2.0,
+        "duration_beat": 1.5,
+        "midi": 69,
+        "articulated": true,
+        "phrase_index": 0
+      },
+      {
+        "start_beat": 3.5,
+        "duration_beat": 0.5,
+        "midi": 67,
+        "articulated": true,
+        "phrase_index": 0
+      },
+      {
+        "start_beat": 4.0,
+        "duration_beat": 1.0,
+        "midi": 66,
+        "articulated": true,
+        "phrase_index": 0
+      },
+      {
+        "start_beat": 5.0,
+        "duration_beat": 1.0,
+        "midi": 64,
+        "articulated": true,
+        "phrase_index": 0
+      },
+      {
+        "start_beat": 6.0,
+        "duration_beat": 1.5,
+        "midi": 62,
+        "articulated": true,
+        "phrase_index": 0
+      },
+      {
+        "start_beat": 7.5,
+        "duration_beat": 0.5,
+        "midi": 69,
+        "articulated": true,
+        "phrase_index": 1
+      },
+      {
+        "start_beat": 8.0,
+        "duration_beat": 1.5,
+        "midi": 71,
+        "articulated": true,
+        "phrase_index": 1
+      },
+      {
+        "start_beat": 9.5,
+        "duration_beat": 0.5,
+        "midi": 71,
+        "articulated": true,
+        "phrase_index": 1
+      },
+      {
+        "start_beat": 10.0,
+        "duration_beat": 1.5,
+        "midi": 73,
+        "articulated": true,
+        "phrase_index": 1
+      },
+      {
+        "start_beat": 11.5,
+        "duration_beat": 0.5,
+        "midi": 73,
+        "articulated": true,
+        "phrase_index": 1
+      },
+      {
+        "start_beat": 12.0,
+        "duration_beat": 2.0,
+        "midi": 74,
+        "articulated": true,
+        "phrase_index": 1
+      },
+      {
+        "start_beat": 14.0,
+        "duration_beat": 1.5,
+        "midi": 74,
+        "articulated": false,
+        "phrase_index": 1
+      },
+      {
+        "start_beat": 15.5,
+        "duration_beat": 0.5,
+        "midi": 74,
+        "articulated": true,
+        "phrase_index": 2
+      },
+      {
+        "start_beat": 16.0,
+        "duration_beat": 0.5,
+        "midi": 74,
+        "articulated": true,
+        "phrase_index": 2
+      },
+      {
+        "start_beat": 16.5,
+        "duration_beat": 0.5,
+        "midi": 73,
+        "articulated": true,
+        "phrase_index": 2
+      },
+      {
+        "start_beat": 17.0,
+        "duration_beat": 0.5,
+        "midi": 71,
+        "articulated": true,
+        "phrase_index": 2
+      },
+      {
+        "start_beat": 17.5,
+        "duration_beat": 0.5,
+        "midi": 69,
+        "articulated": true,
+        "phrase_index": 2
+      },
+      {
+        "start_beat": 18.0,
+        "duration_beat": 0.75,
+        "midi": 69,
+        "articulated": true,
+        "phrase_index": 2
+      },
+      {
+        "start_beat": 18.75,
+        "duration_beat": 0.25,
+        "midi": 67,
+        "articulated": true,
+        "phrase_index": 2
+      },
+      {
+        "start_beat": 19.0,
+        "duration_beat": 0.5,
+        "midi": 66,
+        "articulated": true,
+        "phrase_index": 2
+      },
+      {
+        "start_beat": 19.5,
+        "duration_beat": 0.5,
+        "midi": 74,
+        "articulated": true,
+        "phrase_index": 2
+      },
+      {
+        "start_beat": 20.0,
+        "duration_beat": 0.5,
+        "midi": 74,
+        "articulated": true,
+        "phrase_index": 2
+      },
+      {
+        "start_beat": 20.5,
+        "duration_beat": 0.5,
+        "midi": 73,
+        "articulated": true,
+        "phrase_index": 2
+      },
+      {
+        "start_beat": 21.0,
+        "duration_beat": 0.5,
+        "midi": 71,
+        "articulated": true,
+        "phrase_index": 2
+      },
+      {
+        "start_beat": 21.5,
+        "duration_beat": 0.5,
+        "midi": 69,
+        "articulated": true,
+        "phrase_index": 2
+      },
+      {
+        "start_beat": 22.0,
+        "duration_beat": 0.75,
+        "midi": 69,
+        "articulated": true,
+        "phrase_index": 2
+      },
+      {
+        "start_beat": 22.75,
+        "duration_beat": 0.25,
+        "midi": 67,
+        "articulated": true,
+        "phrase_index": 2
+      },
+      {
+        "start_beat": 23.0,
+        "duration_beat": 0.5,
+        "midi": 66,
+        "articulated": true,
+        "phrase_index": 2
+      },
+      {
+        "start_beat": 23.5,
+        "duration_beat": 0.5,
+        "midi": 66,
+        "articulated": true,
+        "phrase_index": 3
+      },
+      {
+        "start_beat": 24.0,
+        "duration_beat": 0.5,
+        "midi": 66,
+        "articulated": true,
+        "phrase_index": 3
+      },
+      {
+        "start_beat": 24.5,
+        "duration_beat": 0.5,
+        "midi": 66,
+        "articulated": true,
+        "phrase_index": 3
+      },
+      {
+        "start_beat": 25.0,
+        "duration_beat": 0.5,
+        "midi": 66,
+        "articulated": true,
+        "phrase_index": 3
+      },
+      {
+        "start_beat": 25.5,
+        "duration_beat": 0.25,
+        "midi": 66,
+        "articulated": true,
+        "phrase_index": 3
+      },
+      {
+        "start_beat": 25.75,
+        "duration_beat": 0.25,
+        "midi": 67,
+        "articulated": true,
+        "phrase_index": 3
+      },
+      {
+        "start_beat": 26.0,
+        "duration_beat": 1.5,
+        "midi": 69,
+        "articulated": true,
+        "phrase_index": 3
+      },
+      {
+        "start_beat": 27.5,
+        "duration_beat": 0.25,
+        "midi": 67,
+        "articulated": true,
+        "phrase_index": 3
+      },
+      {
+        "start_beat": 27.75,
+        "duration_beat": 0.25,
+        "midi": 66,
+        "articulated": true,
+        "phrase_index": 3
+      },
+      {
+        "start_beat": 28.0,
+        "duration_beat": 0.5,
+        "midi": 64,
+        "articulated": true,
+        "phrase_index": 3
+      },
+      {
+        "start_beat": 28.5,
+        "duration_beat": 0.5,
+        "midi": 64,
+        "articulated": true,
+        "phrase_index": 3
+      },
+      {
+        "start_beat": 29.0,
+        "duration_beat": 0.5,
+        "midi": 64,
+        "articulated": true,
+        "phrase_index": 3
+      },
+      {
+        "start_beat": 29.5,
+        "duration_beat": 0.25,
+        "midi": 64,
+        "articulated": true,
+        "phrase_index": 3
+      },
+      {
+        "start_beat": 29.75,
+        "duration_beat": 0.25,
+        "midi": 66,
+        "articulated": true,
+        "phrase_index": 3
+      },
+      {
+        "start_beat": 30.0,
+        "duration_beat": 1.5,
+        "midi": 67,
+        "articulated": true,
+        "phrase_index": 3
+      },
+      {
+        "start_beat": 31.5,
+        "duration_beat": 0.25,
+        "midi": 66,
+        "articulated": true,
+        "phrase_index": 3
+      },
+      {
+        "start_beat": 31.75,
+        "duration_beat": 0.25,
+        "midi": 64,
+        "articulated": true,
+        "phrase_index": 3
+      },
+      {
+        "start_beat": 32.0,
+        "duration_beat": 0.5,
+        "midi": 62,
+        "articulated": true,
+        "phrase_index": 3
+      },
+      {
+        "start_beat": 32.5,
+        "duration_beat": 1.0,
+        "midi": 74,
+        "articulated": true,
+        "phrase_index": 3
+      },
+      {
+        "start_beat": 33.5,
+        "duration_beat": 0.5,
+        "midi": 71,
+        "articulated": true,
+        "phrase_index": 3
+      },
+      {
+        "start_beat": 34.0,
+        "duration_beat": 0.75,
+        "midi": 69,
+        "articulated": true,
+        "phrase_index": 3
+      },
+      {
+        "start_beat": 34.75,
+        "duration_beat": 0.25,
+        "midi": 67,
+        "articulated": true,
+        "phrase_index": 3
+      },
+      {
+        "start_beat": 35.0,
+        "duration_beat": 0.5,
+        "midi": 66,
+        "articulated": true,
+        "phrase_index": 3
+      },
+      {
+        "start_beat": 35.5,
+        "duration_beat": 0.5,
+        "midi": 67,
+        "articulated": true,
+        "phrase_index": 3
+      },
+      {
+        "start_beat": 36.0,
+        "duration_beat": 1.0,
+        "midi": 66,
+        "articulated": true,
+        "phrase_index": 3
+      },
+      {
+        "start_beat": 37.0,
+        "duration_beat": 1.0,
+        "midi": 64,
+        "articulated": true,
+        "phrase_index": 3
+      },
+      {
+        "start_beat": 38.0,
+        "duration_beat": 2.0,
+        "midi": 62,
+        "articulated": true,
+        "phrase_index": 3
+      }
+    ],
+    "Alto": [
+      {
+        "start_beat": 0.0,
+        "duration_beat": 1.0,
+        "midi": 66,
+        "articulated": true,
+        "phrase_index": 0
+      },
+      {
+        "start_beat": 1.0,
+        "duration_beat": 0.75,
+        "midi": 69,
+        "articulated": true,
+        "phrase_index": 0
+      },
+      {
+        "start_beat": 1.75,
+        "duration_beat": 0.25,
+        "midi": 67,
+        "articulated": true,
+        "phrase_index": 0
+      },
+      {
+        "start_beat": 2.0,
+        "duration_beat": 1.5,
+        "midi": 66,
+        "articulated": true,
+        "phrase_index": 0
+      },
+      {
+        "start_beat": 3.5,
+        "duration_beat": 0.5,
+        "midi": 64,
+        "articulated": true,
+        "phrase_index": 0
+      },
+      {
+        "start_beat": 4.0,
+        "duration_beat": 1.0,
+        "midi": 62,
+        "articulated": true,
+        "phrase_index": 0
+      },
+      {
+        "start_beat": 5.0,
+        "duration_beat": 1.0,
+        "midi": 61,
+        "articulated": true,
+        "phrase_index": 0
+      },
+      {
+        "start_beat": 6.0,
+        "duration_beat": 1.5,
+        "midi": 62,
+        "articulated": true,
+        "phrase_index": 0
+      },
+      {
+        "start_beat": 7.5,
+        "duration_beat": 0.5,
+        "midi": 62,
+        "articulated": true,
+        "phrase_index": 1
+      },
+      {
+        "start_beat": 8.0,
+        "duration_beat": 1.5,
+        "midi": 67,
+        "articulated": true,
+        "phrase_index": 1
+      },
+      {
+        "start_beat": 9.5,
+        "duration_beat": 0.5,
+        "midi": 67,
+        "articulated": true,
+        "phrase_index": 1
+      },
+      {
+        "start_beat": 10.0,
+        "duration_beat": 1.5,
+        "midi": 64,
+        "articulated": true,
+        "phrase_index": 1
+      },
+      {
+        "start_beat": 11.5,
+        "duration_beat": 0.5,
+        "midi": 64,
+        "articulated": true,
+        "phrase_index": 1
+      },
+      {
+        "start_beat": 12.0,
+        "duration_beat": 2.0,
+        "midi": 66,
+        "articulated": true,
+        "phrase_index": 1
+      },
+      {
+        "start_beat": 14.0,
+        "duration_beat": 1.5,
+        "midi": 66,
+        "articulated": false,
+        "phrase_index": 1
+      },
+      {
+        "start_beat": 15.5,
+        "duration_beat": 0.5,
+        "midi": 66,
+        "articulated": true,
+        "phrase_index": 2
+      },
+      {
+        "start_beat": 16.0,
+        "duration_beat": 0.5,
+        "midi": 66,
+        "articulated": true,
+        "phrase_index": 2
+      },
+      {
+        "start_beat": 16.5,
+        "duration_beat": 0.5,
+        "midi": 69,
+        "articulated": true,
+        "phrase_index": 2
+      },
+      {
+        "start_beat": 17.0,
+        "duration_beat": 0.5,
+        "midi": 67,
+        "articulated": true,
+        "phrase_index": 2
+      },
+      {
+        "start_beat": 17.5,
+        "duration_beat": 0.5,
+        "midi": 66,
+        "articulated": true,
+        "phrase_index": 2
+      },
+      {
+        "start_beat": 18.0,
+        "duration_beat": 0.75,
+        "midi": 66,
+        "articulated": true,
+        "phrase_index": 2
+      },
+      {
+        "start_beat": 18.75,
+        "duration_beat": 0.25,
+        "midi": 64,
+        "articulated": true,
+        "phrase_index": 2
+      },
+      {
+        "start_beat": 19.0,
+        "duration_beat": 0.5,
+        "midi": 62,
+        "articulated": true,
+        "phrase_index": 2
+      },
+      {
+        "start_beat": 19.5,
+        "duration_beat": 0.5,
+        "midi": 66,
+        "articulated": true,
+        "phrase_index": 2
+      },
+      {
+        "start_beat": 20.0,
+        "duration_beat": 0.5,
+        "midi": 66,
+        "articulated": true,
+        "phrase_index": 2
+      },
+      {
+        "start_beat": 20.5,
+        "duration_beat": 0.5,
+        "midi": 69,
+        "articulated": true,
+        "phrase_index": 2
+      },
+      {
+        "start_beat": 21.0,
+        "duration_beat": 0.5,
+        "midi": 67,
+        "articulated": true,
+        "phrase_index": 2
+      },
+      {
+        "start_beat": 21.5,
+        "duration_beat": 0.5,
+        "midi": 66,
+        "articulated": true,
+        "phrase_index": 2
+      },
+      {
+        "start_beat": 22.0,
+        "duration_beat": 0.75,
+        "midi": 66,
+        "articulated": true,
+        "phrase_index": 2
+      },
+      {
+        "start_beat": 22.75,
+        "duration_beat": 0.25,
+        "midi": 64,
+        "articulated": true,
+        "phrase_index": 2
+      },
+      {
+        "start_beat": 23.0,
+        "duration_beat": 0.5,
+        "midi": 62,
+        "articulated": true,
+        "phrase_index": 2
+      },
+      {
+        "start_beat": 23.5,
+        "duration_beat": 0.5,
+        "midi": 62,
+        "articulated": true,
+        "phrase_index": 3
+      },
+      {
+        "start_beat": 24.0,
+        "duration_beat": 0.5,
+        "midi": 62,
+        "articulated": true,
+        "phrase_index": 3
+      },
+      {
+        "start_beat": 24.5,
+        "duration_beat": 0.5,
+        "midi": 62,
+        "articulated": true,
+        "phrase_index": 3
+      },
+      {
+        "start_beat": 25.0,
+        "duration_beat": 0.5,
+        "midi": 62,
+        "articulated": true,
+        "phrase_index": 3
+      },
+      {
+        "start_beat": 25.5,
+        "duration_beat": 0.25,
+        "midi": 62,
+        "articulated": true,
+        "phrase_index": 3
+      },
+      {
+        "start_beat": 25.75,
+        "duration_beat": 0.25,
+        "midi": 64,
+        "articulated": true,
+        "phrase_index": 3
+      },
+      {
+        "start_beat": 26.0,
+        "duration_beat": 1.5,
+        "midi": 66,
+        "articulated": true,
+        "phrase_index": 3
+      },
+      {
+        "start_beat": 27.5,
+        "duration_beat": 0.25,
+        "midi": 64,
+        "articulated": true,
+        "phrase_index": 3
+      },
+      {
+        "start_beat": 27.75,
+        "duration_beat": 0.25,
+        "midi": 62,
+        "articulated": true,
+        "phrase_index": 3
+      },
+      {
+        "start_beat": 28.0,
+        "duration_beat": 0.5,
+        "midi": 61,
+        "articulated": true,
+        "phrase_index": 3
+      },
+      {
+        "start_beat": 28.5,
+        "duration_beat": 0.5,
+        "midi": 61,
+        "articulated": true,
+        "phrase_index": 3
+      },
+      {
+        "start_beat": 29.0,
+        "duration_beat": 0.5,
+        "midi": 61,
+        "articulated": true,
+        "phrase_index": 3
+      },
+      {
+        "start_beat": 29.5,
+        "duration_beat": 0.25,
+        "midi": 61,
+        "articulated": true,
+        "phrase_index": 3
+      },
+      {
+        "start_beat": 29.75,
+        "duration_beat": 0.25,
+        "midi": 62,
+        "articulated": true,
+        "phrase_index": 3
+      },
+      {
+        "start_beat": 30.0,
+        "duration_beat": 1.5,
+        "midi": 64,
+        "articulated": true,
+        "phrase_index": 3
+      },
+      {
+        "start_beat": 31.5,
+        "duration_beat": 0.25,
+        "midi": 62,
+        "articulated": true,
+        "phrase_index": 3
+      },
+      {
+        "start_beat": 31.75,
+        "duration_beat": 0.25,
+        "midi": 61,
+        "articulated": true,
+        "phrase_index": 3
+      },
+      {
+        "start_beat": 32.0,
+        "duration_beat": 0.5,
+        "midi": 62,
+        "articulated": true,
+        "phrase_index": 3
+      },
+      {
+        "start_beat": 32.5,
+        "duration_beat": 1.0,
+        "midi": 66,
+        "articulated": true,
+        "phrase_index": 3
+      },
+      {
+        "start_beat": 33.5,
+        "duration_beat": 0.5,
+        "midi": 67,
+        "articulated": true,
+        "phrase_index": 3
+      },
+      {
+        "start_beat": 34.0,
+        "duration_beat": 0.75,
+        "midi": 66,
+        "articulated": true,
+        "phrase_index": 3
+      },
+      {
+        "start_beat": 34.75,
+        "duration_beat": 0.25,
+        "midi": 64,
+        "articulated": true,
+        "phrase_index": 3
+      },
+      {
+        "start_beat": 35.0,
+        "duration_beat": 0.5,
+        "midi": 62,
+        "articulated": true,
+        "phrase_index": 3
+      },
+      {
+        "start_beat": 35.5,
+        "duration_beat": 0.5,
+        "midi": 64,
+        "articulated": true,
+        "phrase_index": 3
+      },
+      {
+        "start_beat": 36.0,
+        "duration_beat": 1.0,
+        "midi": 62,
+        "articulated": true,
+        "phrase_index": 3
+      },
+      {
+        "start_beat": 37.0,
+        "duration_beat": 1.0,
+        "midi": 61,
+        "articulated": true,
+        "phrase_index": 3
+      },
+      {
+        "start_beat": 38.0,
+        "duration_beat": 2.0,
+        "midi": 62,
+        "articulated": true,
+        "phrase_index": 3
+      }
+    ],
+    "Tenor": [
+      {
+        "start_beat": 0.0,
+        "duration_beat": 1.0,
+        "midi": 62,
+        "articulated": true,
+        "phrase_index": 0
+      },
+      {
+        "start_beat": 1.0,
+        "duration_beat": 0.75,
+        "midi": 62,
+        "articulated": true,
+        "phrase_index": 0
+      },
+      {
+        "start_beat": 1.75,
+        "duration_beat": 0.25,
+        "midi": 62,
+        "articulated": true,
+        "phrase_index": 0
+      },
+      {
+        "start_beat": 2.0,
+        "duration_beat": 1.5,
+        "midi": 62,
+        "articulated": true,
+        "phrase_index": 0
+      },
+      {
+        "start_beat": 3.5,
+        "duration_beat": 0.5,
+        "midi": 59,
+        "articulated": true,
+        "phrase_index": 0
+      },
+      {
+        "start_beat": 4.0,
+        "duration_beat": 1.5,
+        "midi": 57,
+        "articulated": true,
+        "phrase_index": 0
+      },
+      {
+        "start_beat": 5.5,
+        "duration_beat": 0.5,
+        "midi": 55,
+        "articulated": true,
+        "phrase_index": 0
+      },
+      {
+        "start_beat": 6.0,
+        "duration_beat": 1.5,
+        "midi": 54,
+        "articulated": true,
+        "phrase_index": 0
+      },
+      {
+        "start_beat": 7.5,
+        "duration_beat": 0.5,
+        "midi": 62,
+        "articulated": true,
+        "phrase_index": 1
+      },
+      {
+        "start_beat": 8.0,
+        "duration_beat": 1.5,
+        "midi": 62,
+        "articulated": true,
+        "phrase_index": 1
+      },
+      {
+        "start_beat": 9.5,
+        "duration_beat": 0.5,
+        "midi": 62,
+        "articulated": true,
+        "phrase_index": 1
+      },
+      {
+        "start_beat": 10.0,
+        "duration_beat": 1.5,
+        "midi": 57,
+        "articulated": true,
+        "phrase_index": 1
+      },
+      {
+        "start_beat": 11.5,
+        "duration_beat": 0.5,
+        "midi": 57,
+        "articulated": true,
+        "phrase_index": 1
+      },
+      {
+        "start_beat": 12.0,
+        "duration_beat": 2.0,
+        "midi": 57,
+        "articulated": true,
+        "phrase_index": 1
+      },
+      {
+        "start_beat": 14.0,
+        "duration_beat": 1.5,
+        "midi": 57,
+        "articulated": false,
+        "phrase_index": 1
+      },
+      {
+        "start_beat": 15.5,
+        "duration_beat": 0.5,
+        "midi": 57,
+        "articulated": true,
+        "phrase_index": 2
+      },
+      {
+        "start_beat": 16.0,
+        "duration_beat": 1.0,
+        "midi": 57,
+        "articulated": true,
+        "phrase_index": 2
+      },
+      {
+        "start_beat": 17.0,
+        "duration_beat": 1.0,
+        "midi": 62,
+        "articulated": true,
+        "phrase_index": 2
+      },
+      {
+        "start_beat": 18.0,
+        "duration_beat": 1.0,
+        "midi": 62,
+        "articulated": true,
+        "phrase_index": 2
+      },
+      {
+        "start_beat": 19.0,
+        "duration_beat": 0.5,
+        "midi": 57,
+        "articulated": true,
+        "phrase_index": 2
+      },
+      {
+        "start_beat": 19.5,
+        "duration_beat": 0.5,
+        "midi": 57,
+        "articulated": true,
+        "phrase_index": 2
+      },
+      {
+        "start_beat": 20.0,
+        "duration_beat": 1.0,
+        "midi": 57,
+        "articulated": true,
+        "phrase_index": 2
+      },
+      {
+        "start_beat": 21.0,
+        "duration_beat": 1.0,
+        "midi": 62,
+        "articulated": true,
+        "phrase_index": 2
+      },
+      {
+        "start_beat": 22.0,
+        "duration_beat": 1.0,
+        "midi": 62,
+        "articulated": true,
+        "phrase_index": 2
+      },
+      {
+        "start_beat": 23.0,
+        "duration_beat": 0.5,
+        "midi": 57,
+        "articulated": true,
+        "phrase_index": 2
+      },
+      {
+        "start_beat": 25.5,
+        "duration_beat": 0.5,
+        "midi": 57,
+        "articulated": true,
+        "phrase_index": 3
+      },
+      {
+        "start_beat": 26.0,
+        "duration_beat": 0.5,
+        "midi": 57,
+        "articulated": true,
+        "phrase_index": 3
+      },
+      {
+        "start_beat": 26.5,
+        "duration_beat": 0.5,
+        "midi": 57,
+        "articulated": true,
+        "phrase_index": 3
+      },
+      {
+        "start_beat": 27.0,
+        "duration_beat": 0.5,
+        "midi": 57,
+        "articulated": true,
+        "phrase_index": 3
+      },
+      {
+        "start_beat": 27.5,
+        "duration_beat": 0.5,
+        "midi": 57,
+        "articulated": true,
+        "phrase_index": 3
+      },
+      {
+        "start_beat": 28.0,
+        "duration_beat": 1.5,
+        "midi": 57,
+        "articulated": true,
+        "phrase_index": 3
+      },
+      {
+        "start_beat": 29.5,
+        "duration_beat": 0.5,
+        "midi": 57,
+        "articulated": true,
+        "phrase_index": 3
+      },
+      {
+        "start_beat": 30.0,
+        "duration_beat": 0.5,
+        "midi": 57,
+        "articulated": true,
+        "phrase_index": 3
+      },
+      {
+        "start_beat": 30.5,
+        "duration_beat": 0.5,
+        "midi": 57,
+        "articulated": true,
+        "phrase_index": 3
+      },
+      {
+        "start_beat": 31.0,
+        "duration_beat": 0.5,
+        "midi": 57,
+        "articulated": true,
+        "phrase_index": 3
+      },
+      {
+        "start_beat": 31.5,
+        "duration_beat": 0.5,
+        "midi": 57,
+        "articulated": true,
+        "phrase_index": 3
+      },
+      {
+        "start_beat": 32.0,
+        "duration_beat": 0.5,
+        "midi": 54,
+        "articulated": true,
+        "phrase_index": 3
+      },
+      {
+        "start_beat": 32.5,
+        "duration_beat": 1.0,
+        "midi": 57,
+        "articulated": true,
+        "phrase_index": 3
+      },
+      {
+        "start_beat": 33.5,
+        "duration_beat": 0.5,
+        "midi": 62,
+        "articulated": true,
+        "phrase_index": 3
+      },
+      {
+        "start_beat": 34.0,
+        "duration_beat": 1.5,
+        "midi": 62,
+        "articulated": true,
+        "phrase_index": 3
+      },
+      {
+        "start_beat": 35.5,
+        "duration_beat": 0.5,
+        "midi": 59,
+        "articulated": true,
+        "phrase_index": 3
+      },
+      {
+        "start_beat": 36.0,
+        "duration_beat": 1.0,
+        "midi": 57,
+        "articulated": true,
+        "phrase_index": 3
+      },
+      {
+        "start_beat": 37.0,
+        "duration_beat": 0.5,
+        "midi": 57,
+        "articulated": true,
+        "phrase_index": 3
+      },
+      {
+        "start_beat": 37.5,
+        "duration_beat": 0.5,
+        "midi": 55,
+        "articulated": true,
+        "phrase_index": 3
+      },
+      {
+        "start_beat": 38.0,
+        "duration_beat": 2.0,
+        "midi": 54,
+        "articulated": true,
+        "phrase_index": 3
+      }
+    ],
+    "Bass": [
+      {
+        "start_beat": 0.0,
+        "duration_beat": 1.0,
+        "midi": 50,
+        "articulated": true,
+        "phrase_index": 0
+      },
+      {
+        "start_beat": 1.0,
+        "duration_beat": 0.75,
+        "midi": 50,
+        "articulated": true,
+        "phrase_index": 0
+      },
+      {
+        "start_beat": 1.75,
+        "duration_beat": 0.25,
+        "midi": 50,
+        "articulated": true,
+        "phrase_index": 0
+      },
+      {
+        "start_beat": 2.0,
+        "duration_beat": 1.5,
+        "midi": 50,
+        "articulated": true,
+        "phrase_index": 0
+      },
+      {
+        "start_beat": 3.5,
+        "duration_beat": 0.5,
+        "midi": 43,
+        "articulated": true,
+        "phrase_index": 0
+      },
+      {
+        "start_beat": 4.0,
+        "duration_beat": 1.0,
+        "midi": 45,
+        "articulated": true,
+        "phrase_index": 0
+      },
+      {
+        "start_beat": 5.0,
+        "duration_beat": 1.0,
+        "midi": 45,
+        "articulated": true,
+        "phrase_index": 0
+      },
+      {
+        "start_beat": 6.0,
+        "duration_beat": 1.5,
+        "midi": 50,
+        "articulated": true,
+        "phrase_index": 0
+      },
+      {
+        "start_beat": 7.5,
+        "duration_beat": 0.5,
+        "midi": 54,
+        "articulated": true,
+        "phrase_index": 1
+      },
+      {
+        "start_beat": 8.0,
+        "duration_beat": 1.5,
+        "midi": 55,
+        "articulated": true,
+        "phrase_index": 1
+      },
+      {
+        "start_beat": 9.5,
+        "duration_beat": 0.5,
+        "midi": 55,
+        "articulated": true,
+        "phrase_index": 1
+      },
+      {
+        "start_beat": 10.0,
+        "duration_beat": 1.5,
+        "midi": 57,
+        "articulated": true,
+        "phrase_index": 1
+      },
+      {
+        "start_beat": 11.5,
+        "duration_beat": 0.5,
+        "midi": 57,
+        "articulated": true,
+        "phrase_index": 1
+      },
+      {
+        "start_beat": 12.0,
+        "duration_beat": 2.0,
+        "midi": 50,
+        "articulated": true,
+        "phrase_index": 1
+      },
+      {
+        "start_beat": 14.0,
+        "duration_beat": 1.5,
+        "midi": 50,
+        "articulated": false,
+        "phrase_index": 1
+      },
+      {
+        "start_beat": 15.5,
+        "duration_beat": 0.5,
+        "midi": 50,
+        "articulated": true,
+        "phrase_index": 2
+      },
+      {
+        "start_beat": 16.0,
+        "duration_beat": 1.0,
+        "midi": 50,
+        "articulated": true,
+        "phrase_index": 2
+      },
+      {
+        "start_beat": 17.0,
+        "duration_beat": 1.0,
+        "midi": 50,
+        "articulated": true,
+        "phrase_index": 2
+      },
+      {
+        "start_beat": 18.0,
+        "duration_beat": 1.5,
+        "midi": 50,
+        "articulated": true,
+        "phrase_index": 2
+      },
+      {
+        "start_beat": 19.5,
+        "duration_beat": 0.5,
+        "midi": 50,
+        "articulated": true,
+        "phrase_index": 2
+      },
+      {
+        "start_beat": 20.0,
+        "duration_beat": 1.0,
+        "midi": 50,
+        "articulated": true,
+        "phrase_index": 2
+      },
+      {
+        "start_beat": 21.0,
+        "duration_beat": 1.0,
+        "midi": 50,
+        "articulated": true,
+        "phrase_index": 2
+      },
+      {
+        "start_beat": 22.0,
+        "duration_beat": 1.5,
+        "midi": 50,
+        "articulated": true,
+        "phrase_index": 2
+      },
+      {
+        "start_beat": 25.5,
+        "duration_beat": 0.5,
+        "midi": 50,
+        "articulated": true,
+        "phrase_index": 3
+      },
+      {
+        "start_beat": 26.0,
+        "duration_beat": 0.5,
+        "midi": 50,
+        "articulated": true,
+        "phrase_index": 3
+      },
+      {
+        "start_beat": 26.5,
+        "duration_beat": 0.5,
+        "midi": 50,
+        "articulated": true,
+        "phrase_index": 3
+      },
+      {
+        "start_beat": 27.0,
+        "duration_beat": 0.5,
+        "midi": 50,
+        "articulated": true,
+        "phrase_index": 3
+      },
+      {
+        "start_beat": 27.5,
+        "duration_beat": 0.5,
+        "midi": 50,
+        "articulated": true,
+        "phrase_index": 3
+      },
+      {
+        "start_beat": 28.0,
+        "duration_beat": 1.5,
+        "midi": 57,
+        "articulated": true,
+        "phrase_index": 3
+      },
+      {
+        "start_beat": 29.5,
+        "duration_beat": 0.5,
+        "midi": 45,
+        "articulated": true,
+        "phrase_index": 3
+      },
+      {
+        "start_beat": 30.0,
+        "duration_beat": 0.5,
+        "midi": 45,
+        "articulated": true,
+        "phrase_index": 3
+      },
+      {
+        "start_beat": 30.5,
+        "duration_beat": 0.5,
+        "midi": 45,
+        "articulated": true,
+        "phrase_index": 3
+      },
+      {
+        "start_beat": 31.0,
+        "duration_beat": 0.5,
+        "midi": 45,
+        "articulated": true,
+        "phrase_index": 3
+      },
+      {
+        "start_beat": 31.5,
+        "duration_beat": 0.5,
+        "midi": 45,
+        "articulated": true,
+        "phrase_index": 3
+      },
+      {
+        "start_beat": 32.0,
+        "duration_beat": 1.5,
+        "midi": 50,
+        "articulated": true,
+        "phrase_index": 3
+      },
+      {
+        "start_beat": 33.5,
+        "duration_beat": 0.5,
+        "midi": 50,
+        "articulated": true,
+        "phrase_index": 3
+      },
+      {
+        "start_beat": 34.0,
+        "duration_beat": 1.5,
+        "midi": 50,
+        "articulated": true,
+        "phrase_index": 3
+      },
+      {
+        "start_beat": 35.5,
+        "duration_beat": 0.5,
+        "midi": 43,
+        "articulated": true,
+        "phrase_index": 3
+      },
+      {
+        "start_beat": 36.0,
+        "duration_beat": 1.0,
+        "midi": 45,
+        "articulated": true,
+        "phrase_index": 3
+      },
+      {
+        "start_beat": 37.0,
+        "duration_beat": 1.0,
+        "midi": 45,
+        "articulated": true,
+        "phrase_index": 3
+      },
+      {
+        "start_beat": 38.0,
+        "duration_beat": 2.0,
+        "midi": 50,
+        "articulated": true,
+        "phrase_index": 3
+      }
+    ]
+  },
+  "verses": [
+    {
+      "verse_number": 1,
+      "syllables": [
+        {
+          "start_beat": 0.0,
+          "text": "Joy",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 1.0,
+          "text": "to",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 1.75,
+          "text": "the",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 2.0,
+          "text": "world!",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 3.5,
+          "text": "the",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 4.0,
+          "text": "Lord",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 5.0,
+          "text": "is",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 6.0,
+          "text": "come;",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 7.5,
+          "text": "Let",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 8.0,
+          "text": "earth",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 9.5,
+          "text": "re",
+          "hyphen_next": true
+        },
+        {
+          "start_beat": 10.0,
+          "text": "ceive",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 11.5,
+          "text": "her",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 12.0,
+          "text": "King;",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 15.5,
+          "text": "Let",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 16.0,
+          "text": "ev",
+          "hyphen_next": true
+        },
+        {
+          "start_beat": 17.0,
+          "text": "’ry",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 18.0,
+          "text": "heart",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 19.5,
+          "text": "pre",
+          "hyphen_next": true
+        },
+        {
+          "start_beat": 20.0,
+          "text": "pare",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 21.0,
+          "text": "him",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 22.0,
+          "text": "room,",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 23.5,
+          "text": "And",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 24.0,
+          "text": "heav’n",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 24.5,
+          "text": "and",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 25.0,
+          "text": "na",
+          "hyphen_next": true
+        },
+        {
+          "start_beat": 25.5,
+          "text": "ture",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 26.0,
+          "text": "sing,",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 27.5,
+          "text": "And",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 28.0,
+          "text": "heav’n",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 28.5,
+          "text": "and",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 29.0,
+          "text": "na",
+          "hyphen_next": true
+        },
+        {
+          "start_beat": 29.5,
+          "text": "ture",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 30.0,
+          "text": "sing,",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 31.5,
+          "text": "And",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 32.0,
+          "text": "heav’n,",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 33.5,
+          "text": "and",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 34.0,
+          "text": "heav’n",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 35.5,
+          "text": "and",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 36.0,
+          "text": "na",
+          "hyphen_next": true
+        },
+        {
+          "start_beat": 37.0,
+          "text": "ture",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 38.0,
+          "text": "sing.",
+          "hyphen_next": false
+        }
+      ],
+      "own_words": [
+        {
+          "parts": ["Tenor", "Bass"],
+          "start_beat": 23.5,
+          "end_beat": 33.5,
+          "syllables": [
+            {
+              "start_beat": 25.5,
+              "text": "And",
+              "hyphen_next": false
+            },
+            {
+              "start_beat": 26,
+              "text": "heav’n",
+              "hyphen_next": false
+            },
+            {
+              "start_beat": 26.5,
+              "text": "and",
+              "hyphen_next": false
+            },
+            {
+              "start_beat": 27,
+              "text": "na",
+              "hyphen_next": true
+            },
+            {
+              "start_beat": 27.5,
+              "text": "ture",
+              "hyphen_next": false
+            },
+            {
+              "start_beat": 28,
+              "text": "sing,",
+              "hyphen_next": false
+            },
+            {
+              "start_beat": 29.5,
+              "text": "And",
+              "hyphen_next": false
+            },
+            {
+              "start_beat": 30,
+              "text": "heav’n",
+              "hyphen_next": false
+            },
+            {
+              "start_beat": 30.5,
+              "text": "and",
+              "hyphen_next": false
+            },
+            {
+              "start_beat": 31,
+              "text": "na",
+              "hyphen_next": true
+            },
+            {
+              "start_beat": 31.5,
+              "text": "ture",
+              "hyphen_next": false
+            },
+            {
+              "start_beat": 32,
+              "text": "sing,",
+              "hyphen_next": false
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "verse_number": 2,
+      "syllables": [
+        {
+          "start_beat": 0.0,
+          "text": "Joy",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 1.0,
+          "text": "to",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 1.75,
+          "text": "the",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 2.0,
+          "text": "world!",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 3.5,
+          "text": "the",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 4.0,
+          "text": "Sav",
+          "hyphen_next": true
+        },
+        {
+          "start_beat": 5.0,
+          "text": "ior",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 6.0,
+          "text": "reigns;",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 7.5,
+          "text": "Let",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 8.0,
+          "text": "men",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 9.5,
+          "text": "their",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 10.0,
+          "text": "songs",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 11.5,
+          "text": "em",
+          "hyphen_next": true
+        },
+        {
+          "start_beat": 12.0,
+          "text": "ploy,",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 15.5,
+          "text": "While",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 16.0,
+          "text": "fields",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 17.0,
+          "text": "and",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 18.0,
+          "text": "floods,",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 19.5,
+          "text": "rocks,",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 20.0,
+          "text": "hills,",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 21.0,
+          "text": "and",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 22.0,
+          "text": "plains,",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 23.5,
+          "text": "Re",
+          "hyphen_next": true
+        },
+        {
+          "start_beat": 24.0,
+          "text": "peat",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 24.5,
+          "text": "the",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 25.0,
+          "text": "sound",
+          "hyphen_next": true
+        },
+        {
+          "start_beat": 25.5,
+          "text": "ing",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 26.0,
+          "text": "joy,",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 27.5,
+          "text": "Re",
+          "hyphen_next": true
+        },
+        {
+          "start_beat": 28.0,
+          "text": "peat",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 28.5,
+          "text": "the",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 29.0,
+          "text": "sound",
+          "hyphen_next": true
+        },
+        {
+          "start_beat": 29.5,
+          "text": "ing",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 30.0,
+          "text": "joy,",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 31.5,
+          "text": "Re",
+          "hyphen_next": true
+        },
+        {
+          "start_beat": 32.0,
+          "text": "peat,",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 33.5,
+          "text": "re",
+          "hyphen_next": true
+        },
+        {
+          "start_beat": 34.0,
+          "text": "peat",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 35.5,
+          "text": "the",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 36.0,
+          "text": "sound",
+          "hyphen_next": true
+        },
+        {
+          "start_beat": 37.0,
+          "text": "ing",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 38.0,
+          "text": "joy.",
+          "hyphen_next": false
+        }
+      ],
+      "own_words": [
+        {
+          "parts": ["Tenor", "Bass"],
+          "start_beat": 23.5,
+          "end_beat": 33.5,
+          "syllables": [
+            {
+              "start_beat": 25.5,
+              "text": "Re",
+              "hyphen_next": true
+            },
+            {
+              "start_beat": 26,
+              "text": "peat",
+              "hyphen_next": false
+            },
+            {
+              "start_beat": 26.5,
+              "text": "the",
+              "hyphen_next": false
+            },
+            {
+              "start_beat": 27,
+              "text": "sound",
+              "hyphen_next": true
+            },
+            {
+              "start_beat": 27.5,
+              "text": "ing",
+              "hyphen_next": false
+            },
+            {
+              "start_beat": 28,
+              "text": "joy,",
+              "hyphen_next": false
+            },
+            {
+              "start_beat": 29.5,
+              "text": "Re",
+              "hyphen_next": true
+            },
+            {
+              "start_beat": 30,
+              "text": "peat",
+              "hyphen_next": false
+            },
+            {
+              "start_beat": 30.5,
+              "text": "the",
+              "hyphen_next": false
+            },
+            {
+              "start_beat": 31,
+              "text": "sound",
+              "hyphen_next": true
+            },
+            {
+              "start_beat": 31.5,
+              "text": "ing",
+              "hyphen_next": false
+            },
+            {
+              "start_beat": 32,
+              "text": "joy,",
+              "hyphen_next": false
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "verse_number": 3,
+      "syllables": [
+        {
+          "start_beat": 0.0,
+          "text": "No",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 1.0,
+          "text": "more",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 1.75,
+          "text": "let",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 2.0,
+          "text": "sins",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 3.5,
+          "text": "and",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 4.0,
+          "text": "sor",
+          "hyphen_next": true
+        },
+        {
+          "start_beat": 5.0,
+          "text": "rows",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 6.0,
+          "text": "grow,",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 7.5,
+          "text": "Nor",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 8.0,
+          "text": "thorns",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 9.5,
+          "text": "in",
+          "hyphen_next": true
+        },
+        {
+          "start_beat": 10.0,
+          "text": "fest",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 11.5,
+          "text": "the",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 12.0,
+          "text": "ground;",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 15.5,
+          "text": "He",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 16.0,
+          "text": "comes",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 17.0,
+          "text": "to",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 18.0,
+          "text": "make",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 19.5,
+          "text": "his",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 20.0,
+          "text": "bless",
+          "hyphen_next": true
+        },
+        {
+          "start_beat": 21.0,
+          "text": "ings",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 22.0,
+          "text": "flow",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 23.5,
+          "text": "Far",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 24.0,
+          "text": "as",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 24.5,
+          "text": "the",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 25.0,
+          "text": "curse",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 25.5,
+          "text": "is",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 26.0,
+          "text": "found,",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 27.5,
+          "text": "Far",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 28.0,
+          "text": "as",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 28.5,
+          "text": "the",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 29.0,
+          "text": "curse",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 29.5,
+          "text": "is",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 30.0,
+          "text": "found,",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 31.5,
+          "text": "Far",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 32.0,
+          "text": "as,",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 33.5,
+          "text": "far",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 34.0,
+          "text": "as",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 35.5,
+          "text": "the",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 36.0,
+          "text": "curse",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 37.0,
+          "text": "is",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 38.0,
+          "text": "found.",
+          "hyphen_next": false
+        }
+      ],
+      "own_words": [
+        {
+          "parts": ["Tenor", "Bass"],
+          "start_beat": 23.5,
+          "end_beat": 33.5,
+          "syllables": [
+            {
+              "start_beat": 25.5,
+              "text": "Far",
+              "hyphen_next": false
+            },
+            {
+              "start_beat": 26,
+              "text": "as",
+              "hyphen_next": false
+            },
+            {
+              "start_beat": 26.5,
+              "text": "the",
+              "hyphen_next": false
+            },
+            {
+              "start_beat": 27,
+              "text": "curse",
+              "hyphen_next": false
+            },
+            {
+              "start_beat": 27.5,
+              "text": "is",
+              "hyphen_next": false
+            },
+            {
+              "start_beat": 28,
+              "text": "found,",
+              "hyphen_next": false
+            },
+            {
+              "start_beat": 29.5,
+              "text": "Far",
+              "hyphen_next": false
+            },
+            {
+              "start_beat": 30,
+              "text": "as",
+              "hyphen_next": false
+            },
+            {
+              "start_beat": 30.5,
+              "text": "the",
+              "hyphen_next": false
+            },
+            {
+              "start_beat": 31,
+              "text": "curse",
+              "hyphen_next": false
+            },
+            {
+              "start_beat": 31.5,
+              "text": "is",
+              "hyphen_next": false
+            },
+            {
+              "start_beat": 32,
+              "text": "found,",
+              "hyphen_next": false
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "verse_number": 4,
+      "syllables": [
+        {
+          "start_beat": 0.0,
+          "text": "He",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 1.0,
+          "text": "rules",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 1.75,
+          "text": "the",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 2.0,
+          "text": "world",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 3.5,
+          "text": "with",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 4.0,
+          "text": "truth",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 5.0,
+          "text": "and",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 6.0,
+          "text": "grace,",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 7.5,
+          "text": "And",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 8.0,
+          "text": "makes",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 9.5,
+          "text": "the",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 10.0,
+          "text": "na",
+          "hyphen_next": true
+        },
+        {
+          "start_beat": 11.5,
+          "text": "tions",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 12.0,
+          "text": "prove",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 15.5,
+          "text": "The",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 16.0,
+          "text": "glo",
+          "hyphen_next": true
+        },
+        {
+          "start_beat": 17.0,
+          "text": "ries",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 18.0,
+          "text": "of",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 19.5,
+          "text": "his",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 20.0,
+          "text": "right",
+          "hyphen_next": true
+        },
+        {
+          "start_beat": 21.0,
+          "text": "eous",
+          "hyphen_next": true
+        },
+        {
+          "start_beat": 22.0,
+          "text": "ness,",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 23.5,
+          "text": "And",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 24.0,
+          "text": "won",
+          "hyphen_next": true
+        },
+        {
+          "start_beat": 24.5,
+          "text": "ders",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 25.0,
+          "text": "of",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 25.5,
+          "text": "his",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 26.0,
+          "text": "love,",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 27.5,
+          "text": "And",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 28.0,
+          "text": "won",
+          "hyphen_next": true
+        },
+        {
+          "start_beat": 28.5,
+          "text": "ders",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 29.0,
+          "text": "of",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 29.5,
+          "text": "his",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 30.0,
+          "text": "love,",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 31.5,
+          "text": "And",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 32.0,
+          "text": "won",
+          "hyphen_next": true
+        },
+        {
+          "start_beat": 33.5,
+          "text": "ders,",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 34.0,
+          "text": "won",
+          "hyphen_next": true
+        },
+        {
+          "start_beat": 35.5,
+          "text": "ders",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 36.0,
+          "text": "of",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 37.0,
+          "text": "his",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 38.0,
+          "text": "love.",
+          "hyphen_next": false
+        }
+      ],
+      "own_words": [
+        {
+          "parts": ["Tenor", "Bass"],
+          "start_beat": 23.5,
+          "end_beat": 33.5,
+          "syllables": [
+            {
+              "start_beat": 25.5,
+              "text": "And",
+              "hyphen_next": false
+            },
+            {
+              "start_beat": 26,
+              "text": "won",
+              "hyphen_next": true
+            },
+            {
+              "start_beat": 26.5,
+              "text": "ders",
+              "hyphen_next": false
+            },
+            {
+              "start_beat": 27,
+              "text": "of",
+              "hyphen_next": false
+            },
+            {
+              "start_beat": 27.5,
+              "text": "his",
+              "hyphen_next": false
+            },
+            {
+              "start_beat": 28,
+              "text": "love,",
+              "hyphen_next": false
+            },
+            {
+              "start_beat": 29.5,
+              "text": "And",
+              "hyphen_next": false
+            },
+            {
+              "start_beat": 30,
+              "text": "won",
+              "hyphen_next": true
+            },
+            {
+              "start_beat": 30.5,
+              "text": "ders",
+              "hyphen_next": false
+            },
+            {
+              "start_beat": 31,
+              "text": "of",
+              "hyphen_next": false
+            },
+            {
+              "start_beat": 31.5,
+              "text": "his",
+              "hyphen_next": false
+            },
+            {
+              "start_beat": 32,
+              "text": "love,",
+              "hyphen_next": false
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

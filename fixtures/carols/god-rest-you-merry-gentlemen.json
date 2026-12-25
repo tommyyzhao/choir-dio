@@ -1,0 +1,3151 @@
+{
+  "slug": "god-rest-you-merry-gentlemen",
+  "title": "God rest you merry, gentlemen",
+  "tune_name": "GOD REST YOU MERRY",
+  "composer": "English melody, 18th century",
+  "key_tonic_pc": 2,
+  "mode": "minor",
+  "beats_per_measure": 4,
+  "beat_unit": 4,
+  "pickup_beats": 1.0,
+  "default_bpm": 116,
+  "total_beats": 76.0,
+  "is_strophic": true,
+  "lyrics_enabled": true,
+  "phrases": [
+    {
+      "index": 0,
+      "start_beat": 0.0,
+      "end_beat": 8.0,
+      "section_name": "Verse",
+      "caption": "God rest you merry, gentlemen,"
+    },
+    {
+      "index": 1,
+      "start_beat": 8.0,
+      "end_beat": 16.0,
+      "section_name": "Verse",
+      "caption": "Let nothing you dismay;"
+    },
+    {
+      "index": 2,
+      "start_beat": 16.0,
+      "end_beat": 24.0,
+      "section_name": "Verse",
+      "caption": "Remember Christ our Savior"
+    },
+    {
+      "index": 3,
+      "start_beat": 24.0,
+      "end_beat": 32.0,
+      "section_name": "Verse",
+      "caption": "Was born on Christmas Day,"
+    },
+    {
+      "index": 4,
+      "start_beat": 32.0,
+      "end_beat": 40.0,
+      "section_name": "Verse",
+      "caption": "To save us all from Satan’s pow’r"
+    },
+    {
+      "index": 5,
+      "start_beat": 40.0,
+      "end_beat": 47.0,
+      "section_name": "Verse",
+      "caption": "When we were gone astray."
+    },
+    {
+      "index": 6,
+      "start_beat": 47.0,
+      "end_beat": 63.0,
+      "section_name": "Refrain",
+      "caption": "O tidings of comfort and joy, comfort and joy,"
+    },
+    {
+      "index": 7,
+      "start_beat": 63.0,
+      "end_beat": 76.0,
+      "section_name": "Refrain",
+      "caption": "O tidings of comfort and joy!"
+    }
+  ],
+  "parts": {
+    "Soprano": [
+      {
+        "start_beat": 0.0,
+        "duration_beat": 1.0,
+        "midi": 62,
+        "articulated": true,
+        "phrase_index": 0
+      },
+      {
+        "start_beat": 1.0,
+        "duration_beat": 1.0,
+        "midi": 62,
+        "articulated": true,
+        "phrase_index": 0
+      },
+      {
+        "start_beat": 2.0,
+        "duration_beat": 1.0,
+        "midi": 69,
+        "articulated": true,
+        "phrase_index": 0
+      },
+      {
+        "start_beat": 3.0,
+        "duration_beat": 1.0,
+        "midi": 69,
+        "articulated": true,
+        "phrase_index": 0
+      },
+      {
+        "start_beat": 4.0,
+        "duration_beat": 1.0,
+        "midi": 67,
+        "articulated": true,
+        "phrase_index": 0
+      },
+      {
+        "start_beat": 5.0,
+        "duration_beat": 1.0,
+        "midi": 65,
+        "articulated": true,
+        "phrase_index": 0
+      },
+      {
+        "start_beat": 6.0,
+        "duration_beat": 1.0,
+        "midi": 64,
+        "articulated": true,
+        "phrase_index": 0
+      },
+      {
+        "start_beat": 7.0,
+        "duration_beat": 1.0,
+        "midi": 62,
+        "articulated": true,
+        "phrase_index": 0
+      },
+      {
+        "start_beat": 8.0,
+        "duration_beat": 1.0,
+        "midi": 60,
+        "articulated": true,
+        "phrase_index": 1
+      },
+      {
+        "start_beat": 9.0,
+        "duration_beat": 1.0,
+        "midi": 62,
+        "articulated": true,
+        "phrase_index": 1
+      },
+      {
+        "start_beat": 10.0,
+        "duration_beat": 1.0,
+        "midi": 64,
+        "articulated": true,
+        "phrase_index": 1
+      },
+      {
+        "start_beat": 11.0,
+        "duration_beat": 1.0,
+        "midi": 65,
+        "articulated": true,
+        "phrase_index": 1
+      },
+      {
+        "start_beat": 12.0,
+        "duration_beat": 1.0,
+        "midi": 67,
+        "articulated": true,
+        "phrase_index": 1
+      },
+      {
+        "start_beat": 13.0,
+        "duration_beat": 3.0,
+        "midi": 69,
+        "articulated": true,
+        "phrase_index": 1
+      },
+      {
+        "start_beat": 16.0,
+        "duration_beat": 1.0,
+        "midi": 62,
+        "articulated": true,
+        "phrase_index": 2
+      },
+      {
+        "start_beat": 17.0,
+        "duration_beat": 1.0,
+        "midi": 62,
+        "articulated": true,
+        "phrase_index": 2
+      },
+      {
+        "start_beat": 18.0,
+        "duration_beat": 1.0,
+        "midi": 69,
+        "articulated": true,
+        "phrase_index": 2
+      },
+      {
+        "start_beat": 19.0,
+        "duration_beat": 1.0,
+        "midi": 69,
+        "articulated": true,
+        "phrase_index": 2
+      },
+      {
+        "start_beat": 20.0,
+        "duration_beat": 1.0,
+        "midi": 67,
+        "articulated": true,
+        "phrase_index": 2
+      },
+      {
+        "start_beat": 21.0,
+        "duration_beat": 1.0,
+        "midi": 65,
+        "articulated": true,
+        "phrase_index": 2
+      },
+      {
+        "start_beat": 22.0,
+        "duration_beat": 1.0,
+        "midi": 64,
+        "articulated": true,
+        "phrase_index": 2
+      },
+      {
+        "start_beat": 23.0,
+        "duration_beat": 1.0,
+        "midi": 62,
+        "articulated": true,
+        "phrase_index": 2
+      },
+      {
+        "start_beat": 24.0,
+        "duration_beat": 1.0,
+        "midi": 60,
+        "articulated": true,
+        "phrase_index": 3
+      },
+      {
+        "start_beat": 25.0,
+        "duration_beat": 1.0,
+        "midi": 62,
+        "articulated": true,
+        "phrase_index": 3
+      },
+      {
+        "start_beat": 26.0,
+        "duration_beat": 1.0,
+        "midi": 64,
+        "articulated": true,
+        "phrase_index": 3
+      },
+      {
+        "start_beat": 27.0,
+        "duration_beat": 1.0,
+        "midi": 65,
+        "articulated": true,
+        "phrase_index": 3
+      },
+      {
+        "start_beat": 28.0,
+        "duration_beat": 1.0,
+        "midi": 67,
+        "articulated": true,
+        "phrase_index": 3
+      },
+      {
+        "start_beat": 29.0,
+        "duration_beat": 3.0,
+        "midi": 69,
+        "articulated": true,
+        "phrase_index": 3
+      },
+      {
+        "start_beat": 32.0,
+        "duration_beat": 1.0,
+        "midi": 69,
+        "articulated": true,
+        "phrase_index": 4
+      },
+      {
+        "start_beat": 33.0,
+        "duration_beat": 1.0,
+        "midi": 70,
+        "articulated": true,
+        "phrase_index": 4
+      },
+      {
+        "start_beat": 34.0,
+        "duration_beat": 1.0,
+        "midi": 67,
+        "articulated": true,
+        "phrase_index": 4
+      },
+      {
+        "start_beat": 35.0,
+        "duration_beat": 1.0,
+        "midi": 69,
+        "articulated": true,
+        "phrase_index": 4
+      },
+      {
+        "start_beat": 36.0,
+        "duration_beat": 1.0,
+        "midi": 70,
+        "articulated": true,
+        "phrase_index": 4
+      },
+      {
+        "start_beat": 37.0,
+        "duration_beat": 1.0,
+        "midi": 72,
+        "articulated": true,
+        "phrase_index": 4
+      },
+      {
+        "start_beat": 38.0,
+        "duration_beat": 1.0,
+        "midi": 74,
+        "articulated": true,
+        "phrase_index": 4
+      },
+      {
+        "start_beat": 39.0,
+        "duration_beat": 1.0,
+        "midi": 69,
+        "articulated": true,
+        "phrase_index": 4
+      },
+      {
+        "start_beat": 40.0,
+        "duration_beat": 1.0,
+        "midi": 67,
+        "articulated": true,
+        "phrase_index": 5
+      },
+      {
+        "start_beat": 41.0,
+        "duration_beat": 1.0,
+        "midi": 65,
+        "articulated": true,
+        "phrase_index": 5
+      },
+      {
+        "start_beat": 42.0,
+        "duration_beat": 1.0,
+        "midi": 62,
+        "articulated": true,
+        "phrase_index": 5
+      },
+      {
+        "start_beat": 43.0,
+        "duration_beat": 1.0,
+        "midi": 64,
+        "articulated": true,
+        "phrase_index": 5
+      },
+      {
+        "start_beat": 44.0,
+        "duration_beat": 1.0,
+        "midi": 65,
+        "articulated": true,
+        "phrase_index": 5
+      },
+      {
+        "start_beat": 45.0,
+        "duration_beat": 2.0,
+        "midi": 67,
+        "articulated": true,
+        "phrase_index": 5
+      },
+      {
+        "start_beat": 47.0,
+        "duration_beat": 1.0,
+        "midi": 65,
+        "articulated": true,
+        "phrase_index": 6
+      },
+      {
+        "start_beat": 48.0,
+        "duration_beat": 1.0,
+        "midi": 67,
+        "articulated": true,
+        "phrase_index": 6
+      },
+      {
+        "start_beat": 49.0,
+        "duration_beat": 2.0,
+        "midi": 69,
+        "articulated": true,
+        "phrase_index": 6
+      },
+      {
+        "start_beat": 51.0,
+        "duration_beat": 1.0,
+        "midi": 70,
+        "articulated": true,
+        "phrase_index": 6
+      },
+      {
+        "start_beat": 52.0,
+        "duration_beat": 1.0,
+        "midi": 69,
+        "articulated": true,
+        "phrase_index": 6
+      },
+      {
+        "start_beat": 53.0,
+        "duration_beat": 1.0,
+        "midi": 69,
+        "articulated": true,
+        "phrase_index": 6
+      },
+      {
+        "start_beat": 54.0,
+        "duration_beat": 1.0,
+        "midi": 67,
+        "articulated": true,
+        "phrase_index": 6
+      },
+      {
+        "start_beat": 55.0,
+        "duration_beat": 1.0,
+        "midi": 65,
+        "articulated": true,
+        "phrase_index": 6
+      },
+      {
+        "start_beat": 56.0,
+        "duration_beat": 1.0,
+        "midi": 64,
+        "articulated": true,
+        "phrase_index": 6
+      },
+      {
+        "start_beat": 57.0,
+        "duration_beat": 2.0,
+        "midi": 62,
+        "articulated": true,
+        "phrase_index": 6
+      },
+      {
+        "start_beat": 59.0,
+        "duration_beat": 0.5,
+        "midi": 65,
+        "articulated": true,
+        "phrase_index": 6
+      },
+      {
+        "start_beat": 59.5,
+        "duration_beat": 0.5,
+        "midi": 64,
+        "articulated": true,
+        "phrase_index": 6
+      },
+      {
+        "start_beat": 60.0,
+        "duration_beat": 1.0,
+        "midi": 62,
+        "articulated": true,
+        "phrase_index": 6
+      },
+      {
+        "start_beat": 61.0,
+        "duration_beat": 2.0,
+        "midi": 67,
+        "articulated": true,
+        "phrase_index": 6
+      },
+      {
+        "start_beat": 63.0,
+        "duration_beat": 1.0,
+        "midi": 65,
+        "articulated": true,
+        "phrase_index": 7
+      },
+      {
+        "start_beat": 64.0,
+        "duration_beat": 1.0,
+        "midi": 67,
+        "articulated": true,
+        "phrase_index": 7
+      },
+      {
+        "start_beat": 65.0,
+        "duration_beat": 1.0,
+        "midi": 69,
+        "articulated": true,
+        "phrase_index": 7
+      },
+      {
+        "start_beat": 66.0,
+        "duration_beat": 1.0,
+        "midi": 70,
+        "articulated": true,
+        "phrase_index": 7
+      },
+      {
+        "start_beat": 67.0,
+        "duration_beat": 1.0,
+        "midi": 72,
+        "articulated": true,
+        "phrase_index": 7
+      },
+      {
+        "start_beat": 68.0,
+        "duration_beat": 1.0,
+        "midi": 74,
+        "articulated": true,
+        "phrase_index": 7
+      },
+      {
+        "start_beat": 69.0,
+        "duration_beat": 1.0,
+        "midi": 69,
+        "articulated": true,
+        "phrase_index": 7
+      },
+      {
+        "start_beat": 70.0,
+        "duration_beat": 1.0,
+        "midi": 67,
+        "articulated": true,
+        "phrase_index": 7
+      },
+      {
+        "start_beat": 71.0,
+        "duration_beat": 1.0,
+        "midi": 65,
+        "articulated": true,
+        "phrase_index": 7
+      },
+      {
+        "start_beat": 72.0,
+        "duration_beat": 1.0,
+        "midi": 64,
+        "articulated": true,
+        "phrase_index": 7
+      },
+      {
+        "start_beat": 73.0,
+        "duration_beat": 3.0,
+        "midi": 62,
+        "articulated": true,
+        "phrase_index": 7
+      }
+    ],
+    "Alto": [
+      {
+        "start_beat": 0.0,
+        "duration_beat": 1.0,
+        "midi": 62,
+        "articulated": true,
+        "phrase_index": 0
+      },
+      {
+        "start_beat": 1.0,
+        "duration_beat": 1.0,
+        "midi": 62,
+        "articulated": true,
+        "phrase_index": 0
+      },
+      {
+        "start_beat": 2.0,
+        "duration_beat": 1.0,
+        "midi": 65,
+        "articulated": true,
+        "phrase_index": 0
+      },
+      {
+        "start_beat": 3.0,
+        "duration_beat": 1.0,
+        "midi": 64,
+        "articulated": true,
+        "phrase_index": 0
+      },
+      {
+        "start_beat": 4.0,
+        "duration_beat": 1.0,
+        "midi": 61,
+        "articulated": true,
+        "phrase_index": 0
+      },
+      {
+        "start_beat": 5.0,
+        "duration_beat": 1.0,
+        "midi": 62,
+        "articulated": true,
+        "phrase_index": 0
+      },
+      {
+        "start_beat": 6.0,
+        "duration_beat": 1.0,
+        "midi": 61,
+        "articulated": true,
+        "phrase_index": 0
+      },
+      {
+        "start_beat": 7.0,
+        "duration_beat": 1.0,
+        "midi": 62,
+        "articulated": true,
+        "phrase_index": 0
+      },
+      {
+        "start_beat": 8.0,
+        "duration_beat": 1.0,
+        "midi": 57,
+        "articulated": true,
+        "phrase_index": 1
+      },
+      {
+        "start_beat": 9.0,
+        "duration_beat": 1.0,
+        "midi": 62,
+        "articulated": true,
+        "phrase_index": 1
+      },
+      {
+        "start_beat": 10.0,
+        "duration_beat": 1.0,
+        "midi": 61,
+        "articulated": true,
+        "phrase_index": 1
+      },
+      {
+        "start_beat": 11.0,
+        "duration_beat": 1.0,
+        "midi": 62,
+        "articulated": true,
+        "phrase_index": 1
+      },
+      {
+        "start_beat": 12.0,
+        "duration_beat": 1.0,
+        "midi": 62,
+        "articulated": true,
+        "phrase_index": 1
+      },
+      {
+        "start_beat": 13.0,
+        "duration_beat": 3.0,
+        "midi": 61,
+        "articulated": true,
+        "phrase_index": 1
+      },
+      {
+        "start_beat": 16.0,
+        "duration_beat": 1.0,
+        "midi": 62,
+        "articulated": true,
+        "phrase_index": 2
+      },
+      {
+        "start_beat": 17.0,
+        "duration_beat": 1.0,
+        "midi": 62,
+        "articulated": true,
+        "phrase_index": 2
+      },
+      {
+        "start_beat": 18.0,
+        "duration_beat": 1.0,
+        "midi": 65,
+        "articulated": true,
+        "phrase_index": 2
+      },
+      {
+        "start_beat": 19.0,
+        "duration_beat": 1.0,
+        "midi": 64,
+        "articulated": true,
+        "phrase_index": 2
+      },
+      {
+        "start_beat": 20.0,
+        "duration_beat": 1.0,
+        "midi": 61,
+        "articulated": true,
+        "phrase_index": 2
+      },
+      {
+        "start_beat": 21.0,
+        "duration_beat": 1.0,
+        "midi": 62,
+        "articulated": true,
+        "phrase_index": 2
+      },
+      {
+        "start_beat": 22.0,
+        "duration_beat": 1.0,
+        "midi": 61,
+        "articulated": true,
+        "phrase_index": 2
+      },
+      {
+        "start_beat": 23.0,
+        "duration_beat": 1.0,
+        "midi": 62,
+        "articulated": true,
+        "phrase_index": 2
+      },
+      {
+        "start_beat": 24.0,
+        "duration_beat": 1.0,
+        "midi": 57,
+        "articulated": true,
+        "phrase_index": 3
+      },
+      {
+        "start_beat": 25.0,
+        "duration_beat": 1.0,
+        "midi": 58,
+        "articulated": true,
+        "phrase_index": 3
+      },
+      {
+        "start_beat": 26.0,
+        "duration_beat": 1.0,
+        "midi": 58,
+        "articulated": true,
+        "phrase_index": 3
+      },
+      {
+        "start_beat": 27.0,
+        "duration_beat": 1.0,
+        "midi": 57,
+        "articulated": true,
+        "phrase_index": 3
+      },
+      {
+        "start_beat": 28.0,
+        "duration_beat": 1.0,
+        "midi": 60,
+        "articulated": true,
+        "phrase_index": 3
+      },
+      {
+        "start_beat": 29.0,
+        "duration_beat": 3.0,
+        "midi": 60,
+        "articulated": true,
+        "phrase_index": 3
+      },
+      {
+        "start_beat": 32.0,
+        "duration_beat": 1.0,
+        "midi": 65,
+        "articulated": true,
+        "phrase_index": 4
+      },
+      {
+        "start_beat": 33.0,
+        "duration_beat": 1.0,
+        "midi": 67,
+        "articulated": true,
+        "phrase_index": 4
+      },
+      {
+        "start_beat": 34.0,
+        "duration_beat": 1.0,
+        "midi": 64,
+        "articulated": true,
+        "phrase_index": 4
+      },
+      {
+        "start_beat": 35.0,
+        "duration_beat": 1.0,
+        "midi": 65,
+        "articulated": true,
+        "phrase_index": 4
+      },
+      {
+        "start_beat": 36.0,
+        "duration_beat": 1.0,
+        "midi": 65,
+        "articulated": true,
+        "phrase_index": 4
+      },
+      {
+        "start_beat": 37.0,
+        "duration_beat": 1.0,
+        "midi": 65,
+        "articulated": true,
+        "phrase_index": 4
+      },
+      {
+        "start_beat": 38.0,
+        "duration_beat": 1.0,
+        "midi": 65,
+        "articulated": true,
+        "phrase_index": 4
+      },
+      {
+        "start_beat": 39.0,
+        "duration_beat": 1.0,
+        "midi": 64,
+        "articulated": true,
+        "phrase_index": 4
+      },
+      {
+        "start_beat": 40.0,
+        "duration_beat": 1.0,
+        "midi": 64,
+        "articulated": true,
+        "phrase_index": 5
+      },
+      {
+        "start_beat": 41.0,
+        "duration_beat": 1.0,
+        "midi": 62,
+        "articulated": true,
+        "phrase_index": 5
+      },
+      {
+        "start_beat": 42.0,
+        "duration_beat": 1.0,
+        "midi": 60,
+        "articulated": true,
+        "phrase_index": 5
+      },
+      {
+        "start_beat": 43.0,
+        "duration_beat": 1.0,
+        "midi": 59,
+        "articulated": true,
+        "phrase_index": 5
+      },
+      {
+        "start_beat": 44.0,
+        "duration_beat": 1.0,
+        "midi": 62,
+        "articulated": true,
+        "phrase_index": 5
+      },
+      {
+        "start_beat": 45.0,
+        "duration_beat": 2.0,
+        "midi": 60,
+        "articulated": true,
+        "phrase_index": 5
+      },
+      {
+        "start_beat": 47.0,
+        "duration_beat": 2.0,
+        "midi": 60,
+        "articulated": true,
+        "phrase_index": 6
+      },
+      {
+        "start_beat": 49.0,
+        "duration_beat": 2.0,
+        "midi": 60,
+        "articulated": true,
+        "phrase_index": 6
+      },
+      {
+        "start_beat": 51.0,
+        "duration_beat": 1.0,
+        "midi": 65,
+        "articulated": true,
+        "phrase_index": 6
+      },
+      {
+        "start_beat": 52.0,
+        "duration_beat": 1.0,
+        "midi": 65,
+        "articulated": true,
+        "phrase_index": 6
+      },
+      {
+        "start_beat": 53.0,
+        "duration_beat": 2.0,
+        "midi": 64,
+        "articulated": true,
+        "phrase_index": 6
+      },
+      {
+        "start_beat": 55.0,
+        "duration_beat": 1.0,
+        "midi": 62,
+        "articulated": true,
+        "phrase_index": 6
+      },
+      {
+        "start_beat": 56.0,
+        "duration_beat": 1.0,
+        "midi": 60,
+        "articulated": true,
+        "phrase_index": 6
+      },
+      {
+        "start_beat": 57.0,
+        "duration_beat": 2.0,
+        "midi": 57,
+        "articulated": true,
+        "phrase_index": 6
+      },
+      {
+        "start_beat": 59.0,
+        "duration_beat": 0.5,
+        "midi": 59,
+        "articulated": true,
+        "phrase_index": 6
+      },
+      {
+        "start_beat": 59.5,
+        "duration_beat": 0.5,
+        "midi": 59,
+        "articulated": true,
+        "phrase_index": 6
+      },
+      {
+        "start_beat": 60.0,
+        "duration_beat": 1.0,
+        "midi": 59,
+        "articulated": true,
+        "phrase_index": 6
+      },
+      {
+        "start_beat": 61.0,
+        "duration_beat": 2.0,
+        "midi": 60,
+        "articulated": true,
+        "phrase_index": 6
+      },
+      {
+        "start_beat": 63.0,
+        "duration_beat": 1.0,
+        "midi": 62,
+        "articulated": true,
+        "phrase_index": 7
+      },
+      {
+        "start_beat": 64.0,
+        "duration_beat": 1.0,
+        "midi": 64,
+        "articulated": true,
+        "phrase_index": 7
+      },
+      {
+        "start_beat": 65.0,
+        "duration_beat": 2.0,
+        "midi": 65,
+        "articulated": true,
+        "phrase_index": 7
+      },
+      {
+        "start_beat": 67.0,
+        "duration_beat": 1.0,
+        "midi": 65,
+        "articulated": true,
+        "phrase_index": 7
+      },
+      {
+        "start_beat": 68.0,
+        "duration_beat": 1.0,
+        "midi": 65,
+        "articulated": true,
+        "phrase_index": 7
+      },
+      {
+        "start_beat": 69.0,
+        "duration_beat": 2.0,
+        "midi": 62,
+        "articulated": true,
+        "phrase_index": 7
+      },
+      {
+        "start_beat": 71.0,
+        "duration_beat": 1.0,
+        "midi": 60,
+        "articulated": true,
+        "phrase_index": 7
+      },
+      {
+        "start_beat": 72.0,
+        "duration_beat": 1.0,
+        "midi": 60,
+        "articulated": true,
+        "phrase_index": 7
+      },
+      {
+        "start_beat": 73.0,
+        "duration_beat": 3.0,
+        "midi": 57,
+        "articulated": true,
+        "phrase_index": 7
+      }
+    ],
+    "Tenor": [
+      {
+        "start_beat": 0.0,
+        "duration_beat": 1.0,
+        "midi": 50,
+        "articulated": true,
+        "phrase_index": 0
+      },
+      {
+        "start_beat": 1.0,
+        "duration_beat": 1.0,
+        "midi": 53,
+        "articulated": true,
+        "phrase_index": 0
+      },
+      {
+        "start_beat": 2.0,
+        "duration_beat": 1.0,
+        "midi": 50,
+        "articulated": true,
+        "phrase_index": 0
+      },
+      {
+        "start_beat": 3.0,
+        "duration_beat": 1.0,
+        "midi": 52,
+        "articulated": true,
+        "phrase_index": 0
+      },
+      {
+        "start_beat": 4.0,
+        "duration_beat": 1.0,
+        "midi": 57,
+        "articulated": true,
+        "phrase_index": 0
+      },
+      {
+        "start_beat": 5.0,
+        "duration_beat": 1.0,
+        "midi": 57,
+        "articulated": true,
+        "phrase_index": 0
+      },
+      {
+        "start_beat": 6.0,
+        "duration_beat": 1.0,
+        "midi": 57,
+        "articulated": true,
+        "phrase_index": 0
+      },
+      {
+        "start_beat": 7.0,
+        "duration_beat": 1.0,
+        "midi": 53,
+        "articulated": true,
+        "phrase_index": 0
+      },
+      {
+        "start_beat": 8.0,
+        "duration_beat": 1.0,
+        "midi": 53,
+        "articulated": true,
+        "phrase_index": 1
+      },
+      {
+        "start_beat": 9.0,
+        "duration_beat": 1.0,
+        "midi": 53,
+        "articulated": true,
+        "phrase_index": 1
+      },
+      {
+        "start_beat": 10.0,
+        "duration_beat": 1.0,
+        "midi": 57,
+        "articulated": true,
+        "phrase_index": 1
+      },
+      {
+        "start_beat": 11.0,
+        "duration_beat": 1.0,
+        "midi": 57,
+        "articulated": true,
+        "phrase_index": 1
+      },
+      {
+        "start_beat": 12.0,
+        "duration_beat": 1.0,
+        "midi": 50,
+        "articulated": true,
+        "phrase_index": 1
+      },
+      {
+        "start_beat": 13.0,
+        "duration_beat": 3.0,
+        "midi": 52,
+        "articulated": true,
+        "phrase_index": 1
+      },
+      {
+        "start_beat": 16.0,
+        "duration_beat": 1.0,
+        "midi": 50,
+        "articulated": true,
+        "phrase_index": 2
+      },
+      {
+        "start_beat": 17.0,
+        "duration_beat": 1.0,
+        "midi": 53,
+        "articulated": true,
+        "phrase_index": 2
+      },
+      {
+        "start_beat": 18.0,
+        "duration_beat": 1.0,
+        "midi": 50,
+        "articulated": true,
+        "phrase_index": 2
+      },
+      {
+        "start_beat": 19.0,
+        "duration_beat": 1.0,
+        "midi": 52,
+        "articulated": true,
+        "phrase_index": 2
+      },
+      {
+        "start_beat": 20.0,
+        "duration_beat": 1.0,
+        "midi": 57,
+        "articulated": true,
+        "phrase_index": 2
+      },
+      {
+        "start_beat": 21.0,
+        "duration_beat": 1.0,
+        "midi": 57,
+        "articulated": true,
+        "phrase_index": 2
+      },
+      {
+        "start_beat": 22.0,
+        "duration_beat": 1.0,
+        "midi": 57,
+        "articulated": true,
+        "phrase_index": 2
+      },
+      {
+        "start_beat": 23.0,
+        "duration_beat": 1.0,
+        "midi": 53,
+        "articulated": true,
+        "phrase_index": 2
+      },
+      {
+        "start_beat": 24.0,
+        "duration_beat": 1.0,
+        "midi": 53,
+        "articulated": true,
+        "phrase_index": 3
+      },
+      {
+        "start_beat": 25.0,
+        "duration_beat": 1.0,
+        "midi": 53,
+        "articulated": true,
+        "phrase_index": 3
+      },
+      {
+        "start_beat": 26.0,
+        "duration_beat": 1.0,
+        "midi": 55,
+        "articulated": true,
+        "phrase_index": 3
+      },
+      {
+        "start_beat": 27.0,
+        "duration_beat": 1.0,
+        "midi": 57,
+        "articulated": true,
+        "phrase_index": 3
+      },
+      {
+        "start_beat": 28.0,
+        "duration_beat": 1.0,
+        "midi": 52,
+        "articulated": true,
+        "phrase_index": 3
+      },
+      {
+        "start_beat": 29.0,
+        "duration_beat": 3.0,
+        "midi": 53,
+        "articulated": true,
+        "phrase_index": 3
+      },
+      {
+        "start_beat": 32.0,
+        "duration_beat": 1.0,
+        "midi": 60,
+        "articulated": true,
+        "phrase_index": 4
+      },
+      {
+        "start_beat": 33.0,
+        "duration_beat": 1.0,
+        "midi": 60,
+        "articulated": true,
+        "phrase_index": 4
+      },
+      {
+        "start_beat": 34.0,
+        "duration_beat": 1.0,
+        "midi": 60,
+        "articulated": true,
+        "phrase_index": 4
+      },
+      {
+        "start_beat": 35.0,
+        "duration_beat": 1.0,
+        "midi": 60,
+        "articulated": true,
+        "phrase_index": 4
+      },
+      {
+        "start_beat": 36.0,
+        "duration_beat": 1.0,
+        "midi": 62,
+        "articulated": true,
+        "phrase_index": 4
+      },
+      {
+        "start_beat": 37.0,
+        "duration_beat": 1.0,
+        "midi": 60,
+        "articulated": true,
+        "phrase_index": 4
+      },
+      {
+        "start_beat": 38.0,
+        "duration_beat": 1.0,
+        "midi": 58,
+        "articulated": true,
+        "phrase_index": 4
+      },
+      {
+        "start_beat": 39.0,
+        "duration_beat": 1.0,
+        "midi": 57,
+        "articulated": true,
+        "phrase_index": 4
+      },
+      {
+        "start_beat": 40.0,
+        "duration_beat": 1.0,
+        "midi": 58,
+        "articulated": true,
+        "phrase_index": 5
+      },
+      {
+        "start_beat": 41.0,
+        "duration_beat": 1.0,
+        "midi": 57,
+        "articulated": true,
+        "phrase_index": 5
+      },
+      {
+        "start_beat": 42.0,
+        "duration_beat": 1.0,
+        "midi": 53,
+        "articulated": true,
+        "phrase_index": 5
+      },
+      {
+        "start_beat": 43.0,
+        "duration_beat": 1.0,
+        "midi": 55,
+        "articulated": true,
+        "phrase_index": 5
+      },
+      {
+        "start_beat": 44.0,
+        "duration_beat": 1.0,
+        "midi": 53,
+        "articulated": true,
+        "phrase_index": 5
+      },
+      {
+        "start_beat": 45.0,
+        "duration_beat": 2.0,
+        "midi": 52,
+        "articulated": true,
+        "phrase_index": 5
+      },
+      {
+        "start_beat": 47.0,
+        "duration_beat": 1.0,
+        "midi": 53,
+        "articulated": true,
+        "phrase_index": 6
+      },
+      {
+        "start_beat": 48.0,
+        "duration_beat": 1.0,
+        "midi": 52,
+        "articulated": true,
+        "phrase_index": 6
+      },
+      {
+        "start_beat": 49.0,
+        "duration_beat": 1.0,
+        "midi": 53,
+        "articulated": true,
+        "phrase_index": 6
+      },
+      {
+        "start_beat": 50.0,
+        "duration_beat": 1.0,
+        "midi": 60,
+        "articulated": true,
+        "phrase_index": 6
+      },
+      {
+        "start_beat": 51.0,
+        "duration_beat": 1.0,
+        "midi": 62,
+        "articulated": true,
+        "phrase_index": 6
+      },
+      {
+        "start_beat": 52.0,
+        "duration_beat": 1.0,
+        "midi": 62,
+        "articulated": true,
+        "phrase_index": 6
+      },
+      {
+        "start_beat": 53.0,
+        "duration_beat": 1.0,
+        "midi": 60,
+        "articulated": true,
+        "phrase_index": 6
+      },
+      {
+        "start_beat": 54.0,
+        "duration_beat": 1.0,
+        "midi": 58,
+        "articulated": true,
+        "phrase_index": 6
+      },
+      {
+        "start_beat": 55.0,
+        "duration_beat": 1.0,
+        "midi": 57,
+        "articulated": true,
+        "phrase_index": 6
+      },
+      {
+        "start_beat": 56.0,
+        "duration_beat": 1.0,
+        "midi": 55,
+        "articulated": true,
+        "phrase_index": 6
+      },
+      {
+        "start_beat": 57.0,
+        "duration_beat": 2.0,
+        "midi": 53,
+        "articulated": true,
+        "phrase_index": 6
+      },
+      {
+        "start_beat": 59.0,
+        "duration_beat": 0.5,
+        "midi": 55,
+        "articulated": true,
+        "phrase_index": 6
+      },
+      {
+        "start_beat": 59.5,
+        "duration_beat": 0.5,
+        "midi": 55,
+        "articulated": true,
+        "phrase_index": 6
+      },
+      {
+        "start_beat": 60.0,
+        "duration_beat": 1.0,
+        "midi": 55,
+        "articulated": true,
+        "phrase_index": 6
+      },
+      {
+        "start_beat": 61.0,
+        "duration_beat": 2.0,
+        "midi": 55,
+        "articulated": true,
+        "phrase_index": 6
+      },
+      {
+        "start_beat": 63.0,
+        "duration_beat": 1.0,
+        "midi": 57,
+        "articulated": true,
+        "phrase_index": 7
+      },
+      {
+        "start_beat": 64.0,
+        "duration_beat": 1.0,
+        "midi": 60,
+        "articulated": true,
+        "phrase_index": 7
+      },
+      {
+        "start_beat": 65.0,
+        "duration_beat": 2.0,
+        "midi": 60,
+        "articulated": true,
+        "phrase_index": 7
+      },
+      {
+        "start_beat": 67.0,
+        "duration_beat": 1.0,
+        "midi": 60,
+        "articulated": true,
+        "phrase_index": 7
+      },
+      {
+        "start_beat": 68.0,
+        "duration_beat": 1.0,
+        "midi": 58,
+        "articulated": true,
+        "phrase_index": 7
+      },
+      {
+        "start_beat": 69.0,
+        "duration_beat": 1.0,
+        "midi": 60,
+        "articulated": true,
+        "phrase_index": 7
+      },
+      {
+        "start_beat": 70.0,
+        "duration_beat": 1.0,
+        "midi": 58,
+        "articulated": true,
+        "phrase_index": 7
+      },
+      {
+        "start_beat": 71.0,
+        "duration_beat": 1.0,
+        "midi": 57,
+        "articulated": true,
+        "phrase_index": 7
+      },
+      {
+        "start_beat": 72.0,
+        "duration_beat": 1.0,
+        "midi": 55,
+        "articulated": true,
+        "phrase_index": 7
+      },
+      {
+        "start_beat": 73.0,
+        "duration_beat": 3.0,
+        "midi": 53,
+        "articulated": true,
+        "phrase_index": 7
+      }
+    ],
+    "Bass": [
+      {
+        "start_beat": 0.0,
+        "duration_beat": 1.0,
+        "midi": 50,
+        "articulated": true,
+        "phrase_index": 0
+      },
+      {
+        "start_beat": 1.0,
+        "duration_beat": 1.0,
+        "midi": 50,
+        "articulated": true,
+        "phrase_index": 0
+      },
+      {
+        "start_beat": 2.0,
+        "duration_beat": 1.0,
+        "midi": 50,
+        "articulated": true,
+        "phrase_index": 0
+      },
+      {
+        "start_beat": 3.0,
+        "duration_beat": 1.0,
+        "midi": 49,
+        "articulated": true,
+        "phrase_index": 0
+      },
+      {
+        "start_beat": 4.0,
+        "duration_beat": 1.0,
+        "midi": 45,
+        "articulated": true,
+        "phrase_index": 0
+      },
+      {
+        "start_beat": 5.0,
+        "duration_beat": 1.0,
+        "midi": 50,
+        "articulated": true,
+        "phrase_index": 0
+      },
+      {
+        "start_beat": 6.0,
+        "duration_beat": 1.0,
+        "midi": 45,
+        "articulated": true,
+        "phrase_index": 0
+      },
+      {
+        "start_beat": 7.0,
+        "duration_beat": 1.0,
+        "midi": 46,
+        "articulated": true,
+        "phrase_index": 0
+      },
+      {
+        "start_beat": 8.0,
+        "duration_beat": 1.0,
+        "midi": 41,
+        "articulated": true,
+        "phrase_index": 1
+      },
+      {
+        "start_beat": 9.0,
+        "duration_beat": 1.0,
+        "midi": 46,
+        "articulated": true,
+        "phrase_index": 1
+      },
+      {
+        "start_beat": 10.0,
+        "duration_beat": 1.0,
+        "midi": 45,
+        "articulated": true,
+        "phrase_index": 1
+      },
+      {
+        "start_beat": 11.0,
+        "duration_beat": 1.0,
+        "midi": 50,
+        "articulated": true,
+        "phrase_index": 1
+      },
+      {
+        "start_beat": 12.0,
+        "duration_beat": 1.0,
+        "midi": 46,
+        "articulated": true,
+        "phrase_index": 1
+      },
+      {
+        "start_beat": 13.0,
+        "duration_beat": 3.0,
+        "midi": 45,
+        "articulated": true,
+        "phrase_index": 1
+      },
+      {
+        "start_beat": 16.0,
+        "duration_beat": 1.0,
+        "midi": 50,
+        "articulated": true,
+        "phrase_index": 2
+      },
+      {
+        "start_beat": 17.0,
+        "duration_beat": 1.0,
+        "midi": 50,
+        "articulated": true,
+        "phrase_index": 2
+      },
+      {
+        "start_beat": 18.0,
+        "duration_beat": 1.0,
+        "midi": 50,
+        "articulated": true,
+        "phrase_index": 2
+      },
+      {
+        "start_beat": 19.0,
+        "duration_beat": 1.0,
+        "midi": 49,
+        "articulated": true,
+        "phrase_index": 2
+      },
+      {
+        "start_beat": 20.0,
+        "duration_beat": 1.0,
+        "midi": 45,
+        "articulated": true,
+        "phrase_index": 2
+      },
+      {
+        "start_beat": 21.0,
+        "duration_beat": 1.0,
+        "midi": 50,
+        "articulated": true,
+        "phrase_index": 2
+      },
+      {
+        "start_beat": 22.0,
+        "duration_beat": 1.0,
+        "midi": 45,
+        "articulated": true,
+        "phrase_index": 2
+      },
+      {
+        "start_beat": 23.0,
+        "duration_beat": 1.0,
+        "midi": 46,
+        "articulated": true,
+        "phrase_index": 2
+      },
+      {
+        "start_beat": 24.0,
+        "duration_beat": 1.0,
+        "midi": 41,
+        "articulated": true,
+        "phrase_index": 3
+      },
+      {
+        "start_beat": 25.0,
+        "duration_beat": 1.0,
+        "midi": 46,
+        "articulated": true,
+        "phrase_index": 3
+      },
+      {
+        "start_beat": 26.0,
+        "duration_beat": 1.0,
+        "midi": 43,
+        "articulated": true,
+        "phrase_index": 3
+      },
+      {
+        "start_beat": 27.0,
+        "duration_beat": 1.0,
+        "midi": 50,
+        "articulated": true,
+        "phrase_index": 3
+      },
+      {
+        "start_beat": 28.0,
+        "duration_beat": 1.0,
+        "midi": 48,
+        "articulated": true,
+        "phrase_index": 3
+      },
+      {
+        "start_beat": 29.0,
+        "duration_beat": 3.0,
+        "midi": 53,
+        "articulated": true,
+        "phrase_index": 3
+      },
+      {
+        "start_beat": 32.0,
+        "duration_beat": 1.0,
+        "midi": 53,
+        "articulated": true,
+        "phrase_index": 4
+      },
+      {
+        "start_beat": 33.0,
+        "duration_beat": 1.0,
+        "midi": 52,
+        "articulated": true,
+        "phrase_index": 4
+      },
+      {
+        "start_beat": 34.0,
+        "duration_beat": 1.0,
+        "midi": 48,
+        "articulated": true,
+        "phrase_index": 4
+      },
+      {
+        "start_beat": 35.0,
+        "duration_beat": 1.0,
+        "midi": 53,
+        "articulated": true,
+        "phrase_index": 4
+      },
+      {
+        "start_beat": 36.0,
+        "duration_beat": 1.0,
+        "midi": 50,
+        "articulated": true,
+        "phrase_index": 4
+      },
+      {
+        "start_beat": 37.0,
+        "duration_beat": 1.0,
+        "midi": 45,
+        "articulated": true,
+        "phrase_index": 4
+      },
+      {
+        "start_beat": 38.0,
+        "duration_beat": 1.0,
+        "midi": 46,
+        "articulated": true,
+        "phrase_index": 4
+      },
+      {
+        "start_beat": 39.0,
+        "duration_beat": 1.0,
+        "midi": 48,
+        "articulated": true,
+        "phrase_index": 4
+      },
+      {
+        "start_beat": 40.0,
+        "duration_beat": 1.0,
+        "midi": 48,
+        "articulated": true,
+        "phrase_index": 5
+      },
+      {
+        "start_beat": 41.0,
+        "duration_beat": 1.0,
+        "midi": 50,
+        "articulated": true,
+        "phrase_index": 5
+      },
+      {
+        "start_beat": 42.0,
+        "duration_beat": 1.0,
+        "midi": 50,
+        "articulated": true,
+        "phrase_index": 5
+      },
+      {
+        "start_beat": 43.0,
+        "duration_beat": 1.0,
+        "midi": 43,
+        "articulated": true,
+        "phrase_index": 5
+      },
+      {
+        "start_beat": 44.0,
+        "duration_beat": 1.0,
+        "midi": 43,
+        "articulated": true,
+        "phrase_index": 5
+      },
+      {
+        "start_beat": 45.0,
+        "duration_beat": 1.0,
+        "midi": 48,
+        "articulated": true,
+        "phrase_index": 5
+      },
+      {
+        "start_beat": 46.0,
+        "duration_beat": 1.0,
+        "midi": 46,
+        "articulated": true,
+        "phrase_index": 5
+      },
+      {
+        "start_beat": 47.0,
+        "duration_beat": 1.0,
+        "midi": 45,
+        "articulated": true,
+        "phrase_index": 6
+      },
+      {
+        "start_beat": 48.0,
+        "duration_beat": 1.0,
+        "midi": 48,
+        "articulated": true,
+        "phrase_index": 6
+      },
+      {
+        "start_beat": 49.0,
+        "duration_beat": 2.0,
+        "midi": 53,
+        "articulated": true,
+        "phrase_index": 6
+      },
+      {
+        "start_beat": 51.0,
+        "duration_beat": 1.0,
+        "midi": 46,
+        "articulated": true,
+        "phrase_index": 6
+      },
+      {
+        "start_beat": 52.0,
+        "duration_beat": 1.0,
+        "midi": 46,
+        "articulated": true,
+        "phrase_index": 6
+      },
+      {
+        "start_beat": 53.0,
+        "duration_beat": 2.0,
+        "midi": 48,
+        "articulated": true,
+        "phrase_index": 6
+      },
+      {
+        "start_beat": 55.0,
+        "duration_beat": 1.0,
+        "midi": 50,
+        "articulated": true,
+        "phrase_index": 6
+      },
+      {
+        "start_beat": 56.0,
+        "duration_beat": 1.0,
+        "midi": 52,
+        "articulated": true,
+        "phrase_index": 6
+      },
+      {
+        "start_beat": 57.0,
+        "duration_beat": 2.0,
+        "midi": 53,
+        "articulated": true,
+        "phrase_index": 6
+      },
+      {
+        "start_beat": 59.0,
+        "duration_beat": 0.5,
+        "midi": 53,
+        "articulated": true,
+        "phrase_index": 6
+      },
+      {
+        "start_beat": 59.5,
+        "duration_beat": 0.5,
+        "midi": 53,
+        "articulated": true,
+        "phrase_index": 6
+      },
+      {
+        "start_beat": 60.0,
+        "duration_beat": 1.0,
+        "midi": 53,
+        "articulated": true,
+        "phrase_index": 6
+      },
+      {
+        "start_beat": 61.0,
+        "duration_beat": 2.0,
+        "midi": 52,
+        "articulated": true,
+        "phrase_index": 6
+      },
+      {
+        "start_beat": 63.0,
+        "duration_beat": 1.0,
+        "midi": 50,
+        "articulated": true,
+        "phrase_index": 7
+      },
+      {
+        "start_beat": 64.0,
+        "duration_beat": 1.0,
+        "midi": 48,
+        "articulated": true,
+        "phrase_index": 7
+      },
+      {
+        "start_beat": 65.0,
+        "duration_beat": 1.0,
+        "midi": 41,
+        "articulated": true,
+        "phrase_index": 7
+      },
+      {
+        "start_beat": 66.0,
+        "duration_beat": 1.0,
+        "midi": 43,
+        "articulated": true,
+        "phrase_index": 7
+      },
+      {
+        "start_beat": 67.0,
+        "duration_beat": 1.0,
+        "midi": 45,
+        "articulated": true,
+        "phrase_index": 7
+      },
+      {
+        "start_beat": 68.0,
+        "duration_beat": 1.0,
+        "midi": 46,
+        "articulated": true,
+        "phrase_index": 7
+      },
+      {
+        "start_beat": 69.0,
+        "duration_beat": 2.0,
+        "midi": 43,
+        "articulated": true,
+        "phrase_index": 7
+      },
+      {
+        "start_beat": 71.0,
+        "duration_beat": 1.0,
+        "midi": 48,
+        "articulated": true,
+        "phrase_index": 7
+      },
+      {
+        "start_beat": 72.0,
+        "duration_beat": 1.0,
+        "midi": 48,
+        "articulated": true,
+        "phrase_index": 7
+      },
+      {
+        "start_beat": 73.0,
+        "duration_beat": 3.0,
+        "midi": 50,
+        "articulated": true,
+        "phrase_index": 7
+      }
+    ]
+  },
+  "verses": [
+    {
+      "verse_number": 1,
+      "syllables": [
+        {
+          "start_beat": 0.0,
+          "text": "God",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 1.0,
+          "text": "rest",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 2.0,
+          "text": "you",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 3.0,
+          "text": "mer",
+          "hyphen_next": true
+        },
+        {
+          "start_beat": 4.0,
+          "text": "ry,",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 5.0,
+          "text": "gent",
+          "hyphen_next": true
+        },
+        {
+          "start_beat": 6.0,
+          "text": "le",
+          "hyphen_next": true
+        },
+        {
+          "start_beat": 7.0,
+          "text": "men,",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 8.0,
+          "text": "Let",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 9.0,
+          "text": "noth",
+          "hyphen_next": true
+        },
+        {
+          "start_beat": 10.0,
+          "text": "ing",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 11.0,
+          "text": "you",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 12.0,
+          "text": "dis",
+          "hyphen_next": true
+        },
+        {
+          "start_beat": 13.0,
+          "text": "may;",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 16.0,
+          "text": "Re",
+          "hyphen_next": true
+        },
+        {
+          "start_beat": 17.0,
+          "text": "mem",
+          "hyphen_next": true
+        },
+        {
+          "start_beat": 18.0,
+          "text": "ber",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 19.0,
+          "text": "Christ",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 20.0,
+          "text": "our",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 21.0,
+          "text": "Sav",
+          "hyphen_next": true
+        },
+        {
+          "start_beat": 23.0,
+          "text": "ior",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 24.0,
+          "text": "Was",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 25.0,
+          "text": "born",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 26.0,
+          "text": "on",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 27.0,
+          "text": "Christ",
+          "hyphen_next": true
+        },
+        {
+          "start_beat": 28.0,
+          "text": "mas",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 29.0,
+          "text": "Day,",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 32.0,
+          "text": "To",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 33.0,
+          "text": "save",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 34.0,
+          "text": "us",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 35.0,
+          "text": "all",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 36.0,
+          "text": "from",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 37.0,
+          "text": "Sa",
+          "hyphen_next": true
+        },
+        {
+          "start_beat": 38.0,
+          "text": "tan’s",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 39.0,
+          "text": "pow’r",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 40.0,
+          "text": "When",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 41.0,
+          "text": "we",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 42.0,
+          "text": "were",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 43.0,
+          "text": "gone",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 44.0,
+          "text": "a",
+          "hyphen_next": true
+        },
+        {
+          "start_beat": 45.0,
+          "text": "stray.",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 47.0,
+          "text": "O",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 49.0,
+          "text": "ti",
+          "hyphen_next": true
+        },
+        {
+          "start_beat": 51.0,
+          "text": "dings",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 52.0,
+          "text": "of",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 53.0,
+          "text": "com",
+          "hyphen_next": true
+        },
+        {
+          "start_beat": 55.0,
+          "text": "fort",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 56.0,
+          "text": "and",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 57.0,
+          "text": "joy,",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 59.0,
+          "text": "com",
+          "hyphen_next": true
+        },
+        {
+          "start_beat": 59.5,
+          "text": "fort",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 60.0,
+          "text": "and",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 61.0,
+          "text": "joy,",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 63.0,
+          "text": "O",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 65.0,
+          "text": "ti",
+          "hyphen_next": true
+        },
+        {
+          "start_beat": 67.0,
+          "text": "dings",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 68.0,
+          "text": "of",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 69.0,
+          "text": "com",
+          "hyphen_next": true
+        },
+        {
+          "start_beat": 71.0,
+          "text": "fort",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 72.0,
+          "text": "and",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 73.0,
+          "text": "joy!",
+          "hyphen_next": false
+        }
+      ]
+    },
+    {
+      "verse_number": 2,
+      "syllables": [
+        {
+          "start_beat": 0.0,
+          "text": "From",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 1.0,
+          "text": "God",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 2.0,
+          "text": "our",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 3.0,
+          "text": "heav’n",
+          "hyphen_next": true
+        },
+        {
+          "start_beat": 4.0,
+          "text": "ly",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 5.0,
+          "text": "Fa",
+          "hyphen_next": true
+        },
+        {
+          "start_beat": 7.0,
+          "text": "ther",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 8.0,
+          "text": "A",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 9.0,
+          "text": "bless",
+          "hyphen_next": true
+        },
+        {
+          "start_beat": 10.0,
+          "text": "ed",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 11.0,
+          "text": "an",
+          "hyphen_next": true
+        },
+        {
+          "start_beat": 12.0,
+          "text": "gel",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 13.0,
+          "text": "came,",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 16.0,
+          "text": "And",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 17.0,
+          "text": "un",
+          "hyphen_next": true
+        },
+        {
+          "start_beat": 18.0,
+          "text": "to",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 19.0,
+          "text": "cer",
+          "hyphen_next": true
+        },
+        {
+          "start_beat": 20.0,
+          "text": "tain",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 21.0,
+          "text": "shep",
+          "hyphen_next": true
+        },
+        {
+          "start_beat": 23.0,
+          "text": "herds",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 24.0,
+          "text": "Brought",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 25.0,
+          "text": "ti",
+          "hyphen_next": true
+        },
+        {
+          "start_beat": 26.0,
+          "text": "dings",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 27.0,
+          "text": "of",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 28.0,
+          "text": "the",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 29.0,
+          "text": "same:",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 32.0,
+          "text": "How",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 33.0,
+          "text": "that",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 34.0,
+          "text": "in",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 35.0,
+          "text": "Beth",
+          "hyphen_next": true
+        },
+        {
+          "start_beat": 36.0,
+          "text": "le",
+          "hyphen_next": true
+        },
+        {
+          "start_beat": 37.0,
+          "text": "hem",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 38.0,
+          "text": "was",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 39.0,
+          "text": "born",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 40.0,
+          "text": "The",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 41.0,
+          "text": "Son",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 42.0,
+          "text": "of",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 43.0,
+          "text": "God",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 44.0,
+          "text": "by",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 45.0,
+          "text": "name.",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 47.0,
+          "text": "O",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 49.0,
+          "text": "ti",
+          "hyphen_next": true
+        },
+        {
+          "start_beat": 51.0,
+          "text": "dings",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 52.0,
+          "text": "of",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 53.0,
+          "text": "com",
+          "hyphen_next": true
+        },
+        {
+          "start_beat": 55.0,
+          "text": "fort",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 56.0,
+          "text": "and",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 57.0,
+          "text": "joy,",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 59.0,
+          "text": "com",
+          "hyphen_next": true
+        },
+        {
+          "start_beat": 59.5,
+          "text": "fort",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 60.0,
+          "text": "and",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 61.0,
+          "text": "joy,",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 63.0,
+          "text": "O",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 65.0,
+          "text": "ti",
+          "hyphen_next": true
+        },
+        {
+          "start_beat": 67.0,
+          "text": "dings",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 68.0,
+          "text": "of",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 69.0,
+          "text": "com",
+          "hyphen_next": true
+        },
+        {
+          "start_beat": 71.0,
+          "text": "fort",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 72.0,
+          "text": "and",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 73.0,
+          "text": "joy!",
+          "hyphen_next": false
+        }
+      ]
+    },
+    {
+      "verse_number": 3,
+      "syllables": [
+        {
+          "start_beat": 0.0,
+          "text": "“Fear",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 1.0,
+          "text": "not,",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 2.0,
+          "text": "then,”",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 3.0,
+          "text": "said",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 4.0,
+          "text": "the",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 5.0,
+          "text": "an",
+          "hyphen_next": true
+        },
+        {
+          "start_beat": 7.0,
+          "text": "gel,",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 8.0,
+          "text": "“Let",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 9.0,
+          "text": "noth",
+          "hyphen_next": true
+        },
+        {
+          "start_beat": 10.0,
+          "text": "ing",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 11.0,
+          "text": "you",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 12.0,
+          "text": "af",
+          "hyphen_next": true
+        },
+        {
+          "start_beat": 13.0,
+          "text": "fright;",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 16.0,
+          "text": "This",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 17.0,
+          "text": "day",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 18.0,
+          "text": "is",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 19.0,
+          "text": "born",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 20.0,
+          "text": "a",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 21.0,
+          "text": "Sav",
+          "hyphen_next": true
+        },
+        {
+          "start_beat": 23.0,
+          "text": "ior",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 24.0,
+          "text": "Of",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 25.0,
+          "text": "a",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 26.0,
+          "text": "pure",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 27.0,
+          "text": "vir",
+          "hyphen_next": true
+        },
+        {
+          "start_beat": 28.0,
+          "text": "gin",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 29.0,
+          "text": "bright,",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 32.0,
+          "text": "To",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 33.0,
+          "text": "free",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 34.0,
+          "text": "all",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 35.0,
+          "text": "those",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 36.0,
+          "text": "who",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 37.0,
+          "text": "trust",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 38.0,
+          "text": "in",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 39.0,
+          "text": "him",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 40.0,
+          "text": "From",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 41.0,
+          "text": "Sa",
+          "hyphen_next": true
+        },
+        {
+          "start_beat": 42.0,
+          "text": "tan’s",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 43.0,
+          "text": "pow’r",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 44.0,
+          "text": "and",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 45.0,
+          "text": "might.”",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 47.0,
+          "text": "O",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 49.0,
+          "text": "ti",
+          "hyphen_next": true
+        },
+        {
+          "start_beat": 51.0,
+          "text": "dings",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 52.0,
+          "text": "of",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 53.0,
+          "text": "com",
+          "hyphen_next": true
+        },
+        {
+          "start_beat": 55.0,
+          "text": "fort",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 56.0,
+          "text": "and",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 57.0,
+          "text": "joy,",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 59.0,
+          "text": "com",
+          "hyphen_next": true
+        },
+        {
+          "start_beat": 59.5,
+          "text": "fort",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 60.0,
+          "text": "and",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 61.0,
+          "text": "joy,",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 63.0,
+          "text": "O",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 65.0,
+          "text": "ti",
+          "hyphen_next": true
+        },
+        {
+          "start_beat": 67.0,
+          "text": "dings",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 68.0,
+          "text": "of",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 69.0,
+          "text": "com",
+          "hyphen_next": true
+        },
+        {
+          "start_beat": 71.0,
+          "text": "fort",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 72.0,
+          "text": "and",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 73.0,
+          "text": "joy!",
+          "hyphen_next": false
+        }
+      ]
+    },
+    {
+      "verse_number": 4,
+      "syllables": [
+        {
+          "start_beat": 0.0,
+          "text": "Now",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 1.0,
+          "text": "to",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 2.0,
+          "text": "the",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 3.0,
+          "text": "Lord",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 4.0,
+          "text": "sing",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 5.0,
+          "text": "prais",
+          "hyphen_next": true
+        },
+        {
+          "start_beat": 7.0,
+          "text": "es,",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 8.0,
+          "text": "All",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 9.0,
+          "text": "you",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 10.0,
+          "text": "with",
+          "hyphen_next": true
+        },
+        {
+          "start_beat": 11.0,
+          "text": "in",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 12.0,
+          "text": "this",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 13.0,
+          "text": "place,",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 16.0,
+          "text": "And",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 17.0,
+          "text": "with",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 18.0,
+          "text": "true",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 19.0,
+          "text": "love",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 20.0,
+          "text": "and",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 21.0,
+          "text": "broth",
+          "hyphen_next": true
+        },
+        {
+          "start_beat": 22.0,
+          "text": "er",
+          "hyphen_next": true
+        },
+        {
+          "start_beat": 23.0,
+          "text": "hood",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 24.0,
+          "text": "Each",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 25.0,
+          "text": "oth",
+          "hyphen_next": true
+        },
+        {
+          "start_beat": 26.0,
+          "text": "er",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 27.0,
+          "text": "now",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 28.0,
+          "text": "em",
+          "hyphen_next": true
+        },
+        {
+          "start_beat": 29.0,
+          "text": "brace;",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 32.0,
+          "text": "This",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 33.0,
+          "text": "ho",
+          "hyphen_next": true
+        },
+        {
+          "start_beat": 34.0,
+          "text": "ly",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 35.0,
+          "text": "tide",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 36.0,
+          "text": "of",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 37.0,
+          "text": "Christ",
+          "hyphen_next": true
+        },
+        {
+          "start_beat": 39.0,
+          "text": "mas",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 40.0,
+          "text": "Doth",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 41.0,
+          "text": "bring",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 42.0,
+          "text": "re",
+          "hyphen_next": true
+        },
+        {
+          "start_beat": 43.0,
+          "text": "deem",
+          "hyphen_next": true
+        },
+        {
+          "start_beat": 44.0,
+          "text": "ing",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 45.0,
+          "text": "grace.",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 47.0,
+          "text": "O",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 49.0,
+          "text": "ti",
+          "hyphen_next": true
+        },
+        {
+          "start_beat": 51.0,
+          "text": "dings",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 52.0,
+          "text": "of",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 53.0,
+          "text": "com",
+          "hyphen_next": true
+        },
+        {
+          "start_beat": 55.0,
+          "text": "fort",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 56.0,
+          "text": "and",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 57.0,
+          "text": "joy,",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 59.0,
+          "text": "com",
+          "hyphen_next": true
+        },
+        {
+          "start_beat": 59.5,
+          "text": "fort",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 60.0,
+          "text": "and",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 61.0,
+          "text": "joy,",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 63.0,
+          "text": "O",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 65.0,
+          "text": "ti",
+          "hyphen_next": true
+        },
+        {
+          "start_beat": 67.0,
+          "text": "dings",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 68.0,
+          "text": "of",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 69.0,
+          "text": "com",
+          "hyphen_next": true
+        },
+        {
+          "start_beat": 71.0,
+          "text": "fort",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 72.0,
+          "text": "and",
+          "hyphen_next": false
+        },
+        {
+          "start_beat": 73.0,
+          "text": "joy!",
+          "hyphen_next": false
+        }
+      ]
+    }
+  ]
+}
