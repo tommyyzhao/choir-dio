@@ -160,28 +160,29 @@ async function saveRun(env: Env, body: Record<string, unknown>, today: string): 
     .filter((s) => (s.voiced_frames as number) > 0)
     .sort((a, b) => (a.accuracy_pct as number) - (b.accuracy_pct as number))[0];
 
-  const saved = await env.DB.prepare(
+  const insert = env.DB.prepare(
     `INSERT OR IGNORE INTO practice_runs (anon_client_id, song_id, part, mic_enabled, accuracy_pct,
        phrase_scores_json, weakest_phrase_idx, tempo_scale, completed_at, client_run_id)
      SELECT ?1, id, ?3, ?4, ?5, ?6, ?7, ?8, COALESCE(NULLIF(?9, ''), ${NOW}), NULLIF(?10, '')
      FROM songs WHERE slug = ?2 RETURNING song_id`,
-  )
-    .bind(
-      ...[who, slug, part, Number(heard)],
-      ...[heard ? Math.round((sum("in_pocket_frames") * 1000) / (voiced || 1)) / 10 : null],
-      ...[JSON.stringify(scores), weakest?.phrase_index ?? null, tempo],
-      ...[text("completed_at").slice(0, 40), text("client_run_id").slice(0, 128)],
-    )
-    .first();
-  need(saved, `Unknown song, or run already saved: ${slug}`, 404);
+  ).bind(
+    ...[who, slug, part, Number(heard)],
+    ...[heard ? Math.round((sum("in_pocket_frames") * 1000) / (voiced || 1)) / 10 : null],
+    ...[JSON.stringify(scores), weakest?.phrase_index ?? null, tempo],
+    ...[text("completed_at").slice(0, 40), text("client_run_id").slice(0, 128)],
+  );
 
-  await env.DB.prepare(
+  // SQLite changes() counts the preceding insert in this transaction. A retry or an
+  // unknown song inserts nothing, and a failed count rolls the run back with it.
+  const count = env.DB.prepare(
     `INSERT INTO service_pulse_cache (service_set_id, part, practice_count)
-     SELECT id, ?2, 1 FROM service_sets WHERE CASE WHEN ?3 = '' THEN id = ${THIS_SUNDAY} ELSE slug = ?3 END
+     SELECT id, ?2, 1 FROM service_sets
+     WHERE changes() = 1 AND id = CASE WHEN ?3 = '' THEN ${THIS_SUNDAY}
+       ELSE (SELECT id FROM service_sets WHERE slug = ?3) END
      ON CONFLICT(service_set_id, part) DO UPDATE SET practice_count = practice_count + 1, updated_at = ${NOW}`,
-  )
-    .bind(today, part, text("service_slug"))
-    .run();
+  ).bind(today, part, text("service_slug"));
+  const [saved] = await env.DB.batch([insert, count]);
+  need(saved?.results.length, `Unknown song, or run already saved: ${slug}`, 404);
 }
 
 async function allowed(request: Request, env: Env): Promise<void> {
@@ -275,7 +276,10 @@ async function packed(request: Request, env: Env, path: string): Promise<Respons
   const type = TYPES[path.slice(path.lastIndexOf(".") + 1)];
   // Cloudflare rewrites the header, and keeps what the browser said apart.
   const takes = request.cf?.clientAcceptEncoding ?? request.headers.get("accept-encoding");
-  if (!type || !/\bbr\b/.test(String(takes))) return env.ASSETS.fetch(request);
+  const br = String(takes)
+    .split(",")
+    .find((item) => /^\s*br\s*(;|$)/i.test(item));
+  if (!type || !br || /;\s*q\s*=\s*0(?:\.0*)?\s*$/i.test(br)) return env.ASSETS.fetch(request);
   const file = await env.ASSETS.fetch(new Request(new URL(`${path}.br`, request.url), request));
   const headers = new Headers(file.headers); // with the ETag, so a file it has is not sent again
   if (file.status !== 200 && file.status !== 304) return env.ASSETS.fetch(request);
@@ -287,7 +291,7 @@ async function packed(request: Request, env: Env, path: string): Promise<Respons
 
 async function answer(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
   const { pathname: path, searchParams } = new URL(request.url);
-  const today = serviceDay(new Date());
+
   const body = async () => {
     const given = await request.json().catch(() => null);
     need(given && typeof given === "object", "Invalid JSON");
@@ -302,24 +306,37 @@ async function answer(request: Request, env: Env, ctx: ExecutionContext): Promis
       const ok = (await Promise.allSettled(stores)).every((s) => s.status === "fulfilled");
       return json({ ok, rev: env.BUILD_SHA }, ok ? 200 : 503);
     }
-    case "GET /api/home":
+    case "GET /api/home": {
+      const today = serviceDay(new Date());
       return cached(ctx, `home/${today}`, FRESH, () => home(env.DB, today));
+    }
     case "GET /api/songs":
       return cached(ctx, "songs", FRESH, () => library(env.DB));
-    case "POST /api/runs":
+    case "POST /api/runs": {
+      const today = serviceDay(new Date());
       await saveRun(env, (await body()) as Record<string, unknown>, today);
       forget(`home/${today}`);
       return json({ ok: true }, 201);
+    }
     case "POST /api/admin/publish": {
       await allowed(request, env);
       const done = await publish(env, (await body()) as PublishPayload);
-      forget(`home/${today}`, "songs", ...done.songs.map((s) => `song/${s.slug}/null`));
+      forget(
+        `home/${serviceDay(new Date())}`,
+        "songs",
+        ...done.songs.map((s) => `song/${s.slug}/null`),
+      );
       return json(done);
     }
   }
   const slug = request.method === "GET" && path.startsWith("/api/songs/") && path.slice(11);
   if (slug && SLUG.test(slug)) {
     const v = searchParams.get("v");
+    // Only canonical versions belong in immutable cache keys.
+    need(
+      v === null || (/^[1-9]\d*$/.test(v) && Number.isSafeInteger(Number(v))),
+      "Invalid version",
+    );
     return cached(ctx, `song/${slug}/${v}`, v ? FOREVER : FRESH, () => song(env, slug, v));
   }
   if (path.startsWith("/assets/")) return packed(request, env, path);

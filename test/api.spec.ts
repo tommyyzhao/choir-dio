@@ -133,6 +133,9 @@ test("shows a published service, and a correction at once under a new version", 
   expect(songs).toHaveLength(3);
   expect(songs[0]).toMatchObject({ version: 2, services: "Advent 2 · Lent 1" });
 
+  for (const v of ["", "0", "01", "1e0", "1/../2", "9007199254740993"]) {
+    expect((await ask(`/api/songs/${oCome.slug}?v=${v}`)).status).toBe(400);
+  }
   const old = await ask(`/api/songs/${oCome.slug}?v=1`);
   expect(old).toMatchObject({
     status: 200,
@@ -191,6 +194,18 @@ test("keeps runs and counts them for the week", async () => {
   expect((await ask("/api/runs", run({ song_slug: "none", client_run_id: "" }))).status).toBe(404);
 });
 
+test("a failed weekly count leaves the run free to retry", async () => {
+  await empty();
+  await publish();
+  await env.DB.prepare(
+    "CREATE TRIGGER reject_count BEFORE INSERT ON service_pulse_cache BEGIN SELECT RAISE(ABORT, 'count unavailable'); END",
+  ).run();
+  expect((await ask("/api/runs", run())).status).toBe(500);
+  await env.DB.prepare("DROP TRIGGER reject_count").run();
+  expect((await ask("/api/runs", run())).status).toBe(201);
+  expect((await ask("/api/home")).pulse.total_parts_rehearsed).toBe(1);
+});
+
 test("turns to the next service on Sunday evening in California", () => {
   expect(serviceDay(new Date("2026-12-07T01:59:00Z"))).toBe("2026-12-06");
   expect(serviceDay(new Date("2026-12-07T02:00:00Z"))).toBe("2026-12-07");
@@ -216,6 +231,8 @@ test("sends the page's files packed, and not again to those who have them", asyn
   expect((await get(`/assets/${name}`, again)).status).toBe(304);
   const old = await get(`/assets/${name}`, { "accept-encoding": "identity" });
   expect(old.headers.get("etag")).not.toBe(etag);
+  const refused = await get(`/assets/${name}`, { "accept-encoding": "gzip, br;q=0" });
+  expect(refused.headers.get("etag")).toBe(old.headers.get("etag"));
   expect(Buffer.from(await old.arrayBuffer()).equals(plain)).toBe(true);
   expect((await get("/assets/none.js", { "accept-encoding": "br" })).status).toBe(404);
 });
