@@ -7,7 +7,9 @@ const ANSWERS = "choir-dio-songs-v1"; // kept by the page itself
 
 self.addEventListener("install", (event) => {
   // One missing file fails the install, and the version before it, still complete, stays.
-  const files = FILES.map((url) => new Request(url, { cache: "no-cache" }));
+  const files = FILES.map(
+    (url) => new Request(url, { cache: url.startsWith("/assets/") ? "default" : "no-cache" }),
+  );
   event.waitUntil(
     caches
       .open(SHELL + VERSION)
@@ -47,15 +49,17 @@ async function page(request) {
 }
 
 async function file(request, name) {
-  const kept = await caches.match(request);
+  const current = await caches.open(name);
+  const kept = await current.match(request);
   if (kept) return kept;
+  // Only content-hashed files are interchangeable between releases.
+  if (name !== SAMPLES && !FILES.includes(new URL(request.url).pathname)) {
+    const previous = await caches.match(request);
+    if (previous) return previous;
+  }
   const response = await fetch(request);
   if (response.status === 200) {
-    const copy = response.clone();
-    caches.open(name).then(
-      (cache) => cache.put(request, copy),
-      () => {},
-    );
+    current.put(request, response.clone()).catch(() => {});
   }
   return response;
 }

@@ -20,7 +20,8 @@ class PitchProcessor extends AudioWorkletProcessor {
   private readonly mic: Float32Array;
   private readonly played: Float32Array;
   private readonly out: Float64Array;
-  private readonly batch: number[] = [];
+  private readonly batch = new Float64Array(BATCH);
+  private used = 0;
   private filled = 0;
   /** Where the next sample is in the coming block; only whole numbers unless rates differ. */
   private next = 0;
@@ -52,6 +53,15 @@ class PitchProcessor extends AudioWorkletProcessor {
     if (!mic.length) mic = SILENCE;
     const { length } = mic;
     const step = sampleRate / this.rate;
+    // The normal device block already matches the detector. Only resample other rates.
+    if (step === 1 && length === 128 && !this.filled) {
+      this.mic.set(mic);
+      if (!left || !right) this.played.fill(0);
+      else if (left === right) this.played.set(left);
+      else for (let i = 0; i < length; i++) this.played[i] = mono(left, right, i);
+      this.push(127, !!left);
+      return this.running;
+    }
     let at = this.next;
     // Between samples `i` and `i + 1`; -1 is the last one of the block before.
     for (; at <= length - 1; at += step) {
@@ -67,18 +77,26 @@ class PitchProcessor extends AudioWorkletProcessor {
       this.played[this.filled] = sent;
       if (++this.filled < 128) continue;
       this.filled = 0;
-      if (!this.kernel.push()) continue;
-      const { out: r, batch } = this;
-      // Without a second input nobody knows how loud the speakers are.
-      const echo = left ? (r[3] as number) : -1;
-      const time = (currentFrame + at + 1) / sampleRate - DELAY / this.rate;
-      batch.push(r[0] as number, r[1] as number, r[2] as number, echo, time);
-      if (batch.length === BATCH) this.port.postMessage(Float64Array.from(batch.splice(0)));
+      this.push(at, !!left);
     }
     this.next = at - length;
     this.lastMic = mic[length - 1] as number;
     this.lastSent = mono(left, right, length - 1);
     return this.running;
+  }
+
+  private push(at: number, speakers: boolean) {
+    if (!this.kernel.push()) return;
+    const { out, batch } = this;
+    batch[this.used++] = out[0] as number;
+    batch[this.used++] = out[1] as number;
+    batch[this.used++] = out[2] as number;
+    batch[this.used++] = speakers ? (out[3] as number) : -1;
+    batch[this.used++] = (currentFrame + at + 1) / sampleRate - DELAY / this.rate;
+    if (this.used === BATCH) {
+      this.port.postMessage(batch); // copied synchronously, safe to reuse
+      this.used = 0;
+    }
   }
 }
 

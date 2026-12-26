@@ -304,6 +304,37 @@ test("opens again without a network, songs seen before too", async ({ page, cont
   await expect(page.locator("svg.sheet-stage-svg")).toBeVisible();
 });
 
+test("a full cache keeps the last offline score when a correction arrives", async ({ page }) => {
+  await page.addInitScript((song) => {
+    const put = Cache.prototype.put;
+    Cache.prototype.put = async function (request, response) {
+      if (String(request).includes(`/api/songs/${song}?v=`)) {
+        Object.assign(window, { refused: true });
+        throw new DOMException("Full", "QuotaExceededError");
+      }
+      return put.call(this, request, response);
+    };
+  }, SONG);
+  await page.route("**/seed", (route) =>
+    route.fulfill({ contentType: "text/html", body: '<link rel="icon" href="data:," />' }),
+  );
+  await page.goto("/seed");
+  await page.evaluate(async (song) => {
+    const cache = await caches.open("choir-dio-songs-v1");
+    const score = await fetch(`/api/songs/${song}`);
+    await cache.put(new Request(`/api/songs/${song}?v=0`), score);
+  }, SONG);
+  await page.goto("/");
+  await expect(page.getByTestId(`sheet-thumb-${SONG}-Soprano`).locator("svg")).toBeVisible();
+  await page.waitForFunction(() => "refused" in window);
+  expect(
+    await page.evaluate(async (song) => {
+      const cache = await caches.open("choir-dio-songs-v1");
+      return !!(await cache.match(`/api/songs/${song}?v=0`));
+    }, SONG),
+  ).toBe(true);
+});
+
 test("the list does not move when the previews arrive", async ({ page }) => {
   let show = () => {};
   const wait = new Promise<void>((done) => {

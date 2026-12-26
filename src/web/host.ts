@@ -223,7 +223,8 @@ async function ask(url: string): Promise<void> {
   // A song with its version in the address never changes. Any version will do until the newest is here.
   const fixed = url.includes("?v=");
   const kept = await globalThis.caches?.open("choir-dio-songs-v1").catch(() => undefined);
-  const old = await (await kept?.match(url, { ignoreSearch: !fixed }))?.text();
+  const read = async (ignoreSearch: boolean) => (await kept?.match(url, { ignoreSearch }))?.text();
+  const old = await read(!fixed).catch(() => undefined);
   if (old) send(["got", url], old);
   if (old && fixed) return;
   let said = "This could not be loaded. Please try again.";
@@ -231,17 +232,25 @@ async function ask(url: string): Promise<void> {
     const answer = await fetch(url);
     const body = await answer.text();
     if (answer.ok) {
-      if (body !== old) send(["got", url], body);
+      if (body === old) return;
+      send(["got", url], body);
+      if (!kept) return;
       const keep = async () => {
-        await kept?.delete(url, { ignoreSearch: true });
-        await kept?.put(url, new Response(body));
+        // Cache.put atomically replaces the same key. Retire older versions only once
+        // the new copy fits, and never evict a newer one fetched by another tab.
+        const prior = fixed ? await kept.keys(url, { ignoreSearch: true }) : [];
+        await kept.put(url, new Response(body));
+        for (const key of prior) {
+          if (Number(new URL(key.url).searchParams.get("v")) < Number(url.split("?v=")[1]))
+            await kept.delete(key);
+        }
       };
       return await keep().catch(() => {}); // full
     }
     said = JSON.parse(body).error || said;
   } catch {
     // Without a network an older version of a song beats none.
-    const older = old ? "" : await (await kept?.match(url, { ignoreSearch: true }))?.text();
+    const older = !old && fixed && (await read(true).catch(() => undefined));
     if (older) return void send(["got", url], older);
     if (!navigator.onLine) said = "You are offline.";
   }

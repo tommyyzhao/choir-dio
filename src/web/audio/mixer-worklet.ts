@@ -3,7 +3,8 @@ type Api = { memory: WebAssembly.Memory } & Record<string, (...args: unknown[]) 
 /** Hands messages to the Rust mixer by export name, and its output to the browser. */
 class MixerProcessor extends AudioWorkletProcessor {
   private readonly api: Api;
-  private out = new Float32Array(0);
+  private left = new Float32Array(0);
+  private right = new Float32Array(0);
 
   constructor({ processorOptions: { bytes } }: WorkletOptions) {
     super();
@@ -21,11 +22,15 @@ class MixerProcessor extends AudioWorkletProcessor {
   }
 
   process(_inputs: unknown, [output]: Float32Array[][]): boolean {
-    const at = this.api.render?.(currentFrame);
+    const at = this.api.render?.(currentFrame) ?? 0;
     // Loading a recording can grow the memory, which detaches the old view.
-    if (this.out.length === 0) this.out = new Float32Array(this.api.memory.buffer, at, 256);
-    output?.[0]?.set(this.out.subarray(0, 128));
-    output?.[1]?.set(this.out.subarray(128));
+    if (!this.left.length) {
+      const { buffer } = this.api.memory;
+      this.left = new Float32Array(buffer, at, 128);
+      this.right = new Float32Array(buffer, at + 128 * Float32Array.BYTES_PER_ELEMENT, 128);
+    }
+    output?.[0]?.set(this.left);
+    output?.[1]?.set(this.right);
     return true;
   }
 }
